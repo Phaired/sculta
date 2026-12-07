@@ -422,6 +422,22 @@ impl PolyMesh {
         }
     }
 
+    /// Largest face instance id (0 when no face carries one).
+    pub fn max_inst(&self) -> u32 {
+        self.faces.iter().map(|f| f.inst).max().unwrap_or(0)
+    }
+
+    /// Tags this mesh as copy `k` (0-based) of a set of copies: every face gets
+    /// `inst = k * stride + max(inst, 1)`, with `stride = max(src.max_inst(), 1)` computed by the
+    /// caller on the source mesh before copying. Plain sources give ids `1..=n`; nested copies
+    /// number row-major (outer copy major). Per-instance texture lists use index `inst - 1`.
+    pub fn tag_copy(&mut self, k: u32, stride: u32) {
+        let stride = stride.max(1);
+        for f in &mut self.faces {
+            f.inst = k * stride + f.inst.max(1);
+        }
+    }
+
     pub fn alloc_lineage(&mut self) -> LineageId {
         let id = self.next_lineage;
         self.next_lineage += 1;
