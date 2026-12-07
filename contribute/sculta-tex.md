@@ -1,9 +1,12 @@
-# sculta-tex — procedural textures (blueprint + interface contract)
+# sculta-tex — procedural textures (design + as-built notes)
+
+Status: implemented on `feat/textures`. User guide: [`docs/how-to/textures.md`](../docs/how-to/textures.md). Language: [`crates/sculta-tex/SPEC.md`](../crates/sculta-tex/SPEC.md).
+Lines marked **Deviation** differ from the initial contract.
 
 Goal: `prompt → compact .ftex → textured GLB` with a few tokens per material, deterministic, fast,
 consistent with Sculta geometry. Follows CONTRIBUTING rule 4: the texture engine lives in an
-opt-in crate (`crates/sculta-tex`, excluded from `default-members`); the core only carries plain
-data (+0 deps, a few hundred bytes). CLI/MCP link it behind a cargo feature `tex`.
+opt-in crate (`crates/sculta-tex`, a workspace member excluded from `default-members`); the core only
+carries plain data. CLI/MCP link it behind the cargo feature `tex` (off by default).
 
 ## Language (sculta-lang)
 
@@ -11,54 +14,80 @@ data (+0 deps, a few hundred bytes). CLI/MCP link it behind a cargo feature `tex
 units("mm")
 case = box(30, 12, 4) | add(_seg, at=[(...) for i in range(37)])
   | mat("case", color=(0.6,0.1,0.1), tex="case.ftex", teinte=["#1a1a1a","#b3121b"], label=ORDRE)
-plank = box(2, 0.2, 0.02) | mat("oak", tex="chene.ftex", seed=3, tile=0.6, usure=0.4)
-felt  = box(1.6, 0.96, 0.003) | mat("tapis", tex="size 1024\nbase = rgb(0.05,0.35,0.12)")
+plank = box(600, 60, 20) | mat("oak", tex="oak.ftex", seed=3, tile=600, usure=0.4)
+felt  = box(1000, 600, 3) | mat("tapis", tex="size 1024\nbase = rgb(0.05,0.35,0.12)")
 ```
 
 `mat()` texture kwargs: `tex=` (path to `.ftex`, relative to the script directory, or inline
-source when it contains `=`), `seed=` (int, default 1), `variants=` (seed variants spread over
-instances), `tile=` (metres per tile, default 0.5), `size=` (px), `order=` (instance order when no
-instance ids: `"angle"|"x"|"-x"|"y"|"z"|"xz"`). Any OTHER kwarg of a `mat()` that has `tex=` is a
-texture param: scalar (number or string) → `TexRef.set`; list → `TexRef.per` (per instance).
-Without `tex=`, unknown kwargs stay an error as today.
+source when it contains `=`; inline `\n` is a line break), `seed=` (int, default 1), `variants=`
+(1..4096, seed variants spread over instances), `tile=` (length of one tile), `size=` (px, 16..8192),
+`order=` (instance order when no instance ids: `"angle"|"-angle"|"x"|"-x"|"y"|"z"|"xz"…`).
+Any OTHER kwarg of a `mat()` that has `tex=` is a texture param: scalar (number, string, bool→0/1)
+→ `TexRef.set`; list → `TexRef.per` (per instance; `(r,g,b)` items become `"#rrggbb"`). Names sorted.
+Without `tex=`, unknown kwargs stay an error as before.
 
-## Core data (sculta-core, committed)
+- **Deviation:** `tile=` is in **script units** (after `units()`), not metres; the lang layer
+  converts to metres (`TexRef.tile`, `0` = default 0.5 m). `tile <= 0` is an error.
 
-- `Material.tex: Option<Box<TexRef>>` — `TexRef { src, seed, variants, tile, size, order, set, per }`,
-  `TexVal::{Num(f64), Str(String)}` (strings: text params, `#rrggbb`, named colors; the core never
-  interprets them).
-- `Face.inst: u32` — 1-based instance id, 0 = none. Set on copies by `add(.., at=[..])`, array,
-  radial patterns via `PolyMesh::tag_copy(k, stride)` with `stride = max(src.max_inst(), 1)`
-  (row-major for nested copies). MUST be propagated exactly like `mat_id` through every op
-  (booleans, triangulation, bevel, subsurf, transforms, merges, scene dedup).
-  Per-instance list index = `inst - 1` (k % len). Faces with inst 0 of a textured material:
-  connected components numbered by `order` (fallback done in sculta-tex).
+## Core data (sculta-core)
 
-## Texture coordinates (sculta-core `texuv`)
+- `Material.tex: Option<Box<TexRef>>`, `TexRef { src, seed, variants, tile (m), size, order, set, per }`,
+  `TexVal::{Num(f64), Str(String)}`. The core never interprets them (serde only).
+- `Face.inst: u32` (1-based, 0 = none). Copies are tagged with `PolyMesh::tag_copy(k, stride)`:
+  `inst = k*stride + max(inst,1)`, `stride = max(src.max_inst(),1)` → ids `1..n`, row-major when
+  nested. A single copy stays untagged. Helpers: `max_inst`, `inherit_inst`.
+  Tagged by: `add(.., at=[..])`, `at=[..]` on primitives, `array`/`pattern_linear`, `radial`/`pattern_radial`.
+- Propagation: like `mat_id` through booleans, triangulation, bevel, shell/solidify, subsurf, remesh,
+  deform, import, transforms, merges. **Deviation:** rebuilt faces (bevel strips, shell rims, caps)
+  take the id of the nearest source face (`inherit_inst`); cut/intersect tools have their ids cleared
+  so they never leak onto walls; textured parts are never structurally deduplicated in scene export
+  (instancing.rs), since UVs and params are per part.
 
-Metric UVs (metres, after unit scaling) computed at GLB export for faces of textured materials:
-1. face has `surface` (analytic): Plane → projection on (ref_dir, normal×ref_dir); Cylinder →
-   (angle·r, axial); Cone → (angle·r(z), slant); Sphere → (lon·R, lat·R); Torus → (u·R, v·r).
-   Angles unwrapped per face (no seam jump inside a face).
-2. else face has explicit `uvs` (from `unwrap()`) → kept, scaled to metres by the face's
-   3D/UV area ratio.
-3. else triplanar in metres on the dominant normal axis.
-Export writes `TEXCOORD_0` = metric UV, custom attribute `_INST` (u32 as FLOAT/ UNSIGNED_INT
-accessor) = face inst, and material `extras.sculta_tex` = JSON of
-TexRef (src resolved to an absolute path or inline). Materials without `tex` are exported exactly
-as before (byte-identical output for existing scripts).
+## Texture coordinates (`sculta-core/src/texuv.rs`)
 
-## Baking (crates/sculta-tex, port of forma-tex)
+Metric UVs, computed at GLB export for faces of textured materials only:
+1. face has `surface` and its corners still lie on it → Plane (frame from `ref_dir`), Cylinder
+   `(angle·r, axial)`, Cone, Sphere, Torus; angles unwrapped around the face centroid.
+2. else explicit `uvs` → scaled to model units. **Deviation:** one mesh-wide factor
+   `sqrt(Σ3D area / ΣUV area)` (keeps UV islands continuous), not per face.
+3. else triplanar on the dominant normal axis.
 
-`sculta_tex::bake_glb(glb: &[u8], opts) -> Result<Vec<u8>>`: for each material with
-`extras.sculta_tex`: compile the .ftex (typed params, text(), noises…), group corners by `_INST`
-(or connected components + `order`), render one variant per distinct (seed, per-instance params)
-combination, pack an atlas (tileable textures: REPEAT when one variant, else per-instance cells
-with metric scaling), rewrite TEXCOORD_0, embed base (JPEG) + ORM + normal (PNG), add TANGENT,
-strip `_INST` (patches per instance are derived from normals, as in forma-tex). Also `average_color(&TexRef) -> [f32;4]` for STEP/3MF (flat color) and a
-textured `preview()` (IBL + shadows + ACES) used by `--render` when the feature is on.
+**Deviation / addition:** orientation is fixed so textures are never mirrored: `u × v` = outward
+normal, `v` points up (+Z, else +Y, else +X). A +Z face has `u=+X, v=+Y`; a front (−Y) face `u=+X, v=+Z`.
+Coordinates follow the part through rigid transforms.
 
-CLI `sculta` with `--features tex`: `eval --out x.glb` bakes automatically; `sculta tex f.ftex
-[--seeds 1..4 --out dir --check --set k=v]` authoring loop. Without the feature: warning
-`tex= ignored (built without feature "tex")`, flat colors. MCP: same, plus `inspect(topic:"tex")`
-(.ftex spec, 0 base-prompt tokens).
+Export (`export.rs`): `TEXCOORD_0 = (u, -v)` in metres (`-v` because glTF images are top-down),
+custom `_INST` attribute (FLOAT, per vertex; vertices split on instance boundaries), material
+`extras.sculta_tex` = serialized `TexRef`. The material dedup key includes `tex`. Materials without
+`tex` export byte-identically to before.
+
+## Baking (`crates/sculta-tex`, port of forma-tex)
+
+**Deviation:** signature is `bake_glb(glb: &[u8], base_dir: &Path, &BakeOpts) -> Result<(Vec<u8>, Report), String>`
+(`BakeOpts { jpeg_quality=90, yup=true, allow_fs=true, max_size=4096 }`); `has_tex(&glb)` is the cheap pre-check.
+Per material with `extras.sculta_tex`: compile the `.ftex` (file under `base_dir` or inline), group
+corners by `_INST` (untagged faces → connected components numbered by `order`; default x, then depth,
+then height), render one variant per distinct (seed, per-instance values) combination, rewrite
+`TEXCOORD_0`, add `TANGENT`, embed base (JPEG) + ORM + normal (PNG), strip `_INST` and `extras`.
+- tileable `.ftex`, one variant: `uv = metric/tile`, sampler REPEAT, no atlas.
+- several variants: atlas, one cell per variant; each UV chart (instance faces sharing corners, normals
+  < 60° apart) shows a random window of its cell at metric scale (`tile` per cell; shrunk if larger).
+- non-tileable `.ftex`: whole image stretched on each chart of each instance.
+- Without `tex` in the GLB the bytes are returned unchanged.
+
+Other API: `check`/`check_with`, `write_textures` (the `sculta tex` loop), `preview_view_png`
+(textured software preview: IBL + shadows + ACES), `SPEC` (language text), `average_color(&TexRef, base_dir)`.
+- **Deviation (not done):** `average_color` exists but STEP/3MF/STL/OBJ exports still use the flat
+  `Material.color`; wiring it in is future work.
+
+## CLI / MCP
+
+`sculta` built with `--features tex`: `eval --out x.glb` bakes the file after export; `--render` is
+textured (preview capped at 1024 px textures); `--no-fs` disables reading `.ftex` files.
+`sculta tex <f.ftex> [--seeds 1..4|1,4,7] [--out DIR] [--size N] [--set k=v] [--check]` and
+`sculta tex --spec`. Without the feature: stderr `tex= ignored: built without feature "tex"`, flat colours
+(a hint line is also in `sculta --help` only when the feature is on).
+MCP: same for `export` (`.glb` baked in place, `.png` textured; sources relative to the server cwd).
+`inspect({topic:"tex"})`: short syntax (always) + full `.ftex` spec (feature on). **Deviation:** the
+topic enum adds `tex` to the base schema, costing +7 `o200k` tokens (not 0). The npm/WASM package does
+not link `sculta-tex`.
