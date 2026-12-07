@@ -1,16 +1,16 @@
 # .ftex — procedural textures in a few lines
 
-One .ftex describes ONE material, rendered on CPU to base colour (sRGB), ORM (R=AO 1, G=rough, B=metal) and a normal map (derived from `height`, glTF convention). Each seed gives a variant.
+One .ftex is ONE material, rendered on CPU to base colour (sRGB), ORM (R=AO 1, G=rough, B=metal) and a normal map (derived from `height`, glTF convention). Each seed gives a variant.
 
 ## Syntax
-- One statement per line (or separated by `;`). `# comment` to end of line.
+- One statement per line (or `;`). `# comment` to end of line.
 - Headers (optional): `size 1024 tile` (resolution; `tile` = seamless edges), `aa 2` (2x2 supersampling), `scale 4` (pos runs 0..4), `bump 1` (relief strength).
 - Params (constants, overridable from `mat(..., name=v)` or `--set name=v`): `param wear = 0.5 [0..1]`, `param tint = #c0392b` (colour), `param label = "17"` (string for `text`).
-- Assignment: `name = expression`. A name can be reassigned.
-- Function: `def f(a, b=1) = expression` (arguments of any type, strings included; no recursion).
-- Operators: `+ - * / ^` (power), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
+- Assignment: `name = expression`. Names can be reassigned.
+- Function: `def f(a, b=1) = expression` (arguments of any type; no recursion).
+- Operators: `+ - * / ^` (power; a negative base needs an integer exponent), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
 - Types: `float`, `vec2`, `vec3`. A float combines with a vector per component. Swizzles: `.x .y .z`, `.r .g .b`, `.xy`, `.yx`, `.rgb`…
-- Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases accepted).
+- Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases too).
 - Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale); constants (default 1, `--set face=0`): `face` (0 side, 1 top, 2 bottom), `aspect` (face width/height, not with `tile`); `color` (rgb) = `mat(color=)`, tints one .ftex.
 - Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p`/`rot`/`fit` of `text`.
 

@@ -286,6 +286,14 @@ enum Bound {
 
 /// Total reduction iterations unrolled per program.
 const MAX_UNROLL: u32 = 4096;
+/// Maximum nesting of compiled expressions, def expansion included (same bound as the parser).
+const MAX_DEPTH: usize = crate::parse::MAX_DEPTH;
+/// Def calls nested inside each other (each level costs large compiler stack frames).
+const MAX_DEF_NESTING: usize = 32;
+/// Expressions compiled per program, def expansion and unrolling included.
+const MAX_WORK: u32 = 200_000;
+/// Slots per program (statements, def arguments, hidden values).
+const MAX_SLOTS: u16 = 60_000;
 
 struct Cx {
     seed: u32,
@@ -305,6 +313,10 @@ struct Cx {
     /// Defs being expanded (recursion detection).
     stack: Vec<String>,
     unrolled: u32,
+    /// Current nesting of [`Cx::expr`] (def bodies expanded in place included).
+    depth: usize,
+    /// Expressions compiled so far (budget against exponential def expansion).
+    work: u32,
     grids: Vec<GridP>,
     /// Values of [`INPUTS`] (`face`, `aspect`, then the `color` rgb) and whether each one is read.
     env: [f32; 2],
@@ -452,6 +464,8 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         defs: HashMap::new(),
         stack: vec![],
         unrolled: 0,
+        depth: 0,
+        work: 0,
         grids: vec![],
         env,
         color,
@@ -479,7 +493,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
             );
         }
         // param override: converted to the declared type (number, colour or string)
-        let ov = match p.params.iter().find(|q| q.name == s.name) {
+        let ov = match p.params.iter().find(|q| s.param && q.name == s.name) {
             Some(q) => match set.iter().rev().find(|x| x.0 == s.name) {
                 Some((_, v)) => Some(match q.def.coerce(v) {
                     Ok(Value::Num(x)) => Expr::Num(x),
@@ -492,6 +506,9 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
             None => None,
         };
         let e = ov.as_ref().unwrap_or(&s.expr);
+        if cx.nslots >= MAX_SLOTS {
+            return cx.e("program too large (too many statements and slots)");
+        }
         let slot = cx.nslots;
         cx.nslots += 1;
         if let Some(t) = cx.str_val(e)? {
@@ -658,6 +675,24 @@ impl Cx {
     }
 
     fn expr(&mut self, e: &Expr) -> R {
+        self.work += 1;
+        if self.work > MAX_WORK {
+            return self.e(format!(
+                "program too large after def expansion (more than {MAX_WORK} expressions)"
+            ));
+        }
+        if self.depth >= MAX_DEPTH {
+            return self.e(format!(
+                "expression too deeply nested after def expansion (more than {MAX_DEPTH} levels)"
+            ));
+        }
+        self.depth += 1;
+        let r = self.expr_in(e);
+        self.depth -= 1;
+        r
+    }
+
+    fn expr_in(&mut self, e: &Expr) -> R {
         match e {
             Expr::Num(v) => {
                 let mut c = Z;
@@ -784,7 +819,6 @@ impl Cx {
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Brk | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
-                        (_, "cell") => cell_lin(&l),
                         _ => LZ,
                     };
                     return self.fold(N::Swz(Box::new(n), idx, w), nt, lin);
@@ -1372,7 +1406,12 @@ impl Cx {
                     stmt: self.out.len(),
                     node: a,
                     w,
-                    radius: pr[0].max(0.0),
+                    // fraction of the texture: beyond 1 nothing changes, only the cost grows
+                    radius: if pr[0].is_nan() {
+                        0.0
+                    } else {
+                        pr[0].clamp(0.0, 1.0)
+                    },
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -1456,7 +1495,7 @@ impl Cx {
         if let N::Slot(s) = n {
             return Ok(s);
         }
-        if self.nslots >= 60000 {
+        if self.nslots >= MAX_SLOTS {
             return self.e("program too large after expansion (too many slots)");
         }
         let slot = self.nslots;
@@ -1555,6 +1594,11 @@ impl Cx {
         let name = &d.name;
         if self.stack.iter().any(|n| n == name) {
             return self.e(format!("def {name}: recursion is not allowed"));
+        }
+        if self.stack.len() >= MAX_DEF_NESTING {
+            return self.e(format!(
+                "def {name}: calls nested too deeply (more than {MAX_DEF_NESTING} defs)"
+            ));
         }
         if pos.len() > d.params.len() {
             return self.e(format!(
@@ -1731,7 +1775,7 @@ impl Cx {
             }
         }
         let pr = self.params(
-            "text(s, at=, p=,",
+            "text",
             &[],
             0,
             &consts,
@@ -1817,10 +1861,6 @@ impl Cx {
             LZ,
         ))
     }
-}
-
-fn cell_lin(_l: &Lin) -> Lin {
-    LZ
 }
 
 fn pure_const(n: &N) -> bool {
@@ -2022,6 +2062,8 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                             p / q
                         }
                     }
+                    // integer exponent: exact sign ((-2)^3 = -8); otherwise base clamped to 0
+                    F2::Pow if q.fract() == 0.0 && q.abs() <= 64.0 => p.powi(q as i32),
                     F2::Pow => p.max(0.0).powf(q),
                     F2::Lt => (p < q) as u8 as f32,
                     F2::Gt => (p > q) as u8 as f32,
@@ -2499,6 +2541,87 @@ mod tests {
                 assert!(ink > 20.0, "cell {cx},{cy} is empty");
             }
         }
+    }
+
+    #[test]
+    fn eval_limits_untrusted() {
+        // long chains and deep nesting: a clean error, never a stack overflow
+        let chain = format!("base = rgb({})", vec!["uv.x"; 5000].join("+"));
+        assert!(fails(&chain).contains("too deeply nested"));
+        let parens = format!("base = rgb({}uv.x{})", "(".repeat(5000), ")".repeat(5000));
+        assert!(fails(&parens).contains("too deeply nested"));
+        let negs = format!("base = rgb({}uv.x)", "-".repeat(5000));
+        assert!(fails(&negs).contains("too deeply nested"));
+        let big = format!("base = rgb({})", vec!["(uv.x+1)"; 40_000].join("*0+"));
+        assert!(fails(&big).contains("file too large") || fails(&big).contains("nested"));
+        // a long but reasonable sum still works
+        let ok = format!("base = rgb({})", vec!["uv.x*0.001"; 120].join("+"));
+        assert!((px(&gray(&ok, 8), 0.5, 0.5)[0] - 0.06).abs() < 0.01);
+        // nesting just under the limit compiles and renders on a test thread's 2 MB stack
+        // (release build: unoptimised frames are much larger)
+        if !cfg!(debug_assertions) {
+            let deep = format!("base = rgb({}uv.x{})", "abs(".repeat(185), ")".repeat(185));
+            assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
+        }
+        // exponential def expansion: stops on the budget, quickly
+        let mut src = "def d0(x) = x*1.01+0.1\n".to_string();
+        for i in 1..30 {
+            src += &format!("def d{i}(x) = d{}(x) + d{}(x)\n", i - 1, i - 1);
+        }
+        src += "base = rgb(d29(uv.x))";
+        let t = std::time::Instant::now();
+        assert!(fails(&src).contains("program too large"), "{}", fails(&src));
+        assert!(t.elapsed().as_secs_f32() < 5.0);
+        // a def chain nesting deeper than the limit
+        let mut src = "def c0(x) = x\n".to_string();
+        for i in 1..300 {
+            src += &format!("def c{i}(x) = c{}(x)+1\n", i - 1);
+        }
+        src += "base = rgb(c299(uv.x))";
+        assert!(fails(&src).contains("nested too deeply"));
+        // too many statements: no u16 slot wrap-around
+        let mut p = parse("base = rgb(0.5)").unwrap();
+        let s0 = p.stmts[0].clone();
+        p.stmts = (0..70_000)
+            .map(|i| crate::parse::Stmt {
+                name: format!("a{i}"),
+                ..s0.clone()
+            })
+            .collect();
+        p.stmts.push(s0);
+        let e = compile_with(&p, 1, &[]).err().unwrap();
+        assert!(e.msg.contains("too many statements"), "{e}");
+        // non-finite numbers are rejected, huge blur radii stay cheap
+        let huge = format!("base = rgb(1{})", "0".repeat(50));
+        assert!(fails(&huge).contains("invalid number"));
+        assert!(fails("param x = inf\nbase = rgb(x)").contains("invalid number"));
+        assert!(fails("param x = nan\nbase = rgb(x)").contains("invalid number"));
+        assert!(fails("param x = 1 [0..inf]\nbase = rgb(x)").contains("invalid number"));
+        let img = gray("size 64\nbase = rgb(blur(uv.x, r=10000000))", 32);
+        assert!((px(&img, 0.1, 0.5)[0] - px(&img, 0.9, 0.5)[0]).abs() < 0.2);
+    }
+
+    #[test]
+    fn eval_pow_param_and_messages() {
+        // integer exponent keeps the sign of a negative base
+        let img = gray("base = rgb((uv.x-0.5)^2*4)", 32);
+        assert!(px(&img, 0.02, 0.5)[0] > 0.8);
+        let img = gray("base = rgb(-(uv.x-0.5)^3*8)", 32);
+        assert!(px(&img, 0.02, 0.5)[0] > 0.7);
+        // fractional exponent: negative base clamped to 0
+        let img = gray("base = rgb((uv.x-0.5)^0.5)", 32);
+        assert_eq!(px(&img, 0.02, 0.5)[0], 0.0);
+        // --set overrides the param line only, not later reassignments
+        let p = parse("param t = 0.2\nt = t + 0.5\nbase = rgb(t)").unwrap();
+        let set = [("t".to_string(), Value::Num(0.1))];
+        let img = render(&compile_with(&p, 1, &set).unwrap(), 8, 1);
+        assert!((px(&img, 0.5, 0.5)[0] - 0.6).abs() < 1e-5);
+        // malformed hex colour after an operator: reported, not a comment
+        assert!(fails("base = #12345").contains("invalid colour"));
+        assert!(fails("base = rgb(0.5) + #12345").contains("invalid colour"));
+        // unknown argument of text(): readable message
+        let e = fails("base = rgb(text(\"A\", foo=1))");
+        assert!(e.contains("text: unknown argument 'foo'"), "{e}");
     }
 
     fn gray(src: &str, res: u32) -> crate::output::Images {

@@ -71,6 +71,8 @@ pub struct Stmt {
     pub line: usize,
     pub name: String,
     pub expr: Expr,
+    /// Created by a `param` line: the only statement of that name `--set` overrides.
+    pub param: bool,
 }
 
 /// Value of a `param` (default, or override from `--set` / `mat()`).
@@ -191,7 +193,7 @@ pub fn parse_color(s: &str) -> Option<[f32; 3]> {
     let inner = s.strip_prefix("rgb(")?.strip_suffix(')')?;
     let v: Vec<f32> = inner
         .split(',')
-        .map(|x| x.trim().parse::<f32>().ok())
+        .map(|x| x.trim().parse::<f32>().ok().filter(|v| v.is_finite()))
         .collect::<Option<_>>()?;
     match v[..] {
         [g] => Some([g; 3]),
@@ -265,10 +267,14 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
                 i += 1;
             }
             let t: String = c[st..i].iter().collect();
-            let v = t.parse::<f32>().map_err(|_| Error {
-                line,
-                msg: format!("invalid number '{t}'"),
-            })?;
+            let v = t
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or(Error {
+                    line,
+                    msg: format!("invalid number '{t}'"),
+                })?;
             out.push(Tok::Num(v));
             continue;
         }
@@ -340,13 +346,40 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
     Ok(out)
 }
 
+/// Maximum nesting of an expression (parentheses, calls, unary `-`, `^` and operator chains
+/// all count): deeper trees could overflow the stack in the parser, the compiler or the
+/// evaluator, which all recurse.
+pub const MAX_DEPTH: usize = 192;
+/// Maximum number of tokens in a file (bounds the size of the syntax trees).
+pub const MAX_TOKENS: usize = 100_000;
+
 struct P {
     t: Vec<Tok>,
     i: usize,
     line: usize,
+    /// Current nesting (upper bound of the depth of the tree being built).
+    depth: usize,
 }
 
 impl P {
+    fn new(t: Vec<Tok>, i: usize, line: usize) -> P {
+        P {
+            t,
+            i,
+            line,
+            depth: 0,
+        }
+    }
+    fn enter(&mut self) -> Result<(), Error> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return err(
+                self.line,
+                format!("expression too deeply nested (more than {MAX_DEPTH} levels)"),
+            );
+        }
+        Ok(())
+    }
     fn peek(&self) -> Option<&Tok> {
         self.t.get(self.i)
     }
@@ -354,6 +387,12 @@ impl P {
         err(self.line, "incomplete expression")
     }
     fn expr(&mut self) -> Result<Expr, Error> {
+        self.enter()?;
+        let r = self.expr_in();
+        self.depth -= 1;
+        r
+    }
+    fn expr_in(&mut self) -> Result<Expr, Error> {
         let a = self.add()?;
         if self.peek() == Some(&Tok::DotDot) {
             self.i += 1;
@@ -372,27 +411,38 @@ impl P {
         Ok(Expr::Bin(op, Box::new(a), Box::new(b)))
     }
     fn add(&mut self) -> Result<Expr, Error> {
+        let d0 = self.depth;
         let mut a = self.mul()?;
         loop {
             let op = match self.peek() {
                 Some(Tok::Plus) => Op::Add,
                 Some(Tok::Minus) => Op::Sub,
-                _ => return Ok(a),
+                _ => {
+                    self.depth = d0;
+                    return Ok(a);
+                }
             };
             self.i += 1;
+            // each link of a chain deepens the (left-leaning) tree
+            self.enter()?;
             let b = self.mul()?;
             a = Expr::Bin(op, Box::new(a), Box::new(b));
         }
     }
     fn mul(&mut self) -> Result<Expr, Error> {
+        let d0 = self.depth;
         let mut a = self.unary()?;
         loop {
             let op = match self.peek() {
                 Some(Tok::Star) => Op::Mul,
                 Some(Tok::Slash) => Op::Div,
-                _ => return Ok(a),
+                _ => {
+                    self.depth = d0;
+                    return Ok(a);
+                }
             };
             self.i += 1;
+            self.enter()?;
             let b = self.unary()?;
             a = Expr::Bin(op, Box::new(a), Box::new(b));
         }
@@ -400,20 +450,27 @@ impl P {
     fn unary(&mut self) -> Result<Expr, Error> {
         if self.peek() == Some(&Tok::Minus) {
             self.i += 1;
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+            self.enter()?;
+            let a = self.unary();
+            self.depth -= 1;
+            return Ok(Expr::Neg(Box::new(a?)));
         }
         let b = self.postfix()?;
         if self.peek() == Some(&Tok::Caret) {
             self.i += 1;
-            let e = self.unary()?;
-            return Ok(Expr::Bin(Op::Pow, Box::new(b), Box::new(e)));
+            self.enter()?;
+            let e = self.unary();
+            self.depth -= 1;
+            return Ok(Expr::Bin(Op::Pow, Box::new(b), Box::new(e?)));
         }
         Ok(b)
     }
     fn postfix(&mut self) -> Result<Expr, Error> {
+        let d0 = self.depth;
         let mut e = self.primary()?;
         while self.peek() == Some(&Tok::Dot) {
             self.i += 1;
+            self.enter()?;
             match self.t.get(self.i).cloned() {
                 Some(Tok::Id(f)) => {
                     self.i += 1;
@@ -422,6 +479,7 @@ impl P {
                 _ => return err(self.line, "expected a field name after '.'"),
             }
         }
+        self.depth = d0;
         Ok(e)
     }
     fn primary(&mut self) -> Result<Expr, Error> {
@@ -521,6 +579,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
         stmts: vec![],
         defs: vec![],
     };
+    let mut ntok = 0;
     for (ln, raw) in src.lines().enumerate() {
         let line = ln + 1;
         for part in split_code(raw) {
@@ -532,6 +591,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 let v = param_line(line, rest)?;
                 p.stmts.push(Stmt {
                     line,
+                    param: true,
                     name: v.name.clone(),
                     expr: match &v.def {
                         Value::Num(x) => Expr::Num(*x),
@@ -543,6 +603,13 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 continue;
             }
             let toks = lex(line, part)?;
+            ntok += toks.len();
+            if ntok > MAX_TOKENS {
+                return err(
+                    line,
+                    format!("file too large (more than {MAX_TOKENS} tokens)"),
+                );
+            }
             match (toks.first(), toks.get(1)) {
                 (Some(Tok::Id(k)), t)
                     if matches!(k.as_str(), "size" | "aa" | "scale" | "bump" | "tile")
@@ -556,11 +623,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 }
                 (Some(Tok::Id(n)), Some(Tok::Eq)) => {
                     let name = n.clone();
-                    let mut ps = P {
-                        t: toks,
-                        i: 2,
-                        line,
-                    };
+                    let mut ps = P::new(toks, 2, line);
                     let expr = ps.expr()?;
                     if ps.i < ps.t.len() {
                         return err(
@@ -568,7 +631,12 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                             format!("extra text after the expression: {}", show(&ps.t[ps.i])),
                         );
                     }
-                    p.stmts.push(Stmt { line, name, expr });
+                    p.stmts.push(Stmt {
+                        line,
+                        name,
+                        expr,
+                        param: false,
+                    });
                 }
                 _ => {
                     return err(
@@ -591,11 +659,7 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
     if toks.get(2) != Some(&Tok::LP) {
         return err(line, usage);
     }
-    let mut ps = P {
-        t: toks,
-        i: 3,
-        line,
-    };
+    let mut ps = P::new(toks, 3, line);
     let mut params: Vec<(String, Option<Expr>)> = vec![];
     while ps.peek() != Some(&Tok::RP) {
         let Some(Tok::Id(n)) = ps.peek().cloned() else {
@@ -679,15 +743,15 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
 }
 
 /// Splits a line into statements (`;`) without its comment, respecting strings.
-/// `#` opens a colour only after an operator, `(`, `,` or `=` and when followed by exactly
-/// 3 or 6 hex digits; otherwise it starts a comment.
+/// `#` opens a colour after an operator, `(`, `,` or `=` (the lexer then rejects a malformed
+/// one such as `#12345`); elsewhere it starts a comment.
 fn split_code(raw: &str) -> Vec<String> {
     let c: Vec<char> = raw.chars().collect();
     let mut out = vec![];
     let mut cur = String::new();
     let mut in_str = false;
     let mut prev = ' '; // last non-blank character outside strings
-    for (i, &ch) in c.iter().enumerate() {
+    for &ch in &c {
         if in_str {
             cur.push(ch);
             in_str = ch != '"';
@@ -701,15 +765,7 @@ fn split_code(raw: &str) -> Vec<String> {
                 continue;
             }
             '#' => {
-                let n = c[i + 1..]
-                    .iter()
-                    .take_while(|x| x.is_ascii_hexdigit())
-                    .count();
-                let end = c.get(i + 1 + n).copied().unwrap_or(' ');
-                let hex = (n == 3 || n == 6)
-                    && !(end.is_alphanumeric() || end == '_')
-                    && "=(,+-*/^<>".contains(prev);
-                if !hex {
+                if !"=(,+-*/^<>".contains(prev) {
                     break;
                 }
             }
@@ -765,10 +821,14 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
         None => (val, None),
     };
     let num = |t: &str| {
-        t.trim().parse::<f32>().map_err(|_| Error {
-            line,
-            msg: format!("param {name}: invalid number '{}'", t.trim()),
-        })
+        t.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or(Error {
+                line,
+                msg: format!("param {name}: invalid number '{}'", t.trim()),
+            })
     };
     let value = num(v)?;
     let (min, max) = match range {

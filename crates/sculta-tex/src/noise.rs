@@ -352,7 +352,8 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
     let n = res * res * ch;
     assert!(data.len() >= n, "blur: buffer too small");
     let data = &mut data[..n];
-    let radii = box_radii(sigma);
+    // a box wider than the image changes nothing more (and would cost O(radius) per row)
+    let radii = box_radii(sigma.min(res as f32 * 2.0)).map(|r| r.min(res));
     if radii.iter().all(|&r| r == 0) {
         return;
     }
@@ -849,11 +850,9 @@ mod tests {
         for (gain, lac) in [(0.5f32, 2.0f32), (0.65, 2.0), (0.4, 2.5)] {
             for oct in [1u32, 2, 4, 6, 8] {
                 let (m, sd, _, _) = stats(|x, y| fbm(x, y, [0, 0], 42, oct, gain, lac));
-                println!("fbm oct={oct} gain={gain} lac={lac}: mean={m:.4} std={sd:.4}");
                 assert!((m - 0.5).abs() < 0.03, "fbm mean {m}");
                 assert!((0.13..0.22).contains(&sd), "fbm std {sd} (oct {oct})");
                 let (m, sd, _, _) = stats(|x, y| ridged(x, y, [0, 0], 42, oct, gain, lac));
-                println!("ridged oct={oct} gain={gain} lac={lac}: mean={m:.4} std={sd:.4}");
                 assert!((m - 0.5).abs() < 0.06, "ridged mean {m}");
                 assert!((0.12..0.23).contains(&sd), "ridged std {sd} (oct {oct})");
             }
@@ -861,24 +860,6 @@ mod tests {
         // periodic: same statistics
         let (_, sd, _, _) = stats(|x, y| fbm(x, y, [16, 16], 3, 5, 0.5, 2.0));
         assert!((0.13..0.22).contains(&sd), "fbm periodic std {sd}");
-    }
-
-    /// Measurements used to choose the constants (cargo test calib -- --nocapture).
-    #[test]
-    fn calib() {
-        let (m, sd, lo, hi) = stats(|x, y| perlin_s(x, y, [0, 0], 1));
-        println!("perlin_s: mean={m:.4} std={sd:.4} min={lo:.4} max={hi:.4}");
-        let rn = |x: f32, y: f32, s: u32| {
-            let n = 1.0 - (perlin_s(x, y, [0, 0], s) * std::f32::consts::SQRT_2).abs();
-            n * n
-        };
-        let (m0, s0, _, _) = stats(|x, y| rn(x, y, 1));
-        let (m1, s1, _, _) =
-            stats(|x, y| rn(x * 2.0 + 0.75, y * 2.0 + 0.57, 2) * (rn(x, y, 1) * 2.0).min(1.0));
-        println!(
-            "ridge: M0={m0:.4} S0={s0:.4} M1={m1:.4} S1={s1:.4} VR={:.4}",
-            (s1 / s0) * (s1 / s0)
-        );
     }
 
     #[test]
@@ -970,7 +951,12 @@ mod tests {
         blur(&mut k, res, 2, 5.0, false);
         assert!(k.iter().all(|&v| (v - 0.37).abs() < 1e-5));
 
-        // radius larger than the image, zero sigma: no panic
+        // radius larger than the image, zero sigma, huge or infinite sigma: no panic
+        for s in [1e30f32, f32::INFINITY] {
+            let mut h = img.clone();
+            blur(&mut h, 64, 3, s, true);
+            assert!((mean(&h) - mean(&img)).abs() < 1e-3);
+        }
         let mut big = img.clone();
         blur(&mut big, 64, 3, 200.0, true);
         assert!((mean(&big) - mean(&img)).abs() < 1e-4);
