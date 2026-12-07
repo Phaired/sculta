@@ -309,6 +309,7 @@ struct Mat {
     metal: f32,
     rough: f32,
     emissive: V3,
+    emissive_tex: Option<usize>,
     base_tex: Option<usize>,
     orm_tex: Option<usize>,
     normal_tex: Option<usize>,
@@ -513,6 +514,7 @@ impl Scene {
                     f(&m["emissiveFactor"], 1, 0.0),
                     f(&m["emissiveFactor"], 2, 0.0),
                 ],
+                emissive_tex: tex(&m["emissiveTexture"], true),
                 base_tex: tex(&pbr["baseColorTexture"], true),
                 occlusion: orm_tex.is_some()
                     && m["occlusionTexture"]["index"].as_u64().map(|i| i as usize) == orm_tex,
@@ -533,6 +535,7 @@ impl Scene {
             metal: 0.0,
             rough: 0.6,
             emissive: [0.0; 3],
+            emissive_tex: None,
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
@@ -548,6 +551,7 @@ impl Scene {
             metal: 0.0,
             rough: 1.0,
             emissive: [0.0; 3],
+            emissive_tex: None,
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
@@ -1042,6 +1046,10 @@ impl Scene {
         let diff = mul(base, 1.0 - metal);
 
         let mut col = m.emissive;
+        if let Some(i) = m.emissive_tex {
+            let c = self.texs[i].sample(uv, dx, dy);
+            col = vmul(col, [c[0], c[1], c[2]]);
+        }
         // directional key light: Lambert + GGX, cast shadow
         let l = cam.key;
         let nl = dot(n, l);

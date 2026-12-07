@@ -219,6 +219,8 @@ pub struct Compiled {
     pub metal: Option<u16>,
     pub height: Option<u16>,
     pub alpha: Option<u16>,
+    /// `emit` output: emitted colour (rgb, or grey float), baked to an emissive texture.
+    pub emit: Option<(u16, Ty)>,
     pub size: u32,
     pub tile: bool,
     pub aa: u32,
@@ -552,12 +554,26 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         }
         Some(v) => (v.slot, v.ty),
     };
+    let emit = match cx.vars.get("emit") {
+        None => None,
+        Some(v) if !matches!(v.ty, Ty::F | Ty::V3) => {
+            return err(
+                0,
+                format!(
+                    "'emit' must be rgb (vec3) or float, it is a {}",
+                    v.ty.name()
+                ),
+            );
+        }
+        Some(v) => Some((v.slot, v.ty)),
+    };
     let (stmt_text, blur_text) = text_flow(&cx.out, &cx.blurs, cx.nslots as usize);
     Ok(Compiled {
         rough: get("rough", true)?,
         metal: get("metal", true)?,
         height: get("height", true)?,
         alpha: get("alpha", true)?,
+        emit,
         base,
         stmts: cx.out,
         nslots: cx.nslots as usize,

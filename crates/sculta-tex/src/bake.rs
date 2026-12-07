@@ -254,10 +254,12 @@ struct Maps {
     nrm: Vec<u8>,
     /// Opacity (8 bits per pixel) when the `.ftex` sets `alpha`.
     alpha: Option<Vec<u8>>,
+    /// Emitted colour (sRGB, 3 bytes per pixel) when the `.ftex` sets `emit`.
+    emit: Option<Vec<u8>>,
 }
 
 impl Maps {
-    fn new(w: u32, h: u32, alpha: bool) -> Maps {
+    fn new(w: u32, h: u32, alpha: bool, emit: bool) -> Maps {
         let n = (w * h) as usize * 3;
         let mut nrm = vec![128u8; n];
         for p in nrm.chunks_mut(3) {
@@ -270,6 +272,7 @@ impl Maps {
             orm: vec![255; n],
             nrm,
             alpha: alpha.then(|| vec![255; n / 3]),
+            emit: emit.then(|| vec![0; n]),
         }
     }
     /// Fills a `w` x `h` rectangle at (x, y) with a constant colour (sRGB), roughness and
@@ -283,6 +286,9 @@ impl Maps {
                 self.nrm[d..d + 3].copy_from_slice(&[128, 128, 255]);
                 if let Some(a) = &mut self.alpha {
                     a[d / 3] = 255;
+                }
+                if let Some(e) = &mut self.emit {
+                    e[d..d + 3].fill(0);
                 }
             }
         }
@@ -309,6 +315,10 @@ impl Maps {
                 ]);
                 if let Some(a) = &mut self.alpha {
                     a[d / 3] = q8(img.alpha.as_ref().map_or(1.0, |p| p[s]));
+                }
+                if let Some(e) = &mut self.emit {
+                    let c = img.emit.as_ref().map_or([0.0; 3], |p| p[s]);
+                    e[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
                 }
             }
         }
@@ -1292,7 +1302,7 @@ fn bake_material(
         size = pot_size(size, max_size);
         let img = crate::render(&c0, size, c0.aa);
         let n = output::normals(&img);
-        let mut m = Maps::new(size, size, c0.alpha.is_some());
+        let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some());
         m.paste(&img, &n, 0, 0, 0);
         let uvs = geo
             .iter()
@@ -1458,7 +1468,7 @@ fn bake_material(
                 (edge_rgb.unwrap_or(c), r, mt)
             })
             .collect();
-        let mut m = Maps::new(aw, ah, c0.alpha.is_some());
+        let mut m = Maps::new(aw, ah, c0.alpha.is_some(), c0.emit.is_some());
         // unused atlas area: mean swatch (keeps distant mip levels neutral)
         let k = swatch.len().max(1) as f32;
         let mean = swatch.iter().fold(([0.0f32; 3], 0.0f32, 0.0f32), |a, s| {
@@ -1594,7 +1604,12 @@ fn bake_material(
         },
     );
     let (b, o, n) = (b?, o?, n?);
-    let bytes = b.len() + o.len() + n.len();
+    // `emit`: emissive colour, encoded like the opaque base colour
+    let e = match &maps.emit {
+        Some(e) => Some(jpeg_bytes(maps.w, maps.h, e, q)?),
+        None => None,
+    };
+    let bytes = b.len() + o.len() + n.len() + e.as_ref().map_or(0, Vec::len);
     *image_bytes += bytes;
     let s = glb.add_sampler(wrap);
     let base_mime = if maps.alpha.is_some() {
@@ -1611,6 +1626,11 @@ fn bake_material(
     glb.set_pbr_textures(mi, Some(tb), Some(to), Some(tn));
     if maps.alpha.is_some() {
         glb.set_alpha_blend(mi);
+    }
+    if let Some(e) = e {
+        let ie = glb.add_image(e, "image/jpeg", &format!("{name}_emit"));
+        let te = glb.add_texture(ie, s, &format!("{name}_emit"));
+        glb.set_emissive_texture(mi, te);
     }
     let text = text_px
         .map(|p| format!(", text {p:.0} px"))
@@ -2308,6 +2328,68 @@ mod tests {
             let alphas: Vec<u8> = buf.chunks_exact(4).map(|p| p[3]).collect();
             assert!(alphas.iter().any(|&a| a < 200), "{src}: alpha lost");
         }
+    }
+
+    #[test]
+    fn bake_emit_gives_an_emissive_texture() {
+        // without emit: no emissive texture, no factor
+        let (g, _) = bake(&textured(bevelled_slab(), tex(LABEL)));
+        let mat = &g.json["materials"][0];
+        assert!(mat.get("emissiveTexture").is_none() && mat.get("emissiveFactor").is_none());
+        assert_eq!(g.json["images"].as_array().unwrap().len(), 3);
+        let src = "size 64\nbase = rgb(0.1)\nemit = rgb(1,0.8,0)*text(\"7\", size=0.6)";
+        for (factor, want) in [
+            ([0.0; 3], [1.0, 1.0, 1.0]),
+            ([0.5, 0.25, 0.0], [0.5, 0.25, 0.0]),
+        ] {
+            let mut m = textured(bevelled_slab(), tex(src));
+            m.materials[0].emissive = factor;
+            for tile in [false, true] {
+                let mut m = m.clone();
+                if tile {
+                    m.materials[0].tex =
+                        Some(Box::new(tex(&src.replace("size 64", "size 64 tile"))));
+                }
+                let (g, _) = bake(&m);
+                let mat = &g.json["materials"][0];
+                let f: Vec<f64> = mat["emissiveFactor"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_f64().unwrap())
+                    .collect();
+                // the export stores mat(emissive=) in linear light
+                for k in 0..3 {
+                    let w = if factor == [0.0; 3] {
+                        want[k]
+                    } else {
+                        srgb_to_linear(want[k])
+                    };
+                    assert!((f[k] - w as f64).abs() < 1e-4, "{mat}");
+                }
+                let t = mat["emissiveTexture"]["index"].as_u64().unwrap() as usize;
+                let img =
+                    &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+                assert_eq!(img["mimeType"], "image/jpeg");
+                let b = g
+                    .blob(img["bufferView"].as_u64().unwrap() as usize)
+                    .unwrap();
+                let px = jpeg_decoder::Decoder::new(std::io::Cursor::new(b))
+                    .decode()
+                    .unwrap();
+                // glyph lit (yellow), background dark
+                assert!(px
+                    .chunks_exact(3)
+                    .any(|p| p[0] > 200 && p[1] > 150 && p[2] < 80));
+                assert!(px.chunks_exact(3).filter(|p| p[0] < 30).count() > px.len() / 6);
+            }
+        }
+        // `emit` must be a colour or a grey level
+        let e = crate::build("base = rgb(1)\nemit = vec(1,2)", 1)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("'emit' must be rgb"), "{e}");
     }
 
     #[test]

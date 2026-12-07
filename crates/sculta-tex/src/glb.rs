@@ -713,6 +713,26 @@ impl Glb {
     }
 
     /// Sets `alphaMode: "BLEND"` on material `mat` (its base colour texture carries alpha).
+    /// Sets the emissive texture of material `mat`; its `emissiveFactor` (from
+    /// `mat(emissive=)`) becomes the multiplier, `[1, 1, 1]` when unset or black.
+    pub fn set_emissive_texture(&mut self, mat: usize, tex: usize) {
+        if let Some(m) = self
+            .json
+            .get_mut("materials")
+            .and_then(|m| m.get_mut(mat))
+            .and_then(Value::as_object_mut)
+        {
+            let lit = m
+                .get("emissiveFactor")
+                .and_then(Value::as_array)
+                .is_some_and(|f| f.iter().any(|x| x.as_f64().unwrap_or(0.0) > 0.0));
+            if !lit {
+                m.insert("emissiveFactor".into(), json!([1.0, 1.0, 1.0]));
+            }
+            m.insert("emissiveTexture".into(), json!({"index": tex}));
+        }
+    }
+
     pub fn set_alpha_blend(&mut self, mat: usize) {
         if let Some(m) = self
             .json

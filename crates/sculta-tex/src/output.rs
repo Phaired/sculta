@@ -8,6 +8,8 @@ pub struct Images {
     pub res: u32,
     pub base: Vec<[f32; 3]>, // sRGB colour 0..1
     pub alpha: Option<Vec<f32>>,
+    /// Emitted colour (sRGB 0..1) when the `.ftex` sets `emit`.
+    pub emit: Option<Vec<[f32; 3]>>,
     pub rough: Vec<f32>,
     pub metal: Vec<f32>,
     pub height: Vec<f32>, // 0..1
@@ -69,7 +71,7 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.to_string())
 }
 
-/// Writes base.png (RGB, or RGBA with alpha), orm.png (R=1 AO, G=rough, B=metal) and
+/// Writes base.png (RGB, or RGBA with alpha), emit.png (with `emit`), orm.png (R=1 AO, G=rough, B=metal) and
 /// normal.png (n*0.5+0.5) to `dir` (created if needed). 8 bits, clamped values.
 pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> std::io::Result<()> {
     let res = img.res;
@@ -126,7 +128,15 @@ pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> s
             )
         },
     );
-    a.and(b).and(c)
+    a.and(b).and(c)?;
+    if let Some(e) = &img.emit {
+        let e: Vec<u8> = e
+            .iter()
+            .flat_map(|c| [q8(c[0]), q8(c[1]), q8(c[2])])
+            .collect();
+        write_png(&dir.join("emit.png"), res, res, 3, &e)?;
+    }
+    Ok(())
 }
 
 const THUMB_MAX: usize = 256;
@@ -354,6 +364,7 @@ mod tests {
             res,
             base,
             alpha: None,
+            emit: None,
             rough,
             metal: vec![0.0; r * r],
             height,
@@ -370,6 +381,7 @@ mod tests {
             res,
             base: vec![[0.5; 3]; r * r],
             alpha: None,
+            emit: None,
             rough: vec![0.5; r * r],
             metal: vec![0.0; r * r],
             height: (0..r * r).map(|i| f(i % r, i / r)).collect(),

@@ -207,18 +207,25 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
 
     let aa = aa.max(1);
     let inv = 1.0 / (aa * aa) as f32;
-    let rows: Vec<Vec<[f32; 7]>> = (0..r)
+    let rows: Vec<Vec<[f32; 10]>> = (0..r)
         .into_par_iter()
         .map(|y| {
             let mut slots = Slots::new(c.nslots);
-            let outputs: Vec<u16> = [Some(c.base.0), c.rough, c.metal, c.height, c.alpha]
-                .into_iter()
-                .flatten()
-                .collect();
+            let outputs: Vec<u16> = [
+                Some(c.base.0),
+                c.rough,
+                c.metal,
+                c.height,
+                c.alpha,
+                c.emit.map(|e| e.0),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             let mut text = f32::INFINITY;
             let mut out = Vec::with_capacity(r);
             for x in 0..r {
-                let mut acc = [0.0f32; 7];
+                let mut acc = [0.0f32; 10];
                 for sy in 0..aa {
                     for sx in 0..aa {
                         let uv = [
@@ -236,12 +243,16 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                         );
                         // only text that reaches an output map counts for legibility
                         text = text.min(slots.text_of(outputs.iter().copied()));
-                        let b = slots.v[c.base.0 as usize];
-                        let (br, bg, bb) = if c.base.1 == Ty::F {
-                            (b[0], b[0], b[0])
-                        } else {
-                            (b[0], b[1], b[2])
+                        let rgb = |(s, t): (u16, Ty)| {
+                            let b = slots.v[s as usize];
+                            if t == Ty::F {
+                                [b[0], b[0], b[0]]
+                            } else {
+                                [b[0], b[1], b[2]]
+                            }
                         };
+                        let [br, bg, bb] = rgb(c.base);
+                        let [er, eg, eb] = c.emit.map(rgb).unwrap_or([0.0; 3]);
                         let g =
                             |s: Option<u16>, d: f32| s.map(|s| slots.v[s as usize][0]).unwrap_or(d);
                         let vals = [
@@ -252,8 +263,11 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                             g(c.metal, 0.0),
                             g(c.height, 0.5),
                             g(c.alpha, 1.0),
+                            er,
+                            eg,
+                            eb,
                         ];
-                        for k in 0..7 {
+                        for k in 0..10 {
                             acc[k] += vals[k];
                         }
                     }
@@ -267,11 +281,22 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             out
         })
         .collect();
-    let px: Vec<[f32; 7]> = rows.into_iter().flatten().collect();
+    let px: Vec<[f32; 10]> = rows.into_iter().flatten().collect();
     Images {
         res,
         base: px.iter().map(|p| [p[0], p[1], p[2]]).collect(),
         alpha: c.alpha.map(|_| px.iter().map(|p| p[6]).collect()),
+        emit: c.emit.map(|_| {
+            px.iter()
+                .map(|p| {
+                    [
+                        p[7].clamp(0.0, 1.0),
+                        p[8].clamp(0.0, 1.0),
+                        p[9].clamp(0.0, 1.0),
+                    ]
+                })
+                .collect()
+        }),
         rough: px.iter().map(|p| p[3]).collect(),
         metal: px.iter().map(|p| p[4]).collect(),
         height: px.iter().map(|p| p[5]).collect(),
