@@ -148,4 +148,6 @@ fn limits_and_errors() {
     assert!(err("xs = [a for a in 3]").contains("expected range(...) or a list"));
     assert!(err("xs = [a for a in range(3) if]").contains("missing condition"));
     assert!(err("xs = [a for a in range(3)").contains("']'"));
+    let many = format!("xs = [1 for a in [1]{}]", " if 1".repeat(5000));
+    assert!(err(&many).contains("clauses"));
 }

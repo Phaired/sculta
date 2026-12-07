@@ -306,6 +306,7 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
 }
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
+const MAX_COMP_CLAUSES: usize = 16;
 const MAX_MACRO_DEPTH: usize = 16;
 const MAX_MACRO_CALLS: usize = 2048;
 
@@ -1442,6 +1443,9 @@ impl<'a> Parser<'a> {
             }
             k += 1;
         };
+        if marks.len() > MAX_COMP_CLAUSES {
+            return Err(format!("{ctx}: more than {MAX_COMP_CLAUSES} 'for'/'if' clauses"));
+        }
         let mut clauses = Vec::with_capacity(marks.len());
         for (n, &m) in marks.iter().enumerate() {
             let end = marks.get(n + 1).copied().unwrap_or(close);
