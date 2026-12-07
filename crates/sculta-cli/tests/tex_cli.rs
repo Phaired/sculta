@@ -159,7 +159,7 @@ fn preview_cam_takes_script_coordinates() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What macOS Preview / Quick Look get wrong (`outils/apercu` findings): its importer writes
+/// What macOS Preview / Quick Look get wrong (checked against Preview's own renderer): its importer writes
 /// occlusion as texture*strength, ignores COLOR_0 and TANGENT, and culls the back faces of
 /// single-sided meshes. A baked Sculta GLB must not depend on any of these: occlusion
 /// strength 1 (or absent), no COLOR_0 on textured primitives, triangles wound like their

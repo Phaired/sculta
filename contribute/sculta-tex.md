@@ -70,7 +70,8 @@ on world axes. Coordinates follow the part through rigid transforms.
 Export (`export.rs`): `TEXCOORD_0 = (u, -v)` in metres (`-v` because glTF images are top-down),
 custom `_INST` attribute (FLOAT, per vertex; vertices split on instance boundaries), material
 `extras.sculta_tex` = serialized `TexRef`. The material dedup key includes `tex`. Materials without
-`tex` export byte-identically to before.
+`tex` export as before; the only addition to every GLB is `asset.extras.sculta_unit`
+(the script unit, read back by `tex preview --cam`).
 
 ## Baking (`crates/sculta-tex`, port of forma-tex)
 
