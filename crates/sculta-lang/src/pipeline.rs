@@ -10,7 +10,7 @@
 use sculta_core::boolean::BoolOp;
 use sculta_core::math::{Aabb, Vec3};
 use sculta_core::selector::{EdgeSelector, FaceSelector};
-use sculta_core::{PolyMesh, Scene};
+use sculta_core::{PolyMesh, Scene, TexRef, TexVal};
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -396,6 +396,88 @@ fn check_allowed_kwargs(kw: &HashMap<String, Val>, allowed: &[&str], ctx: &str) 
     }
 }
 
+/// One texture param item: number, string, or an `(r,g,b)` tuple inside a list (→ `"#rrggbb"`).
+fn tex_val(v: &Val, in_list: bool, key: &str, ctx: &str) -> Result<TexVal, String> {
+    match v {
+        Val::Num(n) => Ok(TexVal::Num(*n)),
+        Val::Bool(b) => Ok(TexVal::Num(f64::from(u8::from(*b)))),
+        Val::Str(s) => Ok(TexVal::Str(s.clone())),
+        Val::List(c) if in_list && c.len() == 3 && c.iter().all(|x| matches!(x, Val::Num(_))) => {
+            let mut hex = String::from("#");
+            for x in c {
+                let n = x.as_num(ctx)?;
+                hex.push_str(&format!("{:02x}", (n.clamp(0.0, 1.0) * 255.0).round() as u8));
+            }
+            Ok(TexVal::Str(hex))
+        }
+        _ => Err(format!(
+            "{ctx}: texture param '{key}' expects a number, a string (\"#rrggbb\", text) or a per-instance list of numbers/strings/(r,g,b)"
+        )),
+    }
+}
+
+/// Texture kwargs of a `mat(..., tex=)`: `seed variants tile size order`, then every kwarg that is
+/// not a regular mat() one becomes a texture param (scalar → `set`, list → `per`), sorted by name.
+fn parse_tex_ref(kw: &HashMap<String, Val>, regular: &[&str], meters_per_unit: f64, ctx: &str) -> Result<TexRef, String> {
+    let mut t = TexRef::default();
+    let src = match kw.get("tex") {
+        Some(Val::Str(s)) if !s.trim().is_empty() => s,
+        _ => return Err(format!("{ctx}: tex= expects a .ftex path or inline source string (e.g. tex=\"oak.ftex\")")),
+    };
+    // Inline source (contains '='): `\n` written in the script string separates .ftex lines.
+    t.src = if src.contains('=') { src.replace("\\n", "\n") } else { src.clone() };
+    let int = |key: &str, lo: usize, hi: usize| -> Result<Option<u32>, String> {
+        let Some(v) = kw.get(key) else { return Ok(None) };
+        let c = format!("{ctx}: {key}=");
+        let n = whole_count(v.as_num(&c)?, &c)?;
+        if n < lo || n > hi {
+            return Err(format!("{c}{n} out of range (use {lo}..{hi})"));
+        }
+        Ok(Some(n as u32))
+    };
+    if let Some(n) = int("seed", 0, u32::MAX as usize)? {
+        t.seed = n;
+    }
+    if let Some(n) = int("variants", 1, 4096)? {
+        t.variants = n;
+    }
+    if let Some(n) = int("size", 16, 8192)? {
+        t.size = n;
+    }
+    if let Some(v) = kw.get("tile") {
+        let c = format!("{ctx}: tile=");
+        let tile = v.as_num(&c)?;
+        if !tile.is_finite() || tile <= 0.0 {
+            return Err(format!("{c}{tile} must be a positive length per texture tile, in script units (e.g. tile=0.5)"));
+        }
+        t.tile = (tile * meters_per_unit) as f32;
+    }
+    if let Some(v) = kw.get("order") {
+        t.order = v
+            .as_str(ctx)
+            .map_err(|_| format!("{ctx}: order= expects a string (\"angle\", \"x\", \"-x\", \"y\", \"z\", \"xz\")"))?
+            .to_string();
+    }
+    let mut keys: Vec<&String> = kw
+        .keys()
+        .filter(|k| !regular.contains(&k.as_str()) && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order"))
+        .collect();
+    keys.sort_unstable();
+    for key in keys {
+        match &kw[key] {
+            Val::List(items) if items.is_empty() => {
+                return Err(format!("{ctx}: texture param '{key}' is an empty list (give one value per instance)"));
+            }
+            Val::List(items) => {
+                let vals = items.iter().map(|v| tex_val(v, true, key, ctx)).collect::<Result<Vec<_>, _>>()?;
+                t.per.push((key.clone(), vals));
+            }
+            v => t.set.push((key.clone(), tex_val(v, false, key, ctx)?)),
+        }
+    }
+    Ok(t)
+}
+
 fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, lo: usize, hi: usize) {
     if requested < lo || requested > hi {
         let clamped = requested.clamp(lo, hi);
@@ -627,6 +709,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "double_sided",
             "faces",
             "tag",
+            "tex",
         ],
         "mirror" => &["axis", "union"],
         "pattern_linear" | "array" => &["count", "n", "step", "union"],
@@ -2149,9 +2232,11 @@ impl<'a> Parser<'a> {
                     let base_bb = base.aabb();
                     let mut combined = PolyMesh::new();
                     let mut inst_bbs: Vec<Aabb> = Vec::with_capacity(pts.len());
-                    for p in pts {
+                    let stride = base.max_inst().max(1);
+                    for (k, p) in pts.into_iter().enumerate() {
                         let mut inst = base.clone();
                         inst.translate(p);
+                        inst.tag_copy(k as u32, stride);
                         let ibb = if base_bb.is_valid() {
                             Aabb {
                                 min: base_bb.min + p,
@@ -2214,8 +2299,12 @@ impl<'a> Parser<'a> {
         line: usize,
     ) -> Result<PolyMesh, String> {
         let ctx = format!("line {line}: | {op_name}()");
+        // A mat() with tex= takes free-form texture params (TexRef.set / TexRef.per), validated in the op itself.
+        let textured = matches!(op_name, "mat" | "material") && kw.contains_key("tex");
         if let Some(allowed) = allowed_pipe_kwargs(op_name) {
-            check_allowed_kwargs(&kw, allowed, &ctx)?;
+            if !textured {
+                check_allowed_kwargs(&kw, allowed, &ctx)?;
+            }
         }
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
         let op_id = self.scene.next_op();
@@ -2226,7 +2315,13 @@ impl<'a> Parser<'a> {
                     "intersect" => BoolOp::Intersect,
                     _ => BoolOp::Difference,
                 };
-                let other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(&ctx)?;
+                let mut other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(&ctx)?;
+                // Added copies keep an instance id (order of at=[...], row-major when nested) for
+                // per-instance texture params; cut/intersect tools must not leak theirs onto the result.
+                let tag = matches!(kind, BoolOp::Union);
+                if !tag {
+                    other_mesh.faces.iter_mut().for_each(|f| f.inst = 0);
+                }
                 let placements = if let Some(at) = kw.get("at") {
                     let pts = at.as_vec3_list(&ctx)?;
                     if pts.len() > MAX_BATCH_POINTS {
@@ -2237,12 +2332,17 @@ impl<'a> Parser<'a> {
                     vec![Vec3::ZERO]
                 };
                 if placements.len() > 1 {
+                    let stride = other_mesh.max_inst().max(1);
                     let tools: Vec<PolyMesh> = placements
                         .into_iter()
-                        .map(|p| {
+                        .enumerate()
+                        .map(|(k, p)| {
                             let mut inst = other_mesh.clone();
                             if p.len_sq() > 1e-12 {
                                 inst.translate(p);
+                            }
+                            if tag {
+                                inst.tag_copy(k as u32, stride);
                             }
                             inst
                         })
@@ -2452,6 +2552,12 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
+                let tex = if textured {
+                    let regular = allowed_pipe_kwargs(op_name).unwrap_or(&[]);
+                    Some(Box::new(parse_tex_ref(&kw, regular, self.scene.unit.meters_per_unit(), &ctx)?))
+                } else {
+                    None
+                };
                 let mat = sculta_core::Material {
                     name: mname,
                     color: rgba,
@@ -2462,7 +2568,7 @@ impl<'a> Parser<'a> {
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
-                    tex: None,
+                    tex,
                 };
                 mesh.assign_material(mat, tag_filter);
                 Ok(mesh)

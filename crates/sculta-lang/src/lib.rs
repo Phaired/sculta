@@ -168,7 +168,7 @@ add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate) remesh(remesh,bisect,load) scene(group,inst)"#;
+Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -229,7 +229,15 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Pass `scene: true` to MCP `export` (or `--scene` in `sculta eval` / `sculta render` / `sculta draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene)")),
+        "tex" | "texture" | "textures" => Ok(
+            "Sculta-Pipe // Procedural textures (.ftex; baked into GLB by `tex` builds, UVs automatic):\n\
+             - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path, or inline source if it contains `=` (lines split by `;` or `\\n`). tile: length of one tile in script units (units() first).\n\
+             - Other kwargs set .ftex params: number/string (\"#rrggbb\", text) = constant; list = per instance ((r,g,b) items = colors): `teinte=[\"#111\",\"#b00\"], label=[0,32,15]`. Not params: r m a faces tag.\n\
+             - Instance k (id k+1) takes list[k % len]; ids = order of at=[...] points and array()/radial() copies, row-major when nested. No ids: connected components sorted by order= (\"angle\"|\"x\"|\"-x\"|\"y\"|\"z\"|\"xz\").\n\
+             .ftex (full: `sculta tex --spec`): `size 1024 tile`; `param usure = 0.5 [0..1]`; `param teinte = #c0392b`; `v = expr`; inputs uv pos; outputs base rough metal height; fns rgb mix smoothstep noise fbm voronoi warp bricks stripes rand pick text sel.\n\
+             Ex: `mat(\"oak\", tex=\"size 512 tile; base = rgb(0.5,0.33,0.16)*(0.7+0.6*fbm(pos*vec(2,40)))\", seed=3, tile=0.6)`"
+        ),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex)")),
     }
 }
 

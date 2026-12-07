@@ -66,6 +66,7 @@ Query via `sculta spec --topic <name>`, `npx sculta-3d spec --topic <name>`, `GE
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `decimate(ratio=0.5, faces=)` |
 | `remesh` | `remesh` | `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|obj\|stl", yup=)` |
 | `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
+| `tex` | `tex`, `texture`, `textures` | Procedural `.ftex` textures (opt-in feature `tex`): `mat(name, tex="f.ftex"\|"inline", seed=, variants=, tile=, size=, order=, <param>=v\|[per-instance list])`; instance ids from `at=[...]` / `array` / `radial` copies |
 
 ## Invariant metrics (`MeshInvariants`)
 
