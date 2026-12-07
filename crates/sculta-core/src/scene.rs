@@ -979,6 +979,13 @@ impl Scene {
         self.parts.values().any(|p| tex(&p.mesh)) || self.instances.values().flatten().any(|i| tex(&i.mesh))
     }
 
+    /// Every material of the parts then the instance prototypes (each in name order).
+    pub fn materials(&self) -> impl Iterator<Item = &crate::mesh::Material> {
+        let parts = self.parts.values().flat_map(|p| p.mesh.materials.iter());
+        let insts = self.instances.values().flatten().flat_map(|i| i.mesh.materials.iter());
+        parts.chain(insts)
+    }
+
     /// Rewrite the materials of every part and instance prototype in place (export-time overrides,
     /// e.g. the flat colour of procedural textures). Geometry, caches and history are untouched.
     pub fn map_materials(&mut self, mut f: impl FnMut(&mut crate::mesh::Material)) {

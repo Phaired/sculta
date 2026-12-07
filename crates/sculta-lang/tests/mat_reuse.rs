@@ -1,0 +1,107 @@
+//! `mat("name")` alone reuses the material defined earlier under that name; an undefined name
+//! or a conflicting redefinition warns.
+
+use sculta_core::{Material, Scene};
+use sculta_lang::{eval_script, Dialect};
+
+fn run(scene: &mut Scene, src: &str) -> Vec<String> {
+    let obs = eval_script(scene, Dialect::Pipe, src).unwrap_or_else(|e| panic!("{src}\n=> {e}"));
+    assert!(obs.ok, "{}", obs.text);
+    obs.warnings
+}
+
+fn mat_of(s: &Scene, part: &str) -> Material {
+    let m = s.get_part(part).expect("part");
+    assert_eq!(m.materials.len(), 1, "{part}: {:?}", m.materials);
+    m.materials[0].clone()
+}
+
+#[test]
+fn name_only_reuses_earlier_definition() {
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"chrome\", color=(0.9, 0.9, 0.95), metallic=0.7, roughness=0.2, emissive=(0.1, 0, 0))\n\
+         b = sphere(1) | move(5, 0, 0) | mat(\"chrome\")\n\
+         c = cyl(1, 2) | move(10, 0, 0) | material(name=\"chrome\")",
+    );
+    assert!(w.iter().all(|w| !w.contains("chrome")), "{w:?}");
+    let a = mat_of(&s, "a");
+    assert_eq!(a.metallic, 0.7);
+    assert_eq!(mat_of(&s, "b"), a);
+    assert_eq!(mat_of(&s, "c"), a);
+}
+
+#[test]
+fn name_only_reuses_tex_definition() {
+    let mut s = Scene::new();
+    run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"wood\", color=(0.5, 0.3, 0.1), tex=\"oak.ftex\", seed=3, grain=2)\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(\"wood\")",
+    );
+    let b = mat_of(&s, "b");
+    assert_eq!(b, mat_of(&s, "a"));
+    assert_eq!(b.tex.as_ref().map(|t| t.src.as_str()), Some("oak.ftex"));
+}
+
+#[test]
+fn name_only_reuses_across_evals_of_one_scene() {
+    let mut s = Scene::new();
+    run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"red\", color=(1, 0, 0), roughness=0.9)",
+    );
+    let w = run(&mut s, "b = sphere(1) | move(4, 0, 0) | mat(\"red\")");
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(mat_of(&s, "b"), mat_of(&s, "a"));
+}
+
+#[test]
+fn name_only_undefined_warns_and_keeps_default() {
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"ghost\")\nb = box(1, 1, 1) | move(3, 0, 0) | mat(\"ghost\")",
+    );
+    let hits: Vec<_> = w
+        .iter()
+        .filter(|w| w.contains("mat 'ghost' has no definition; using default"))
+        .collect();
+    assert_eq!(hits.len(), 1, "warns once: {w:?}");
+    let a = mat_of(&s, "a");
+    assert_eq!(a.name, "ghost");
+    assert_eq!(a.color, [0.78, 0.80, 0.84, 1.0]);
+    assert_eq!((a.metallic, a.roughness), (0.0, 0.5));
+}
+
+#[test]
+fn redefinition_with_other_params_warns_and_latest_wins() {
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"paint\", color=(1, 0, 0))\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(\"paint\", color=(0, 0, 1))\n\
+         c = box(1, 1, 1) | move(6, 0, 0) | mat(\"paint\")",
+    );
+    assert!(
+        w.iter()
+            .any(|w| w.contains("mat 'paint' redefined with different parameters")),
+        "{w:?}"
+    );
+    assert_eq!(mat_of(&s, "a").color, [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(mat_of(&s, "c"), mat_of(&s, "b"));
+}
+
+#[test]
+fn identical_redefinition_and_unnamed_mats_do_not_warn() {
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"paint\", color=(1, 0, 0))\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(\"paint\", color=(1, 0, 0))\n\
+         c = box(1, 1, 1) | move(6, 0, 0) | mat(color=(0, 1, 0))\n\
+         d = box(1, 1, 1) | move(9, 0, 0) | mat(color=(0, 0, 1))",
+    );
+    assert!(w.iter().all(|w| !w.contains("mat '")), "{w:?}");
+}

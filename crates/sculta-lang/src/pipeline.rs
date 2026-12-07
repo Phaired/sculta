@@ -804,6 +804,10 @@ struct Parser<'a> {
     /// Keyword args of the call parsed last whose value is a literal tuple `(a, b, c[, d])` of
     /// numbers: a `mat(tex=)` param written that way is one colour, not a per-instance list.
     tuple_kw: HashSet<String>,
+    /// Materials defined so far by a named `mat("name", ...)`, reused by a name-only `mat("name")`.
+    named_mats: HashMap<String, sculta_core::Material>,
+    /// Material names already warned about (undefined or redefined), so each warns once.
+    mat_warned: HashSet<String>,
 }
 
 #[inline]
@@ -2570,7 +2574,24 @@ impl<'a> Parser<'a> {
                 Ok(mesh)
             }
             "mat" | "material" => {
-                let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("mat").to_string();
+                let explicit = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(&ctx)).transpose()?.map(str::to_string);
+                let mname = explicit.clone().unwrap_or_else(|| "mat".to_string());
+                // `mat("name")` alone (faces=/tag= allowed) reuses the definition of that name: the
+                // last one of this script, else one already in the scene (earlier evals).
+                let name_only = explicit.is_some()
+                    && pos.len() <= 1
+                    && kw.keys().all(|k| matches!(k.as_str(), "name" | "faces" | "tag"));
+                if name_only {
+                    let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
+                    let known = self.named_mats.get(&mname).or_else(|| self.scene.materials().filter(|m| m.name == mname).last()).cloned();
+                    if let Some(m) = known {
+                        mesh.assign_material(m, tag_filter);
+                        return Ok(mesh);
+                    }
+                    if self.mat_warned.insert(mname.clone()) {
+                        self.scene.push_warning(format!("{ctx}: mat '{mname}' has no definition; using default (define it once with mat(\"{mname}\", color=..., ...) before reusing it by name)"));
+                    }
+                }
                 // With tex=, a list of colours gives one per instance (the .ftex input `color`);
                 // the flat colour (builds without textures) is the first one.
                 let colors: Option<Vec<[f32; 4]>> = match kw.get("color").or_else(|| pos.get(1)) {
@@ -2643,6 +2664,15 @@ impl<'a> Parser<'a> {
                     double_sided,
                     tex,
                 };
+                if explicit.is_some() && !name_only {
+                    let mname = mat.name.clone();
+                    if let Some(prev) = self.named_mats.get(&mname) {
+                        if prev != &mat && self.mat_warned.insert(mname.clone()) {
+                            self.scene.push_warning(format!("{ctx}: mat '{mname}' redefined with different parameters; parts keep the definition they were given, a later mat(\"{mname}\") alone uses the newest (give each variant its own name)"));
+                        }
+                    }
+                    self.named_mats.insert(mname, mat.clone());
+                }
                 mesh.assign_material(mat, tag_filter);
                 Ok(mesh)
             }
@@ -2831,6 +2861,8 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         refined_reads: Vec::new(),
         invariant_err: None,
         tuple_kw: HashSet::new(),
+        named_mats: HashMap::new(),
+        mat_warned: HashSet::new(),
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
 }
