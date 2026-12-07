@@ -1,0 +1,151 @@
+//! Multi-clause list comprehensions, iteration over lists, `if` filters, indexing, `str()`,
+//! and `add([meshes])`.
+use sculta_core::Scene;
+use sculta_lang::{eval_script, Dialect};
+
+fn run(script: &str) -> Scene {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let obs = eval_script(&mut s, Dialect::Pipe, script).unwrap_or_else(|e| panic!("script failed:\n{script}\nerr: {e}"));
+    assert!(obs.ok, "expected ok observation, got: {}", obs.text);
+    s
+}
+
+fn err(script: &str) -> String {
+    let mut s = Scene::new();
+    eval_script(&mut s, Dialect::Pipe, script).expect_err("script should fail")
+}
+
+/// Size of part `p` along x, y, z.
+fn size(s: &Scene, name: &str) -> (f64, f64, f64) {
+    let Ok(m) = s.get_part(name) else { panic!("missing part {name}") };
+    let sz = m.aabb().size();
+    (sz.x, sz.y, sz.z)
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+#[test]
+fn two_for_clauses_flatten_in_python_order() {
+    // [(0,0) (0,1) (0,2) (1,0) (1,1) (1,2)]: x outer, y inner
+    let s = run(
+        r#"
+g = [(x, y) for x in range(2) for y in range(3)]
+p = box(1 + g[4][0] + 10 * g[5][1], 1, 1)
+"#,
+    );
+    // g[4] = (1, 1), g[5] = (1, 2) -> 1 + 1 + 20
+    assert!(close(size(&s, "p").0, 22.0), "{:?}", size(&s, "p"));
+}
+
+#[test]
+fn inner_range_may_depend_on_outer_variable() {
+    // pairs (x, y) with y < x for x in 0..4: 0 + 1 + 2 + 3 = 6 items; last is (3, 2)
+    let s = run(
+        r#"
+g = [(x, y) for x in range(4) for y in range(x)]
+p = box(g[-1][0], g[-1][1], g[0][0])
+"#,
+    );
+    assert_eq!(size(&s, "p"), (3.0, 2.0, 1.0));
+}
+
+#[test]
+fn zero_iteration_outer_clause_is_fine() {
+    let s = run(
+        r#"
+xs = [y for x in range(0) for y in range(x)]
+p = box(1, 1, 1) | add([box(1, 1, 1) | move(2 * i, 0, 0) for i in range(3)])
+"#,
+    );
+    assert!(close(size(&s, "p").0, 5.0));
+}
+
+#[test]
+fn iterate_over_a_list_with_unpacking_and_filter() {
+    let s = run(
+        r#"
+PTS = [(0, 0, 1), (4, 0, 1), (0, 6, 1), (9, 9, 0)]
+p = box(1, 1, 1) | add([box(1, 1, 1) | move(x, y, 0) for (x, y, keep) in PTS if keep])
+"#,
+    );
+    // (9, 9) is filtered out
+    assert_eq!(size(&s, "p"), (5.0, 7.0, 1.0));
+}
+
+#[test]
+fn filter_on_indexed_flags() {
+    let s = run(
+        r#"
+ROUGE = [0, 1, 0, 1]
+p = add([box(1, 1, 1) | move(3 * n, 0, 0) for n in range(4) if ROUGE[n]])
+"#,
+    );
+    // n = 1 and 3 -> x from 2.5 to 9.5
+    assert!(close(size(&s, "p").0, 7.0));
+}
+
+#[test]
+fn indexing_lists_tuples_and_negative() {
+    let s = run(
+        r#"
+L = [10, 20, (1, 2, 3)]
+p = box(L[0] / 10, L[-1][2], L[2][-3] + L[1] / 20)
+"#,
+    );
+    assert_eq!(size(&s, "p"), (1.0, 3.0, 2.0));
+    assert!(err("L = [1, 2]\np = box(L[2], 1, 1)").contains("out of range"));
+    assert!(err("L = [1, 2]\np = box(L[0.5], 1, 1)").contains("whole number"));
+    assert!(err("x = 3\np = box(x[0], 1, 1)").contains("can be indexed"));
+}
+
+#[test]
+fn str_formats_whole_numbers_without_decimals() {
+    let s = run(r#"p = add([text3d(str(n), height=1) | move(3 * i, 0, 0) for (i, n) in [(0, 7), (1, 12)]])"#);
+    assert!(s.get_part("p").is_ok());
+    let a = run(r#"p = text3d(str(12), height=1)"#);
+    let b = run(r#"p = text3d("12", height=1)"#);
+    assert_eq!(a.get_part("p").unwrap().faces.len(), b.get_part("p").unwrap().faces.len());
+    assert!(close(size(&a, "p").0, size(&b, "p").0));
+}
+
+#[test]
+fn add_list_in_pipe_and_call_forms() {
+    let pipe = run("p = box(1, 1, 1) | add([box(1, 1, 1) | move(2, 0, 0), box(1, 1, 1) | move(4, 0, 0)])");
+    let call = run("p = add([box(1, 1, 1), box(1, 1, 1) | move(2, 0, 0), box(1, 1, 1) | move(4, 0, 0)])");
+    assert!(close(size(&pipe, "p").0, 5.0));
+    assert!(close(size(&call, "p").0, 5.0));
+    // cut accepts a list too
+    let cut = run("p = box(6, 2, 2) | cut([box(1, 3, 3) | move(-2, 0, 0), box(1, 3, 3) | move(2, 0, 0)])");
+    let v = cut.get_part("p").unwrap().signed_volume();
+    assert!((v - 16.0).abs() < 1e-6, "volume {v}");
+    assert!(err("p = add([])").contains("empty"));
+    assert!(err("p = box(1, 1, 1) | add([box(1, 1, 1), 3])").contains("not a mesh"));
+}
+
+#[test]
+fn loop_variables_are_restored() {
+    let s = run(
+        r#"
+x = 5
+y = 7
+g = [(x, y) for x in range(2) for y in range(2)]
+p = box(x, y, 1)
+"#,
+    );
+    assert_eq!(size(&s, "p"), (5.0, 7.0, 1.0));
+}
+
+#[test]
+fn limits_and_errors() {
+    // per-clause cap still applies
+    assert!(err("xs = [i for i in range(513)]").contains("exceeds limit"));
+    // the total bounds the product of nested clauses
+    assert!(err("xs = [(a, b) for a in range(200) for b in range(200)]").contains("total list comprehension"));
+    assert!(err("xs = [a for (a, b) in [(1, 2, 3)]]").contains("unpack"));
+    assert!(err("xs = [a for a in 3]").contains("expected range(...) or a list"));
+    assert!(err("xs = [a for a in range(3) if]").contains("missing condition"));
+    assert!(err("xs = [a for a in range(3)").contains("']'"));
+}

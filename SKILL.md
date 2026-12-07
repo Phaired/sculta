@@ -73,6 +73,8 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - Macros: `def name(p1, p2=default) = expr`
   - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`).
   - A list of meshes acts as its boolean union wherever a mesh is expected: `[cyl(0.1, 1, at=(i, 0, 0)) for i in range(5)] | flat()`, `union([a, b, c])`, `plate | cut(_holes)` with `_holes` a list of different cutters.
+  - Nested loops and filters: `[(x, y) for x in range(12) for y in range(3) if FLAGS[3*x + y]]`; loop over any list, with unpacking: `[f(x, y) for (x, y) in pts]`.
+  - Indexing `xs[i]` (negative from the end) and `str(n)` for `text3d` labels.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
 - **Math:** `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.

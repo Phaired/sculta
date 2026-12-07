@@ -182,6 +182,12 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     Ok(out)
 }
 
+/// One clause of a list comprehension; token positions index `Parser::toks`.
+enum CompClause {
+    For { vars: Vec<String>, unpack: bool, start: usize, end: usize },
+    If { start: usize, end: usize },
+}
+
 #[derive(Debug, Clone)]
 enum Val {
     Num(f64),
@@ -477,7 +483,7 @@ fn warn_if_clamped(scene: &mut Scene, op: &str, param: &str, requested: usize, l
 /// Maximum number of positional arguments each function accepts.
 fn max_call_positional(name: &str) -> Option<usize> {
     Some(match name {
-        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" => 1,
+        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" | "str" => 1,
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
         "pow" | "rand" => 2,
@@ -567,7 +573,7 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
-    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand",
+    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "str",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -641,7 +647,7 @@ fn is_builtin_name(name: &str) -> bool {
 
 fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
-        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" => &["x"],
+        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "abs" | "deg" | "rad" | "str" => &["x"],
         "atan2" => &["y", "x"],
         "floor" | "ceil" | "round" => &["x"],
         "min" | "max" => &[],
@@ -1211,10 +1217,38 @@ impl<'a> Parser<'a> {
             self.bump();
             self.parse_unary()
         } else {
-            self.parse_atom()
+            self.parse_postfix()
         };
         self.leave();
         res
+    }
+
+    /// `atom[i][j]...`: whole-number indexing into lists/tuples (and strings); negative counts from the end.
+    fn parse_postfix(&mut self) -> Result<Val, String> {
+        let mut v = self.parse_atom()?;
+        while matches!(self.peek(), Tok::LBracket) {
+            let line = self.line();
+            self.bump();
+            let ctx = format!("line {line}: index");
+            let i = self.parse_pipe()?.as_num(&ctx)?;
+            self.expect(&Tok::RBracket)?;
+            let i = whole_int(i, &ctx).map_err(|_| format!("{ctx}: index must be a whole number (got {i})"))?;
+            let len = match &v {
+                Val::List(items) => items.len(),
+                Val::Str(s) => s.chars().count(),
+                _ => return Err(format!("{ctx}: only lists, tuples and strings can be indexed")),
+            } as i64;
+            let k = if i < 0 { i + len } else { i };
+            if k < 0 || k >= len {
+                return Err(format!("{ctx}: index {i} out of range (length {len})"));
+            }
+            v = match v {
+                Val::List(mut items) => items.swap_remove(k as usize),
+                Val::Str(s) => Val::Str(s.chars().nth(k as usize).map(String::from).unwrap_or_default()),
+                _ => unreachable!(),
+            };
+        }
+        Ok(v)
     }
 
     fn parse_atom(&mut self) -> Result<Val, String> {
@@ -1348,107 +1382,234 @@ impl<'a> Parser<'a> {
         None
     }
 
+    /// `[body for v in SRC (for w in SRC2)* (if COND)*]`. Clauses run left to right like Python:
+    /// later clauses are re-evaluated for every binding of earlier ones, so `range(x)` may use `x`.
+    /// `SRC` is `range(...)` or any expression giving a list; `v` may be `(a, b, ...)` to unpack.
     fn parse_list_comp(&mut self, body_start: usize, for_pos: usize, line: usize) -> Result<Val, String> {
         let ctx = format!("line {line}: list comprehension");
         if body_start == for_pos {
             return Err(format!("{ctx}: missing expression before 'for'"));
         }
-        self.pos = for_pos + 1; // past 'for'
-        let var_name = match self.bump() {
-            Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => s,
-            other => {
-                return Err(format!(
-                    "{ctx}: expected loop variable name after 'for', got {}",
-                    other.describe()
-                ))
+        let (clauses, close_pos) = self.scan_comp_clauses(for_pos, &ctx)?;
+        let mut bound: Vec<String> = Vec::new();
+        for c in &clauses {
+            if let CompClause::For { vars, .. } = c {
+                for v in vars {
+                    if !bound.contains(v) {
+                        bound.push(v.clone());
+                    }
+                }
             }
-        };
-        match self.bump() {
-            Tok::Ident(ref s) if s == "in" => {}
-            other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
         }
-        match self.bump() {
-            Tok::Ident(ref s) if s == "range" => {}
-            other => return Err(format!("{ctx}: expected 'range(...)' after 'in', got {}", other.describe())),
+        let saved: Vec<(String, Option<Val>)> = bound.iter().map(|v| (v.clone(), self.vars.get(v).cloned())).collect();
+        let mut out = Vec::new();
+        let res = self.run_comp_clause(&clauses, 0, body_start, for_pos, &ctx, &mut out);
+        for (name, prev) in saved {
+            match prev {
+                Some(v) => {
+                    self.vars.insert(name, v);
+                }
+                None => {
+                    self.vars.remove(&name);
+                }
+            }
         }
-        let (r_pos, r_kw) = self.parse_call_args()?;
-        if !r_kw.is_empty() {
-            return Err(format!("{ctx}: range() accepts positional arguments only"));
-        }
-        let (start, stop, step) = match r_pos.len() {
-            1 => (0i64, whole_int(r_pos[0].as_num(&ctx)?, &ctx)?, 1i64),
-            2 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                1i64,
-            ),
-            3 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[2].as_num(&ctx)?, &ctx)?,
-            ),
-            n => return Err(format!("{ctx}: range() takes 1 to 3 arguments, got {n}")),
-        };
-        if step == 0 {
-            return Err(format!("{ctx}: range() step must not be 0"));
-        }
-        self.expect(&Tok::RBracket)?;
-        let after_bracket = self.pos;
+        res?;
+        self.pos = close_pos + 1;
+        Ok(Val::List(out))
+    }
 
-        let count_i64: i64 = if step > 0 {
-            if stop <= start {
+    /// Split `for ... ]` into clauses by a depth-aware scan, without evaluating anything, so a clause
+    /// that never runs (outer count 0) is still checked and the closing `]` is always found.
+    fn scan_comp_clauses(&self, for_pos: usize, ctx: &str) -> Result<(Vec<CompClause>, usize), String> {
+        // Depth-0 keyword positions ('for' / 'if') and the closing ']'.
+        let mut marks: Vec<usize> = vec![for_pos];
+        let mut k = for_pos + 1;
+        let mut depth = 0usize;
+        let close = loop {
+            match self.toks.get(k).map(|t| &t.0) {
+                None | Some(Tok::Eof) => return Err(format!("{ctx}: missing ']'")),
+                Some(Tok::LParen | Tok::LBracket) => depth += 1,
+                Some(Tok::RParen) => depth = depth.saturating_sub(1),
+                Some(Tok::RBracket) => {
+                    if depth == 0 {
+                        break k;
+                    }
+                    depth -= 1;
+                }
+                Some(Tok::Ident(s)) if depth == 0 && (s == "for" || s == "if") => marks.push(k),
+                _ => {}
+            }
+            k += 1;
+        };
+        let mut clauses = Vec::with_capacity(marks.len());
+        for (n, &m) in marks.iter().enumerate() {
+            let end = marks.get(n + 1).copied().unwrap_or(close);
+            if matches!(&self.toks[m].0, Tok::Ident(s) if s == "if") {
+                if m + 1 == end {
+                    return Err(format!("{ctx}: missing condition after 'if'"));
+                }
+                clauses.push(CompClause::If { start: m + 1, end });
+                continue;
+            }
+            // for <var | (a, b, ...)> in <src>
+            let mut p = m + 1;
+            let mut vars = Vec::new();
+            let name_at = |p: usize| -> Result<String, String> {
+                match &self.toks[p].0 {
+                    Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def" | "if") && !is_reserved_constant(s) => Ok(s.clone()),
+                    other => Err(format!("{ctx}: expected loop variable name after 'for', got {}", other.describe())),
+                }
+            };
+            if matches!(self.toks[p].0, Tok::LParen) {
+                p += 1;
+                loop {
+                    vars.push(name_at(p)?);
+                    p += 1;
+                    match &self.toks[p].0 {
+                        Tok::Comma => p += 1,
+                        Tok::RParen => {
+                            p += 1;
+                            break;
+                        }
+                        other => return Err(format!("{ctx}: expected ',' or ')' in loop variables, got {}", other.describe())),
+                    }
+                }
+            } else {
+                vars.push(name_at(p)?);
+                p += 1;
+            }
+            match &self.toks[p].0 {
+                Tok::Ident(s) if s == "in" => {}
+                other => return Err(format!("{ctx}: expected 'in' after loop variable, got {}", other.describe())),
+            }
+            p += 1;
+            if p >= end {
+                return Err(format!("{ctx}: missing list or range(...) after 'in'"));
+            }
+            let unpack = vars.len() > 1 || matches!(self.toks[m + 1].0, Tok::LParen);
+            clauses.push(CompClause::For { vars, unpack, start: p, end });
+        }
+        Ok((clauses, close))
+    }
+
+    fn run_comp_clause(
+        &mut self,
+        clauses: &[CompClause],
+        idx: usize,
+        body_start: usize,
+        body_end: usize,
+        ctx: &str,
+        out: &mut Vec<Val>,
+    ) -> Result<(), String> {
+        let Some(clause) = clauses.get(idx) else {
+            self.pos = body_start;
+            let item = self.parse_pipe()?;
+            if self.pos != body_end {
+                return Err(format!(
+                    "line {}: unexpected {} before 'for' in list comprehension",
+                    self.line(),
+                    self.peek().describe()
+                ));
+            }
+            out.push(item);
+            return Ok(());
+        };
+        match clause {
+            CompClause::If { start, end } => {
+                self.pos = *start;
+                let cond = self.parse_pipe()?;
+                if self.pos != *end {
+                    return Err(format!("{ctx}: unexpected {} in 'if' condition", self.peek().describe()));
+                }
+                if cond.as_bool(&format!("{ctx}: 'if' condition"))? {
+                    self.run_comp_clause(clauses, idx + 1, body_start, body_end, ctx, out)?;
+                }
+                Ok(())
+            }
+            CompClause::For { vars, unpack, start, end } => {
+                let items = self.eval_comp_source(*start, *end, ctx)?;
+                if items.len() > MAX_COMP_ITERS {
+                    return Err(format!("{ctx}: range count ({}) exceeds limit ({MAX_COMP_ITERS})", items.len()));
+                }
+                for item in items {
+                    self.comp_steps += 1;
+                    if self.comp_steps > MAX_TOTAL_COMP_STEPS {
+                        return Err(format!(
+                            "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
+                        ));
+                    }
+                    if *unpack {
+                        match item {
+                            Val::List(parts) if parts.len() == vars.len() => {
+                                for (v, part) in vars.iter().zip(parts) {
+                                    self.vars.insert(v.clone(), part);
+                                }
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "{ctx}: cannot unpack item into ({}): expected a {}-tuple",
+                                    vars.join(", "),
+                                    vars.len()
+                                ))
+                            }
+                        }
+                    } else {
+                        self.vars.insert(vars[0].clone(), item);
+                    }
+                    self.run_comp_clause(clauses, idx + 1, body_start, body_end, ctx, out)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Evaluate a `for` source: `range(...)` (1/2/3 whole-number args) or any list-valued expression.
+    fn eval_comp_source(&mut self, start: usize, end: usize, ctx: &str) -> Result<Vec<Val>, String> {
+        self.pos = start;
+        let is_range = matches!(&self.toks[start].0, Tok::Ident(s) if s == "range")
+            && matches!(self.toks.get(start + 1).map(|t| &t.0), Some(Tok::LParen))
+            && !self.macros.contains_key("range");
+        let items = if is_range {
+            self.bump();
+            let (r_pos, r_kw) = self.parse_call_args()?;
+            if !r_kw.is_empty() {
+                return Err(format!("{ctx}: range() accepts positional arguments only"));
+            }
+            let (start_i, stop, step) = match r_pos.len() {
+                1 => (0i64, whole_int(r_pos[0].as_num(ctx)?, ctx)?, 1i64),
+                2 => (whole_int(r_pos[0].as_num(ctx)?, ctx)?, whole_int(r_pos[1].as_num(ctx)?, ctx)?, 1i64),
+                3 => (
+                    whole_int(r_pos[0].as_num(ctx)?, ctx)?,
+                    whole_int(r_pos[1].as_num(ctx)?, ctx)?,
+                    whole_int(r_pos[2].as_num(ctx)?, ctx)?,
+                ),
+                n => return Err(format!("{ctx}: range() takes 1 to 3 arguments, got {n}")),
+            };
+            if step == 0 {
+                return Err(format!("{ctx}: range() step must not be 0"));
+            }
+            let count: i64 = if step > 0 {
+                if stop <= start_i { 0 } else { (stop - start_i + step - 1) / step }
+            } else if stop >= start_i {
                 0
             } else {
-                (stop - start + step - 1) / step
+                (start_i - stop + (-step) - 1) / (-step)
+            };
+            if count as usize > MAX_COMP_ITERS {
+                return Err(format!("{ctx}: range count ({count}) exceeds limit ({MAX_COMP_ITERS})"));
             }
-        } else if stop >= start {
-            0
+            (0..count).map(|i| Val::Num((start_i + i * step) as f64)).collect()
         } else {
-            (start - stop + (-step) - 1) / (-step)
+            match self.parse_pipe()? {
+                Val::List(items) => items,
+                _ => return Err(format!("{ctx}: expected range(...) or a list after 'in'")),
+            }
         };
-        if count_i64 as usize > MAX_COMP_ITERS {
-            return Err(format!(
-                "{ctx}: range count ({count_i64}) exceeds limit ({MAX_COMP_ITERS})"
-            ));
+        if self.pos != end {
+            return Err(format!("{ctx}: unexpected {} after loop source", self.peek().describe()));
         }
-        let count = count_i64 as usize;
-
-        let prev_var = self.vars.get(&var_name).cloned();
-        let eval_res: Result<Vec<Val>, String> = (|| {
-            let mut out = Vec::with_capacity(count);
-            for idx in 0..count {
-                self.comp_steps += 1;
-                if self.comp_steps > MAX_TOTAL_COMP_STEPS {
-                    return Err(format!(
-                        "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
-                    ));
-                }
-                let cur_val = start + (idx as i64) * step;
-                self.vars.insert(var_name.clone(), Val::Num(cur_val as f64));
-                self.pos = body_start;
-                let item = self.parse_pipe()?;
-                if self.pos != for_pos {
-                    return Err(format!(
-                        "line {}: unexpected {} before 'for' in list comprehension",
-                        self.line(),
-                        self.peek().describe()
-                    ));
-                }
-                out.push(item);
-            }
-            Ok(out)
-        })();
-
-        match prev_var {
-            Some(v) => {
-                self.vars.insert(var_name, v);
-            }
-            None => {
-                self.vars.remove(&var_name);
-            }
-        }
-        self.pos = after_bracket;
-        Ok(Val::List(eval_res?))
+        Ok(items)
     }
 
     fn eval_macro_call(
@@ -1670,6 +1831,15 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Num(check_finite(y.atan2(x), "atan2")?));
             }
             "abs" => return Ok(Val::Num(get_num(0, "x", None)?.abs())),
+            "str" => {
+                let v = kw.get("x").or_else(|| pos.first()).ok_or(format!("{ctx}: missing argument 'x'"))?;
+                return Ok(Val::Str(match v {
+                    Val::Str(s) => s.clone(),
+                    Val::Num(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", *n as i64),
+                    Val::Num(n) => format!("{n}"),
+                    _ => return Err(format!("{ctx}: expected number or string")),
+                }));
+            }
             "deg" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.to_degrees(), "deg")?)),
             "rad" => return Ok(Val::Num(get_num(0, "x", None)?.to_radians())),
             "floor" | "ceil" | "round" => {
