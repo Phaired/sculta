@@ -578,8 +578,13 @@ fn read_geo(glb: &Glb, p: PrimRef, world: &[[f32; 16]]) -> Result<RawGeo, String
     ))
 }
 
+/// Largest angle between the face normals of two triangles of one chart (cos 40 degrees): smooth
+/// sides of 9+ segments stay one chart; a 45 degree bevel strip whose UVs happen to continue a
+/// face's never joins it (it would widen that face's UV box and squeeze its image).
+const CHART_COS: f32 = 0.766;
+
 /// UV chart of each triangle: triangles of one instance that share a corner (same position and
-/// UV) and whose face normals are less than 60 degrees apart. Returns (chart per triangle, count).
+/// UV) and whose face normals are less than 40 degrees apart. Returns (chart per triangle, count).
 fn charts(g: &Geo) -> (Vec<u32>, usize) {
     let nt = g.pc.len() / 3;
     let fnrm: Vec<[f32; 3]> = uvgen::face_normals(&g.pc, &g.nc)
@@ -603,7 +608,7 @@ fn charts(g: &Geo) -> (Vec<u32>, usize) {
             .or_default();
         for &o in bucket.iter() {
             let (a, b) = (fnrm[t as usize], fnrm[o as usize]);
-            if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.5 {
+            if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > CHART_COS {
                 let (ra, rb) = (find(&mut parent, t), find(&mut parent, o));
                 parent[ra.max(rb) as usize] = ra.min(rb);
             }
@@ -2279,7 +2284,23 @@ mod tests {
                 sculta_core::primitives::make_cone(0.036, 0.018, 0.08, 8, 1),
             ),
             ("wedge", wedge),
+            ("bevelled slab", bevelled_slab()),
         ]
+    }
+
+    /// 1.8 x 0.9 x 0.04 slab, outer rim bevelled, turned upside down: one bevel strip continues
+    /// the UVs of the face now on top.
+    fn bevelled_slab() -> PolyMesh {
+        let mut m = sculta_core::ops::bevel_edges(
+            &make_box(1.8, 0.9, 0.04, 1),
+            &sculta_core::selector::EdgeSelector::OuterRim,
+            0.014,
+            1,
+            2,
+        )
+        .unwrap();
+        m.rotate_deg(180.0, 0.0, 0.0);
+        m
     }
 
     #[test]

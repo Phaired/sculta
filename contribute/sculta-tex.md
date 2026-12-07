@@ -82,7 +82,7 @@ then height), render one variant per distinct (seed, per-instance values) combin
 `TEXCOORD_0`, add `TANGENT`, embed base (JPEG) + ORM + normal (PNG), strip `_INST` and `extras`.
 - tileable `.ftex`, one variant: `uv = metric/tile`, sampler REPEAT, no atlas.
 - several variants: atlas, one cell per variant; each UV chart (instance faces sharing corners, normals
-  < 60° apart) shows a random window of its cell at metric scale (`tile` per cell; shrunk if larger).
+  < 40° apart, so a 45° bevel strip never joins a face) shows a random window of its cell at metric scale (`tile` per cell; shrunk if larger).
 - non-tileable `.ftex`: the whole image fills each chart that *shows* it (`layout_charts`); the
   others sample an 8x8 px constant swatch painted in the top-left padding corner of their
   instance's cell (border average of the cell image in linear light, or `edge=`; mean rough/metal,
