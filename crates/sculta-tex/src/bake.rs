@@ -1879,6 +1879,33 @@ mod tests {
         ));
         assert!(rep.lines[0].contains("text 5 px"), "{}", rep.lines[0]);
         assert_eq!(rep.warnings.len(), 1, "{:?}", rep.warnings);
+        // masked by face kind (`step(e, x)` = x >= e): `step(0.5, face)*text(...)` (caps only) on a
+        // sphere, whose single chart is a side, shows no text at a forced size; unmasked it warns
+        let caps = "size 256\nbase = rgb(step(0.5, face)*text(\"AB\", size=0.02))";
+        let sphere = || sculta_core::primitives::make_sphere(0.05, 24, 12, 1);
+        for (src, warns) in [
+            (caps.to_string(), 0),
+            (caps.replace("step(0.5, face)*", ""), 1),
+        ] {
+            let rep = bake_auto(&textured(
+                sphere(),
+                TexRef {
+                    size: 256,
+                    ..tex(&src)
+                },
+            ));
+            assert_eq!(rep.warnings.len(), warns, "{src}: {:?}", rep.warnings);
+        }
+        // a can label on the side only (`step(face, 0.5)`): legible, no warning from the caps
+        let label = "size 256\nbase = rgb(step(face, 0.5)*text(\"AB\", size=0.3, aspect=aspect))";
+        let can = make_cylinder(0.04, 0.12, 32, 1);
+        let rep = bake_auto(&textured(can, tex(label)));
+        assert!(
+            rep.warnings.is_empty(),
+            "{:?} {}",
+            rep.warnings,
+            rep.lines[0]
+        );
     }
 
     #[test]

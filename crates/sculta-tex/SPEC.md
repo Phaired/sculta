@@ -41,8 +41,8 @@ Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12,
 Per-seed variation (resolved once per seed, hence constant): `rand(a,b)` random number, `pick(a,b,c,…)` picks one argument.
 
 ## Style rules
-- Build colour = tint × multiplicative variations (`c * (0.8 + 0.3*n)`), then `mix` to a second tint through a `smoothstep` mask.
-- With `tile`, multiply `pos` or `uv` by constants (preferably integers); the engine adjusts frequencies to keep the seam perfect.
+- Colour = tint × multiplicative variations (`c * (0.8 + 0.3*n)`), then `mix` to a second tint by a `smoothstep` mask.
+- With `tile`, multiply `pos` or `uv` by constants (integers best); frequencies are adjusted to keep the seam perfect.
 - `height`: large shapes (brick mask) + fine low-amplitude detail.
 - Stay under ~15 lines: `def`, `grid`, loops rather than repeated lines. Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
 
@@ -65,9 +65,9 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 
 ## In a Sculta script
 `mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", <param>=value | [one per instance])`, baked into the GLB by builds with feature `tex`; UVs are automatic (metric, upright, never mirrored).
-- Resolution: the header `size` is a minimum, raised automatically (up to 2048 px per variant) until the smallest text is 16 px tall and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material and `WARN tex: text in 'm' is 6 px tall (min 12)` when text stays illegible: raise `size=` or the text size. Only text that shows in an output counts: a label multiplied by a mask that is 0 there (`text(...)*step(10, aspect)`), on the unused side of a `mix`, or in an unused variable is ignored.
+- Resolution: the header `size` is a minimum, raised automatically (up to 2048 px per variant) until the smallest text is 16 px tall and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material and `WARN tex: text in 'm' is 6 px tall (min 12)` when text stays illegible: raise `size=` or the text size. Masked text (`text(...)*step(face, 0.5)`, unused side of `mix`, unused variable) does not count.
 - `tile` .ftex: repeats every `tile` script units. With `variants=N` or per-instance lists, each instance (copy made by `add(at=[…])`, array, radial; else each separate solid) gets its own variant.
-- .ftex without `tile` (labels, decals, layouts): the whole image fills the main face of each instance (the largest; a top wins within 10 %) and the faces shaped like it (parallel, aspect within ×1.5: a slab's bottom); top faces: u → +X, v → +Y. Other faces (a slab's thin sides, a chip's rim, a can's caps) are plain: `edge="#hex"`, default the average of the image border. `layout="all"` puts the image on every face, `"top"`, `"bottom"`, `"sides"` (comma list) on those kinds. A .ftex reading `face` draws every face itself (default `all`). Ignored with `tile`.
+- .ftex without `tile` (labels, decals, layouts): the whole image fills the main face of each instance (the largest; a top wins within 10 %) and the faces shaped like it (parallel, aspect within ×1.5: a slab's bottom); top faces: u → +X, v → +Y; round faces (cyl, cone, sphere, torus): u turns CCW seen from above from the seam at -X, front (-Y) at u=0.25; image top up. Other faces (a slab's thin sides, a chip's rim, a can's caps) are plain: `edge="#hex"`, default the average of the image border. `layout="all"` puts the image on every face, `"top"`, `"bottom"`, `"sides"` (comma list) on those kinds. A .ftex reading `face` draws every face itself (default `all`). Ignored with `tile`.
 - Per-instance list: instance k (order of the copies; else `order`: default x then depth then height, `"x"`, `"-y"`, `"xy"` (last axis = major key), `"angle"` = counter-clockwise from +X seen from above) takes element k % len.
 
 ## Errors

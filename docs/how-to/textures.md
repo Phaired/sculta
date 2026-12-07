@@ -47,6 +47,10 @@ sign  = box(600, 20, 400) | mat("sign", tex="sign.ftex", layout="sides")       #
 - `layout=` / `edge=` do nothing on a `tile` texture (a warning says so). They are not `.ftex` params. (`faces=` keeps its meaning: which tagged faces receive the material.)
 - The bake line reports `image on 2 of 6 faces, edge colour on 4`.
 
+### Image orientation
+
+`uv` runs 0..1 over the image, `uv.y = 0` at its top. Vertical faces are upright (top of the image up); top faces have `u` along +X and `v` along +Y, turned with the copy. Round faces of `cyl`, `cone`, `sphere` and `torus` (and revolved profiles) wrap the image once around the axis: `u` turns counter-clockwise seen from above, starting at the seam on the part's -X side, so the front (-Y) is at `u = 0.25`, +X at 0.5 and the back (+Y) at 0.75; the top of the image is up (on a torus, `v` goes around the tube). To centre a can label on the front: `text("COLA", at=vec(0.25, 0.5), size=0.3, aspect=aspect)`. The frame turns with the part (`rot`, `radial` copies), so a can turned by 90° about Z shows `u = 0.25` on +X.
+
 ## Per-instance parameters
 
 Any `mat()` kwarg that is not a regular material kwarg (`color`, `roughness`, ...) sets a `.ftex` `param`. A scalar is constant; a list gives one value per instance (element `k % len`). Strings may be `"#rrggbb"`, a colour name, or text; `(r,g,b)` items in a list become colours.
