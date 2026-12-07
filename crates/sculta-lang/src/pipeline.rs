@@ -41,6 +41,12 @@ enum Tok {
     Star,
     Percent,
     Slash,
+    EqEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
     Newline,
     Eof,
 }
@@ -63,6 +69,12 @@ impl Tok {
             Tok::Star => "'*'".into(),
             Tok::Percent => "'%'".into(),
             Tok::Slash => "'/'".into(),
+            Tok::EqEq => "'=='".into(),
+            Tok::Ne => "'!='".into(),
+            Tok::Lt => "'<'".into(),
+            Tok::Le => "'<='".into(),
+            Tok::Gt => "'>'".into(),
+            Tok::Ge => "'>='".into(),
             Tok::Newline => "end of line".into(),
             Tok::Eof => "end of input".into(),
         }
@@ -132,7 +144,13 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             }
             ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
+            '=' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::EqEq, line)); i += 2; }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
+            '!' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Ne, line)); i += 2; }
+            '<' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Le, line)); i += 2; }
+            '<' => { out.push((Tok::Lt, line)); i += 1; }
+            '>' if chars.get(i + 1) == Some(&'=') => { out.push((Tok::Ge, line)); i += 2; }
+            '>' => { out.push((Tok::Gt, line)); i += 1; }
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
@@ -188,6 +206,30 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
     }
     out.push((Tok::Eof, line));
     Ok(out)
+}
+
+/// `==` on numbers, strings, booleans and lists (element by element). Values of different
+/// kinds are never equal, except that `true`/`false` equal 1/0. Meshes cannot be compared.
+fn vals_equal(a: &Val, b: &Val, ctx: &str) -> Result<bool, String> {
+    Ok(match (a, b) {
+        (Val::Num(x), Val::Num(y)) => x == y,
+        (Val::Str(x), Val::Str(y)) => x == y,
+        (Val::Bool(x), Val::Bool(y)) => x == y,
+        (Val::Bool(x), Val::Num(y)) | (Val::Num(y), Val::Bool(x)) => (if *x { 1.0 } else { 0.0 }) == *y,
+        (Val::List(x), Val::List(y)) => {
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (p, q) in x.iter().zip(y) {
+                if !vals_equal(p, q, ctx)? {
+                    return Ok(false);
+                }
+            }
+            true
+        }
+        (Val::Mesh(_), _) | (_, Val::Mesh(_)) => return Err(format!("{ctx}: meshes cannot be compared")),
+        _ => false,
+    })
 }
 
 /// One clause of a list comprehension; token positions index `Parser::toks`.
@@ -1130,7 +1172,7 @@ impl<'a> Parser<'a> {
         self.enter()?;
         let res = (|| {
             let head_start = self.pos;
-            let mut cur = self.parse_add()?;
+            let mut cur = self.parse_or()?;
             let head_ident = if self.pos == head_start + 1 {
                 if let Tok::Ident(ref id) = self.toks[head_start].0 {
                     Some(id.clone())
@@ -1186,6 +1228,128 @@ impl<'a> Parser<'a> {
         })();
         self.leave();
         res
+    }
+
+    fn is_kw(&self, kw: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(s) if s == kw)
+    }
+
+    /// `a or b`: true if either side is true. Both sides are parsed (the evaluator runs while it
+    /// parses); an error on the right is ignored when the left side already decides the result.
+    fn parse_or(&mut self) -> Result<Val, String> {
+        let mut lhs = self.parse_and()?;
+        while self.is_kw("or") {
+            let line = self.line();
+            self.bump();
+            let a = lhs.as_bool(&format!("line {line}: 'or'"))?;
+            let rhs = self.parse_and_guarded(a)?;
+            lhs = Val::Bool(a || rhs.map(|v| v.as_bool(&format!("line {line}: 'or'"))).transpose()?.unwrap_or(false));
+        }
+        Ok(lhs)
+    }
+
+    fn parse_and(&mut self) -> Result<Val, String> {
+        let mut lhs = self.parse_not()?;
+        while self.is_kw("and") {
+            let line = self.line();
+            self.bump();
+            let a = lhs.as_bool(&format!("line {line}: 'and'"))?;
+            let rhs = self.parse_not_guarded(!a)?;
+            lhs = Val::Bool(a && rhs.map(|v| v.as_bool(&format!("line {line}: 'and'"))).transpose()?.unwrap_or(false));
+        }
+        Ok(lhs)
+    }
+
+    /// Parse the right side of `or`; when `decided`, a failing right side is skipped to its end.
+    fn parse_and_guarded(&mut self, decided: bool) -> Result<Option<Val>, String> {
+        if !decided {
+            return self.parse_and().map(Some);
+        }
+        let start = self.pos;
+        match self.parse_and() {
+            Ok(_) => Ok(None),
+            Err(_) => {
+                self.pos = start;
+                self.skip_operand(&["or"]);
+                Ok(None)
+            }
+        }
+    }
+
+    fn parse_not_guarded(&mut self, decided: bool) -> Result<Option<Val>, String> {
+        if !decided {
+            return self.parse_not().map(Some);
+        }
+        let start = self.pos;
+        match self.parse_not() {
+            Ok(_) => Ok(None),
+            Err(_) => {
+                self.pos = start;
+                self.skip_operand(&["and", "or"]);
+                Ok(None)
+            }
+        }
+    }
+
+    /// Move past one operand: up to a depth-0 `,` `)` `]` `|`, end of line, `for`/`if`, or one of `stops`.
+    fn skip_operand(&mut self, stops: &[&str]) {
+        let mut depth = 0usize;
+        loop {
+            match self.peek() {
+                Tok::Eof => return,
+                Tok::LParen | Tok::LBracket | Tok::Index => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::Comma | Tok::Pipe | Tok::Newline if depth == 0 => return,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Ident(s) if depth == 0 && (s == "for" || s == "if" || stops.contains(&s.as_str())) => return,
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+
+    fn parse_not(&mut self) -> Result<Val, String> {
+        if self.is_kw("not") && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq)) {
+            let line = self.line();
+            self.bump();
+            let v = self.parse_not()?;
+            return Ok(Val::Bool(!v.as_bool(&format!("line {line}: 'not'"))?));
+        }
+        self.parse_cmp()
+    }
+
+    /// `a < b`, `a == b`, ...; chains like Python: `0 < x <= 1` means `0 < x and x <= 1`.
+    fn parse_cmp(&mut self) -> Result<Val, String> {
+        let first = self.parse_add()?;
+        if !matches!(self.peek(), Tok::EqEq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge) {
+            return Ok(first);
+        }
+        let mut lhs = first;
+        let mut acc = true;
+        while matches!(self.peek(), Tok::EqEq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge) {
+            let line = self.line();
+            let op = self.bump();
+            let rhs = self.parse_add()?;
+            let ctx = format!("line {line}: comparison {}", op.describe());
+            let r = match op {
+                Tok::EqEq => vals_equal(&lhs, &rhs, &ctx)?,
+                Tok::Ne => !vals_equal(&lhs, &rhs, &ctx)?,
+                _ => {
+                    let (a, b) = match (&lhs, &rhs) {
+                        (Val::Num(a), Val::Num(b)) => (*a, *b),
+                        _ => return Err(format!("{ctx}: '<' '<=' '>' '>=' compare numbers only")),
+                    };
+                    match op {
+                        Tok::Lt => a < b,
+                        Tok::Le => a <= b,
+                        Tok::Gt => a > b,
+                        _ => a >= b,
+                    }
+                }
+            };
+            acc = acc && r;
+            lhs = rhs;
+        }
+        Ok(Val::Bool(acc))
     }
 
     fn parse_add(&mut self) -> Result<Val, String> {

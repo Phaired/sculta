@@ -6,7 +6,12 @@ stmt       ::= def-stmt | ident ws "=" ws expr | expr
 def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws expr
 param-list ::= param (ws-nl "," ws-nl param)* (ws-nl ",")?
 param      ::= ident (ws "=" ws expr)?
-expr       ::= add-expr (ws-nl "|" ws pipe-call)*
+expr       ::= or-expr (ws-nl "|" ws pipe-call)*
+or-expr    ::= and-expr ([ \t]+ "or" [ \t]+ and-expr)*
+and-expr   ::= not-expr ([ \t]+ "and" [ \t]+ not-expr)*
+not-expr   ::= "not" [ \t]+ not-expr | cmp-expr
+cmp-expr   ::= add-expr (ws cmp-op ws add-expr)*
+cmp-op     ::= "==" | "!=" | "<=" | ">=" | "<" | ">"
 pipe-call  ::= (pipe-op | ident) "(" ws-nl arg-list? ws-nl ")"
 
 add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*

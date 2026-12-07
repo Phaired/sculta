@@ -201,3 +201,49 @@ fn user_defs_shadow_the_new_helpers() {
     // floor is an upstream built-in: it cannot be redefined
     assert!(err("def floor(x) = 5").contains("built-in"));
 }
+
+#[test]
+fn comparisons_and_logic_in_filters() {
+    // multiples of 3 in 1..9 -> [3, 6, 9]
+    let s = run("xs = [i for i in range(10) if i != 0 and i % 3 == 0]\np = box(len(xs), xs[-1], xs[0])");
+    assert_eq!(size(&s, "p"), (3.0, 9.0, 3.0));
+    // chained comparison and not: i in {1, 2, 3, 4}
+    let s = run("xs = [i for i in range(6) if 0 < i <= 3 or not i < 4 and i != 5]\np = box(len(xs), 1, 1)");
+    assert!(close(size(&s, "p").0, 4.0));
+    // equality on strings and nested lists; booleans equal 1/0
+    let s = run(
+        r#"
+a = "x" == "x"
+b = [1, (2, 3)] == [1, (2, 3)]
+c = [1, 2] != [1, 2, 3]
+d = (2 > 1) == 1
+p = add([box(1, 1, 1) | move(2 * i, 0, 0) for i in range(4) if [a, b, c, d][i]])
+"#,
+    );
+    assert!(close(size(&s, "p").0, 7.0));
+}
+
+#[test]
+fn and_or_skip_errors_when_the_left_side_decides() {
+    // L[i] is out of range for i >= 1, but the left side already decides
+    let s = run("L = [0]\nxs = [i for i in range(3) if i >= 1 or L[i] == 9]\np = box(len(xs), 1, 1)");
+    assert!(close(size(&s, "p").0, 2.0));
+    let s = run("L = [0]\nxs = [i for i in range(3) if i < 1 and L[i] == 0]\np = box(len(xs), 1, 1)");
+    assert!(close(size(&s, "p").0, 1.0));
+    // when the right side is needed, its error is reported
+    assert!(err("L = [0]\nxs = [i for i in range(3) if i < 2 and L[i] == 0]").contains("out of range"));
+}
+
+#[test]
+fn comparison_errors() {
+    assert!(err("p = box(1, 1, 1) == box(1, 1, 1)").contains("meshes cannot be compared"));
+    assert!(err("x = \"a\" < \"b\"").contains("numbers only"));
+    assert!(err("x = 3 and box(1, 1, 1)").contains("expected bool"));
+}
+
+#[test]
+fn not_and_or_stay_usable_as_names_in_kwargs_and_assignments() {
+    // a keyword argument spelled `not=` is still parsed as a keyword, not as the operator
+    let s = run("def f(x, not=2) = x * not\np = box(f(3), f(1, not=4), 1)");
+    assert_eq!(size(&s, "p"), (6.0, 4.0, 1.0));
+}
