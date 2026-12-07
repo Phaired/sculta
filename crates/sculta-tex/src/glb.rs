@@ -1946,6 +1946,107 @@ mod tests {
         assert_eq!(g2.to_bytes().unwrap(), std::fs::read(&path).unwrap());
     }
 
+    /// Self-contained GLB: two boxes with two materials, exported by sculta-core.
+    fn core_glb() -> Vec<u8> {
+        use sculta_core::mesh::{Material, PolyMesh};
+        let mut m = PolyMesh::default();
+        for k in 0..2u16 {
+            let mut b = sculta_core::primitives::make_box(0.5, 0.4, 0.3, 1);
+            b.translate(sculta_core::math::Vec3::new(k as f64 * 2.0, 0.0, 0.0));
+            b.faces.iter_mut().for_each(|f| f.mat_id = k);
+            m.append_mesh(&b);
+        }
+        m.materials = ["metal", "wood"]
+            .map(|n| Material {
+                name: n.into(),
+                ..Material::default()
+            })
+            .to_vec();
+        sculta_core::export::write_glb_bytes(&m, true).unwrap()
+    }
+
+    #[test]
+    fn glb_core_export_load_roundtrip_validate() {
+        let data = core_glb();
+        assert_eq!(validate_bytes(&data), Vec::<String>::new());
+        let g = Glb::from_bytes(&data).unwrap();
+        let names = g.material_names();
+        assert!(names.iter().any(|n| n == "metal") && names.iter().any(|n| n == "wood"));
+        assert_eq!(g.material_index("missing"), None);
+        let prims = g.primitives();
+        assert!(!prims.is_empty());
+        for &p in &prims {
+            let (pos, nrm, idx) = g.read_primitive(p).unwrap();
+            assert!(!pos.is_empty() && idx.len() % 3 == 0);
+            assert_eq!(nrm.unwrap().len(), pos.len());
+        }
+        // roundtrip: same geometry and materials, then stable bytes
+        let bytes = g.to_bytes().unwrap();
+        let g2 = Glb::from_bytes(&bytes).unwrap();
+        assert_eq!(g.material_names(), g2.material_names());
+        assert_eq!(vertex_counts(&g), vertex_counts(&g2));
+        assert_eq!(g.json["materials"], g2.json["materials"]);
+        assert_eq!(g2.to_bytes().unwrap(), bytes);
+        assert_eq!(validate_bytes(&bytes), Vec::<String>::new());
+
+        // textured: UVs + tangents, a sampler, images, textures; still valid and stable
+        let mut g = g2;
+        for q in g.primitives() {
+            let (pos, nrm, idx) = g.read_primitive(q).unwrap();
+            let uv: Vec<[f32; 2]> = pos.iter().map(|v| [v[0], v[1]]).collect();
+            let tan = vec![[1.0f32, 0.0, 0.0, 1.0]; pos.len()];
+            g.set_geometry(q, &pos, nrm.as_ref().unwrap(), &idx, Some(&uv), Some(&tan));
+        }
+        let s = g.add_sampler(REPEAT);
+        assert_eq!(g.add_sampler(REPEAT), s);
+        let ib = g.add_image(tiny_png(), "image/png", "base");
+        let base = g.add_texture(ib, s, "base");
+        let io = g.add_image(tiny_png(), "image/png", "orm");
+        let orm = g.add_texture(io, s, "orm");
+        g.set_pbr_textures(0, Some(base), Some(orm), Some(base));
+        g.set_alpha_blend(1);
+        let good = g.to_bytes().unwrap();
+        assert_eq!(validate_bytes(&good), Vec::<String>::new());
+        let g3 = Glb::from_bytes(&good).unwrap();
+        assert_eq!(g3.to_bytes().unwrap(), good);
+        assert_eq!(g3.json["materials"][1]["alphaMode"], "BLEND");
+        let m = &g3.json["materials"][0];
+        assert_eq!(
+            m["occlusionTexture"]["index"],
+            m["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+        );
+        let prim = &g3.json["meshes"][0]["primitives"][0];
+        let acc = |k: &str| &g3.json["accessors"][prim["attributes"][k].as_u64().unwrap() as usize];
+        assert_eq!(acc("TEXCOORD_0")["type"], "VEC2");
+        assert_eq!(acc("TANGENT")["type"], "VEC4");
+
+        // the validator detects broken data: NaN position, corrupted image, truncated file
+        let bin0 = 20 + rd32(&good, 12) as usize + 8;
+        let view_off = |bv: usize| {
+            bin0 + g3.json["bufferViews"][bv]["byteOffset"]
+                .as_u64()
+                .unwrap_or(0) as usize
+        };
+        let has = |d: &[u8], what: &str| {
+            let errs = validate_bytes(d);
+            assert!(
+                errs.iter().any(|x| x.contains(what)),
+                "expected {what:?}, got {errs:?}"
+            );
+        };
+        let pa = &g3.json["accessors"][prim["attributes"]["POSITION"].as_u64().unwrap() as usize];
+        let o = view_off(pa["bufferView"].as_u64().unwrap() as usize)
+            + pa["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let mut d = good.clone();
+        d[o..o + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+        has(&d, "NaN/inf");
+        let mut d = good.clone();
+        let o = view_off(g3.json["images"][0]["bufferView"].as_u64().unwrap() as usize);
+        d[o] = 0;
+        has(&d, "signature != image/png");
+        has(&good[..good.len() - 4], "file size");
+    }
+
     /// The validator must actually detect broken files.
     #[test]
     #[ignore = "needs SCULTA_TEX_TEST_GLB"]
