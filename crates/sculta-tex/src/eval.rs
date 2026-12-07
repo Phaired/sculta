@@ -2568,6 +2568,33 @@ mod tests {
         assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
         let deep = format!("base = rgb({}uv.x{})", "(".repeat(185), ")".repeat(185));
         assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
+        assert!(crate::check(&deep).is_ok());
+        // multi-argument calls, blur passes and def expansion near the limit
+        let deep = format!(
+            "base = rgb({}uv.x{})",
+            "mix(0, ".repeat(90),
+            ", 1)".repeat(90)
+        );
+        let _ = gray(&deep, 4);
+        let deep = format!(
+            "base = rgb(blur({}uv.x{}, r=2))",
+            "abs(".repeat(180),
+            ")".repeat(180)
+        );
+        let _ = gray(&deep, 8);
+        let mut src = "def c0(x) = abs(abs(abs(abs(x))))\n".to_string();
+        for i in 1..30 {
+            src += &format!("def c{i}(x) = abs(abs(abs(abs(c{}(x)))))\n", i - 1);
+        }
+        src += "base = rgb(c29(uv.x))";
+        let e = build(&src, 1)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(e.is_empty() || e.contains("nested"), "{e}");
+        if e.is_empty() {
+            let _ = gray(&src, 4);
+        }
         // exponential def expansion: stops on the budget, quickly
         let mut src = "def d0(x) = x*1.01+0.1\n".to_string();
         for i in 1..30 {

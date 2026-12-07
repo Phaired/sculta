@@ -135,8 +135,38 @@ fn run(
     }
 }
 
-/// Full render at resolution `res` (blur passes, then the supersampled main pass).
+/// Thread pool of the renders: the evaluator recurses up to `parse::MAX_DEPTH` levels, more
+/// than the default 2 MB stack of a worker holds in unoptimised builds. `None` when the pool
+/// cannot be built (the global pool is used then).
+fn render_pool() -> Option<&'static rayon::ThreadPool> {
+    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        rayon::ThreadPoolBuilder::new()
+            .thread_name(|i| format!("sculta-tex-render-{i}"))
+            .stack_size(32 << 20)
+            .build()
+            .ok()
+    })
+    .as_ref()
+}
+
+/// Runs `f` on the large-stack render pool (see `render_pool`). Runs it in place when already
+/// on a rayon worker: installing from another pool's worker would let that worker steal and
+/// nest more of its own jobs while it waits, growing its stack without bound.
+pub(crate) fn on_render_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    match render_pool() {
+        Some(p) if rayon::current_thread_index().is_none() => p.install(f),
+        _ => f(),
+    }
+}
+
+/// Full render at resolution `res` (blur passes, then the supersampled main pass), on a pool
+/// of large-stack threads (see `render_pool`).
 pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
+    on_render_pool(|| render_here(c, res, aa))
+}
+
+fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
     for (bp, &bp_text) in c.blurs.iter().zip(&c.blur_text) {

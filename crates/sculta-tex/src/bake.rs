@@ -1038,8 +1038,8 @@ fn plan_cells(
 
 /// Bakes every material carrying `extras.sculta_tex` (a [`TexRef`]) of a Sculta GLB:
 /// compiles its `.ftex` (file under `base_dir` or inline), renders the variants, rewrites
-/// `TEXCOORD_0`, adds `TANGENT`, embeds base (JPEG) + ORM + normal (PNG) images, strips `_INST`
-/// and the extras. A GLB without textured material is returned unchanged (same bytes).
+/// `TEXCOORD_0`, adds `TANGENT`, embeds base (JPEG; RGBA PNG and `alphaMode: "BLEND"` when the
+/// `.ftex` sets `alpha`) + ORM + normal (PNG) images, strips `_INST` and the extras. A GLB without textured material is returned unchanged (same bytes).
 ///
 /// - tileable `.ftex`, one variant: `uv = metric uv / tile`, sampler `REPEAT`;
 /// - several variants (`variants=`, per-instance params): atlas, one cell per variant; each UV
@@ -1056,6 +1056,16 @@ fn plan_cells(
 /// Instances: `_INST` ids (param index = id - 1); faces without id are split in connected
 /// components numbered by `order`.
 pub fn bake_glb(
+    glb_bytes: &[u8],
+    base_dir: &Path,
+    opts: &BakeOpts,
+) -> Result<(Vec<u8>, Report), String> {
+    // the renders of the bake run nested in its parallel loops: keep them all on the
+    // large-stack render pool
+    crate::on_render_pool(|| bake_glb_here(glb_bytes, base_dir, opts))
+}
+
+fn bake_glb_here(
     glb_bytes: &[u8],
     base_dir: &Path,
     opts: &BakeOpts,
@@ -1350,12 +1360,30 @@ fn bake_material(
             .collect();
         let sub: Vec<(usize, u8, f32)> = planned.iter().map(|&i| all[i]).collect();
         let pad = 8u32;
+        let (want_face, want_aspect) = (by_face, by_aspect);
         let (sub_cell, cells, by_face, by_aspect, folded) =
             fit_cells(&sub, n_var, by_face, by_aspect, pad, MAX_IMAGE);
         if let Some(cap) = folded {
             warn.push(format!(
                 "'{name}': {n_var} variants do not fit a {MAX_IMAGE}px atlas; \
                  {cap} kept (the others reuse them), no split by face/aspect"
+            ));
+        } else if (want_face, want_aspect) != (by_face, by_aspect) {
+            warn.push(format!(
+                "'{name}': {n_var} variants split by {} do not fit a {MAX_IMAGE}px atlas; \
+                 no split by {}",
+                if want_face && want_aspect {
+                    "face/aspect"
+                } else if want_face {
+                    "face"
+                } else {
+                    "aspect"
+                },
+                if want_face && !by_face {
+                    "face/aspect"
+                } else {
+                    "aspect"
+                },
             ));
         }
         let mut cell_of = vec![usize::MAX; n_charts];
@@ -2280,6 +2308,58 @@ mod tests {
             let alphas: Vec<u8> = buf.chunks_exact(4).map(|p| p[3]).collect();
             assert!(alphas.iter().any(|&a| a < 200), "{src}: alpha lost");
         }
+    }
+
+    #[test]
+    fn bake_many_variants_by_face_and_aspect_stays_within_max_image() {
+        // the reported repro: 4096 bevelled boxes, variants=4096, a .ftex reading face and
+        // aspect (12288+ cells, more than the 16384 cells of 16 px a 4096 px atlas holds)
+        let one = sculta_core::ops::bevel_edges(
+            &make_box(0.4, 0.2, 0.1, 1),
+            &sculta_core::selector::EdgeSelector::OuterRim,
+            0.01,
+            1,
+            2,
+        )
+        .unwrap();
+        let mut m = PolyMesh::default();
+        for k in 0..4096u32 {
+            let mut b = one.clone();
+            b.translate(Vec3::new((k % 64) as f64, (k / 64) as f64, 0.0));
+            m.append_mesh(&b);
+        }
+        let src = "size 16\nbase = rgb(face*0.3, aspect*0.1, uv.x)";
+        let (g, rep) = bake(&textured(
+            m,
+            TexRef {
+                variants: 4096,
+                ..tex(src)
+            },
+        ));
+        for img in g.json["images"].as_array().unwrap() {
+            let b = g
+                .blob(img["bufferView"].as_u64().unwrap() as usize)
+                .unwrap();
+            let (w, h) = if img["mimeType"] == "image/png" {
+                let r = png::Decoder::new(std::io::Cursor::new(b))
+                    .read_info()
+                    .unwrap();
+                (r.info().width, r.info().height)
+            } else {
+                let mut d = jpeg_decoder::Decoder::new(b);
+                d.read_info().unwrap();
+                let i = d.info().unwrap();
+                (i.width as u32, i.height as u32)
+            };
+            assert!(w <= MAX_IMAGE && h <= MAX_IMAGE, "{w}x{h}: {:?}", rep.lines);
+        }
+        assert!(
+            rep.warnings
+                .iter()
+                .any(|w| w.contains("no split by aspect")),
+            "{:?}",
+            rep.warnings
+        );
     }
 
     #[test]
