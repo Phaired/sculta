@@ -158,3 +158,77 @@ fn preview_cam_takes_script_coordinates() {
     assert!(ok, "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What macOS Preview / Quick Look get wrong (`outils/apercu` findings): its importer writes
+/// occlusion as texture*strength, ignores COLOR_0 and TANGENT, and culls the back faces of
+/// single-sided meshes. A baked Sculta GLB must not depend on any of these: occlusion
+/// strength 1 (or absent), no COLOR_0 on textured primitives, triangles wound like their
+/// normals (also through mirrors, negative scales, booleans, bevels, instances), no node
+/// with a mirroring transform, and doubleSided only where the script asks for it.
+#[cfg(feature = "tex")]
+#[test]
+fn baked_glb_needs_nothing_preview_gets_wrong() {
+    use sculta_tex::glb::Glb;
+    let dir = tmp("fidelity");
+    let script = r#"units("mm")
+T = "size 64 tile\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(pos*4))"
+L = "size 64\nbase = rgb(1)*0.5*(0.8+0.4*fbm(uv*4))"
+a = box(100, 50, 20) | mat("wood", tex=T, tile=100)
+b = cyl(30, 40) | move(200, 0, 0) | scale(-1, 1, 1) | mat("wood", tex=T, tile=100)
+c = sphere(25, segs=16, at=(0, 150, 0)) | mirror(x) | mat("label", tex=L)
+d = box(80, 80, 30, at=(0, -200, 0)) | cut(cyl(20, 100, at=(0, -200, 0))) | bevel(top_rim, 4) | mat("plain", color=(0.2, 0.4, 0.8))
+e = revolve([(0,0),(40,0),(40,10),(20,30),(0,30)], segs=32) | move(300, 200, 0) | mat("thin", color=(0.9, 0.9, 0.9), double_sided=true)
+inst(box(10, 10, 10) | mat("wood", tex=T, tile=100), at=[(400, 0, 0), (450, 0, 0)], rot=[(0, 0, 30), (180, 0, 0)], scale=[1, 2], name="pegs")
+f = box(20, 20, 20) | radial(6, r=60) | move(-300, 0, 0) | mat("label", tex=L)
+"#;
+    std::fs::write(dir.join("w.sculta"), script).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--scene", "--out", "w.glb", "w.sculta"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("tex: 2 materials baked"), "{err}");
+    let g = Glb::load(&dir.join("w.glb")).expect("load GLB");
+    let mats = g.json["materials"].as_array().expect("materials");
+    for m in mats {
+        let name = m["name"].as_str().unwrap_or_default();
+        let strength = m["occlusionTexture"].get("strength").and_then(|s| s.as_f64());
+        assert!(strength.is_none_or(|s| s == 1.0), "{name}: occlusion strength {strength:?}");
+        assert_eq!(m["doubleSided"].as_bool().unwrap_or(false), name == "thin", "{name}: doubleSided");
+    }
+    for n in g.json["nodes"].as_array().expect("nodes") {
+        if let Some(s) = n["scale"].as_array() {
+            let p: f64 = s.iter().map(|v| v.as_f64().unwrap_or(1.0)).product();
+            assert!(p > 0.0, "mirroring node scale: {n}");
+        }
+        if let Some(m) = n["matrix"].as_array() {
+            let m: Vec<f64> = m.iter().map(|v| v.as_f64().unwrap_or(0.0)).collect();
+            let det = m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
+            assert!(det > 0.0, "mirroring node matrix: {n}");
+        }
+    }
+    let (mut tris, mut textured) = (0, 0);
+    for p in g.primitives() {
+        let prim = &g.json["meshes"][p.mesh]["primitives"][p.prim];
+        let mat = &mats[p.material.expect("every primitive has a material")];
+        if mat["pbrMetallicRoughness"].get("baseColorTexture").is_some() {
+            textured += 1;
+            assert!(prim["attributes"].get("COLOR_0").is_none(), "{}: COLOR_0 on a textured primitive", mat["name"]);
+        }
+        let (pos, nrm, idx) = g.read_primitive(p).expect("primitive");
+        let nrm = nrm.expect("normals");
+        let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        for t in idx.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| t[k] as usize);
+            let (u, v) = (sub(pos[b], pos[a]), sub(pos[c], pos[a]));
+            let fnorm = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let area2 = fnorm.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if area2 < 1e-10 {
+                continue;
+            }
+            let ns = [0, 1, 2].map(|k| nrm[a][k] + nrm[b][k] + nrm[c][k]);
+            let d: f32 = (0..3).map(|k| fnorm[k] * ns[k]).sum();
+            assert!(d > 0.0, "{}: triangle {t:?} wound against its normals", mat["name"]);
+            tris += 1;
+        }
+    }
+    assert!(textured >= 2 && tris > 500, "{textured} textured primitives, {tris} triangles");
+    let _ = std::fs::remove_dir_all(&dir);
+}
