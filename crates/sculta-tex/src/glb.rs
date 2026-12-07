@@ -1676,13 +1676,20 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    const SRC: &str = "/Users/remybarranco/Developer/forma/etagere.glb";
+    /// Reference GLB for the tests that need a real file (11 materials, 14 primitives).
+    /// Not in the repository: set `SCULTA_TEX_TEST_GLB` and run with `--ignored`.
+    fn src() -> PathBuf {
+        PathBuf::from(
+            std::env::var_os("SCULTA_TEX_TEST_GLB")
+                .expect("SCULTA_TEX_TEST_GLB must point at the reference GLB"),
+        )
+    }
 
     fn out(name: &str) -> PathBuf {
-        let dir = Path::new("/private/tmp/claude-501/s/459795951288/scratchpad/glbcheck");
-        std::fs::create_dir_all(dir).unwrap();
+        let dir = std::env::temp_dir().join("sculta_tex_glbcheck");
+        std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)
     }
 
@@ -1698,8 +1705,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs SCULTA_TEX_TEST_GLB"]
     fn glb_load_lists() {
-        let g = Glb::load(Path::new(SRC)).unwrap();
+        let g = Glb::load(&src()).unwrap();
         let names = g.material_names();
         assert_eq!(names.len(), 11);
         assert_eq!(names[0], "acier_laque");
@@ -1712,12 +1720,13 @@ mod tests {
         assert_eq!((pos.len(), idx.len()), (21144, 52836));
         assert_eq!(nrm.unwrap().len(), pos.len());
         // the original file passes the validator as is
-        assert_eq!(validate(Path::new(SRC)), Vec::<String>::new());
+        assert_eq!(validate(&src()), Vec::<String>::new());
     }
 
     #[test]
+    #[ignore = "needs SCULTA_TEX_TEST_GLB"]
     fn glb_world_matrices() {
-        let g = Glb::load(Path::new(SRC)).unwrap();
+        let g = Glb::load(&src()).unwrap();
         let m = g.mesh_world_matrices();
         assert_eq!(m.len(), 14);
         // mesh 1: instanced (base_shelf untransformed, then translated shelf_n) -> the first
@@ -1734,8 +1743,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs SCULTA_TEX_TEST_GLB"]
     fn glb_roundtrip() {
-        let g = Glb::load(Path::new(SRC)).unwrap();
+        let g = Glb::load(&src()).unwrap();
         let bytes = g.to_bytes().unwrap();
         let g2 = Glb::from_bytes(&bytes).unwrap();
         assert_eq!(g.material_names(), g2.material_names());
@@ -1770,7 +1780,7 @@ mod tests {
     }
 
     fn textured() -> Glb {
-        let mut g = Glb::load(Path::new(SRC)).unwrap();
+        let mut g = Glb::load(&src()).unwrap();
         let p = g.primitives()[0];
         // the material is shared: all its primitives get UVs + tangents
         for q in g
@@ -1797,12 +1807,13 @@ mod tests {
             g.json["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"],
             json!([1.0, 1.0, 1.0, 0.5])
         );
-        g.json["materials"][1] = Glb::load(Path::new(SRC)).unwrap().json["materials"][1].clone();
+        g.json["materials"][1] = Glb::load(&src()).unwrap().json["materials"][1].clone();
         g.set_pbr_textures(p.material.unwrap(), Some(base), Some(orm), Some(base));
         g
     }
 
     #[test]
+    #[ignore = "needs SCULTA_TEX_TEST_GLB"]
     fn glb_textured() {
         let g = textured();
         let path = out("textured.glb");
@@ -1845,6 +1856,7 @@ mod tests {
 
     /// The validator must actually detect broken files.
     #[test]
+    #[ignore = "needs SCULTA_TEX_TEST_GLB"]
     fn glb_validate_detects() {
         let good = textured().to_bytes().unwrap();
         assert!(validate_bytes(&good).is_empty());
