@@ -893,8 +893,8 @@ pub const MAX_IMAGE: u32 = 4096;
 /// `(content px, cell px, width, height)`, width and height powers of two at most `max`. Each cell
 /// is its content plus a `pad` margin; when the cell can be exactly the power of two
 /// (content = cell - 2 pad, from 128 px), the smaller atlas wins, ties to the larger content. The
-/// cell size is halved until the atlas fits.
-fn atlas_grid(cols: u32, rows: u32, size: u32, pad: u32, max: u32) -> (u32, u32, u32, u32) {
+/// cell size is halved until the atlas fits; `None` when even 16 px cells do not fit.
+fn atlas_grid(cols: u32, rows: u32, size: u32, pad: u32, max: u32) -> Option<(u32, u32, u32, u32)> {
     let mut s = size.max(16).next_power_of_two();
     loop {
         let mut best: Option<(u64, u32, u32, u32, u32)> = None;
@@ -915,19 +915,59 @@ fn atlas_grid(cols: u32, rows: u32, size: u32, pad: u32, max: u32) -> (u32, u32,
             }
         }
         if let Some((_, content, cell, w, h)) = best {
-            return (content, cell, w, h);
+            return Some((content, cell, w, h));
         }
         if s <= 16 {
-            let cell = s + 2 * pad;
-            return (
-                s,
-                cell,
-                (cols * cell).next_power_of_two(),
-                (rows * cell).next_power_of_two(),
-            );
+            return None;
         }
         s /= 2;
     }
+}
+
+/// Grid `(cols, rows)` of an atlas of `n` cells: as square as possible.
+fn grid_of(n: usize) -> (u32, u32) {
+    let cols = (n as f32).sqrt().ceil().max(1.0) as u32;
+    (cols, (n as u32).div_ceil(cols).max(1))
+}
+
+/// Cells of the charts that fit an atlas of sides at most `max` (cells of 16 px at least): plans
+/// with [`plan_cells`]; when the cells do not fit, drops the split by aspect, then by face, then
+/// folds the variants modulo the largest count that fits. Returns (cell per chart, cells,
+/// by_face, by_aspect, variants kept when folded).
+type FitPlan = (Vec<usize>, Vec<(usize, u8, f32)>, bool, bool, Option<usize>);
+fn fit_cells(
+    charts: &[(usize, u8, f32)],
+    n_var: usize,
+    mut by_face: bool,
+    mut by_aspect: bool,
+    pad: u32,
+    max: u32,
+) -> FitPlan {
+    let fits = |n: usize| {
+        let (c, r) = grid_of(n);
+        atlas_grid(c, r, 16, pad, max).is_some()
+    };
+    loop {
+        let (of, cells) = plan_cells(charts, n_var, by_face, by_aspect);
+        if fits(cells.len()) {
+            return (of, cells, by_face, by_aspect, None);
+        }
+        if by_aspect {
+            by_aspect = false;
+        } else if by_face {
+            by_face = false;
+        } else {
+            break;
+        }
+    }
+    let side = (max / (16 + 2 * pad)).max(1) as usize;
+    let mut cap = (side * side).min(n_var.max(1));
+    while cap > 1 && !fits(cap) {
+        cap -= 1;
+    }
+    let folded: Vec<(usize, u8, f32)> = charts.iter().map(|&(v, k, a)| (v % cap, k, a)).collect();
+    let (of, cells) = plan_cells(&folded, cap, false, false);
+    (of, cells, false, false, Some(cap))
 }
 
 /// Power of two nearest above `size`, at most the largest power of two <= `max`.
@@ -1300,7 +1340,15 @@ fn bake_material(
             .filter(|&i| shows[i] || anchor[&stats[i].inst] == i)
             .collect();
         let sub: Vec<(usize, u8, f32)> = planned.iter().map(|&i| all[i]).collect();
-        let (sub_cell, cells) = plan_cells(&sub, n_var, by_face, by_aspect);
+        let pad = 8u32;
+        let (sub_cell, cells, by_face, by_aspect, folded) =
+            fit_cells(&sub, n_var, by_face, by_aspect, pad, MAX_IMAGE);
+        if let Some(cap) = folded {
+            warn.push(format!(
+                "'{name}': {n_var} variants do not fit a {MAX_IMAGE}px atlas; \
+                 {cap} kept (the others reuse them), no split by face/aspect"
+            ));
+        }
         let mut cell_of = vec![usize::MAX; n_charts];
         for (&i, &c) in planned.iter().zip(&sub_cell) {
             cell_of[i] = c;
@@ -1312,9 +1360,7 @@ fn bake_material(
         }
         let n_cells = cells.len();
         // atlas: grid of square cells, one per cell, power-of-two sides
-        let pad = 8u32;
-        let cols = (n_cells as f32).sqrt().ceil().max(1.0) as u32;
-        let rows = (n_cells as u32).div_ceil(cols).max(1);
+        let (cols, rows) = grid_of(n_cells);
         let compiled: Result<Vec<crate::Compiled>, String> = cells
             .par_iter()
             .map(|&(v, kind, aspect)| {
@@ -1351,7 +1397,8 @@ fn bake_material(
             size = want;
         }
         let size0 = size;
-        let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE);
+        let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE)
+            .ok_or_else(|| format!("'{name}': {n_cells} cells do not fit a {MAX_IMAGE}px atlas"))?;
         size = content;
         let imgs: Vec<(Images, Vec<[f32; 3]>)> = compiled
             .par_iter()
@@ -2172,6 +2219,42 @@ mod tests {
     }
 
     #[test]
+    fn fit_cells_never_exceeds_the_atlas_limit() {
+        // max 256 px with 8 px padding: at most 8 x 8 = 64 cells of 16 px
+        let fits = |cells: &[(usize, u8, f32)]| {
+            let (c, r) = grid_of(cells.len());
+            atlas_grid(c, r, 16, 8, 256).is_some_and(|g| g.2 <= 256 && g.3 <= 256)
+        };
+        // 20 variants x 3 face kinds x 2 aspects = 120 cells: aspect dropped, 60 by face fit
+        let ch: Vec<(usize, u8, f32)> = (0..20)
+            .flat_map(|v| (0..3u8).flat_map(move |k| [(v, k, 1.0), (v, k, 4.0)]))
+            .collect();
+        let (of, cells, f, a, folded) = fit_cells(&ch, 20, true, true, 8, 256);
+        assert_eq!((cells.len(), f, a, folded), (60, true, false, None));
+        assert!(fits(&cells) && of.iter().all(|&c| c < cells.len()));
+        // 30 variants x 3 face kinds = 90: face dropped too, 30 cells
+        let ch: Vec<(usize, u8, f32)> = (0..30)
+            .flat_map(|v| (0..3u8).map(move |k| (v, k, 1.0)))
+            .collect();
+        let (_, cells, f, a, folded) = fit_cells(&ch, 30, true, true, 8, 256);
+        assert_eq!((cells.len(), f, a, folded), (30, false, false, None));
+        // 4096 variants: folded to 64, each chart keeps its variant modulo 64
+        let ch: Vec<(usize, u8, f32)> = (0..4096).map(|v| (v, 0, 1.0)).collect();
+        let (of, cells, f, a, folded) = fit_cells(&ch, 4096, true, true, 8, 256);
+        assert_eq!((cells.len(), f, a, folded), (64, false, false, Some(64)));
+        assert!(fits(&cells));
+        assert!(ch.iter().zip(&of).all(|(c, &o)| cells[o].0 == c.0 % 64));
+        // the real limit: the 4096-box repro (3 face kinds x 2+ aspects) stays within 4096 px
+        let ch: Vec<(usize, u8, f32)> = (0..4096)
+            .flat_map(|v| (0..3u8).flat_map(move |k| [(v, k, 1.0), (v, k, 3.0)]))
+            .collect();
+        let (_, cells, _, _, _) = fit_cells(&ch, 4096, true, true, 8, MAX_IMAGE);
+        let (c, r) = grid_of(cells.len());
+        let g = atlas_grid(c, r, 1024, 8, MAX_IMAGE).unwrap();
+        assert!(g.2 <= MAX_IMAGE && g.3 <= MAX_IMAGE, "{g:?}");
+    }
+
+    #[test]
     fn bake_face_input_picks_a_cell_per_face_kind() {
         // side red, top green, bottom blue (glTF Y-up: top normal = +Y)
         let src = "size 64\nbase = sel(face, #ff0000, #00ff00, #0000ff)";
@@ -2600,12 +2683,27 @@ mod tests {
             }
         }
         // grid sizes
-        assert_eq!(atlas_grid(1, 1, 2048, 8, 4096), (2032, 2048, 2048, 2048));
-        assert_eq!(atlas_grid(1, 1, 64, 8, 4096), (64, 80, 128, 128));
-        assert_eq!(atlas_grid(7, 6, 256, 8, 4096), (256, 272, 2048, 2048));
-        assert_eq!(atlas_grid(14, 14, 256, 8, 4096), (256, 272, 4096, 4096));
-        assert_eq!(atlas_grid(2, 2, 2048, 8, 4096), (2032, 2048, 4096, 4096));
-        assert_eq!(atlas_grid(8, 8, 2048, 8, 4096), (496, 512, 4096, 4096));
+        assert_eq!(
+            atlas_grid(1, 1, 2048, 8, 4096),
+            Some((2032, 2048, 2048, 2048))
+        );
+        assert_eq!(atlas_grid(1, 1, 64, 8, 4096), Some((64, 80, 128, 128)));
+        assert_eq!(atlas_grid(7, 6, 256, 8, 4096), Some((256, 272, 2048, 2048)));
+        assert_eq!(
+            atlas_grid(14, 14, 256, 8, 4096),
+            Some((256, 272, 4096, 4096))
+        );
+        assert_eq!(
+            atlas_grid(2, 2, 2048, 8, 4096),
+            Some((2032, 2048, 4096, 4096))
+        );
+        assert_eq!(
+            atlas_grid(8, 8, 2048, 8, 4096),
+            Some((496, 512, 4096, 4096))
+        );
+        // 128 x 128 cells of 16 px + 2 x 8 px padding fill 4096 px; one more does not fit
+        assert!(atlas_grid(128, 128, 2048, 8, 4096).is_some());
+        assert_eq!(atlas_grid(129, 128, 2048, 8, 4096), None);
         assert_eq!(pot_size(1000, 4096), 1024);
         assert_eq!(pot_size(8192, 4096), 4096);
         assert_eq!(pot_size(512, 1000), 512);
