@@ -26,7 +26,7 @@ sculta eval --strict --out scene.glb --render scene.png --scene script.sculta
 - `tex=` is a path to a `.ftex` (relative to the script's directory, or the cwd for stdin) or an inline source. A string containing `=` is inline; `\n` or `;` separate lines.
 - `tile=` is the length of one texture tile in **script units** (after `units()`), default 0.5 m. Only for `.ftex` with the `tile` header. A `.ftex` without `tile` (labels, decals) is stretched over each face of each instance.
 - `seed=` (default 1), `variants=` (seed variants spread over instances), `size=` (px, 16..8192, overrides the `.ftex` header), `order=` (see below).
-- UVs are automatic: metric, upright, never mirrored. Explicit `unwrap()` UVs are kept.
+- UVs are automatic: metric, never mirrored; vertical faces are upright (`v` up). Horizontal faces use their own frame, which turns with the part: copy `k` of `radial(n)` (or any copy rotated about Z) shows the texture turned by its angle, so one upright design on copy 0 reads radially on every copy, with no per-copy `rot` list. Explicit `unwrap()` UVs are kept.
 - Output: `.glb` gets baked base colour (JPEG), ORM and normal maps (PNG) plus tangents. `--render` and MCP `export` PNG previews are textured too. `--no-fs` forbids reading `.ftex` files (inline only).
 - Other formats (`.step`, `.3mf`, `.stl`, `.obj`) carry the flat `color=` of the material: set it close to the texture's mean colour. (`sculta_tex::average_color` exists but is not wired to these exporters yet.)
 
@@ -48,10 +48,22 @@ Copies made by these ops get ids 1..n in their given order (instance k uses list
 - `add(shape, at=[...])` and `at=[...]` on primitives
 - `array(n, step)` / `pattern_linear`
 - `radial(n, ...)` / `pattern_radial`
+- `inst(...)` (scene nodes sharing one mesh): node k of the transform list counts as copy k; each node gets its own numbered mesh in the GLB.
 
 Nested copies are numbered row-major (outer index major). Ids survive booleans, bevel, shell, subsurf, transforms and merges; cut/intersect tools do not leak their ids onto the result.
 
 Faces with no id (a single solid, or several separate solids): connected components, numbered by `order=`: default x then y then z; `"x"`, `"-x"`, `"y"`, `"z"`, `"xz"` (last axis is the major key), or `"angle"` (counter-clockwise from +X seen from above, `"-angle"` clockwise). Axes are script axes (Z-up).
+
+## Per-face inputs: `face`, `aspect`
+
+A non-`tile` `.ftex` is stretched over each face (UV chart). Two built-in inputs let one file adapt per face:
+
+- `face`: 0 side, 1 top, 2 bottom (from the face normal). One `jeton.ftex` can draw the stripes of the rim and the disc of the top: `f = min(face, 1)` then `mix(side, top, f)`. No `==`: use `step(0.5, face)`.
+- `aspect`: measured width/height of the face (not with `tile`). Draw in `q = uv*vec(aspect, 1)` to stay unstretched, and pass `text(..., aspect=aspect)` when the text uses `p=uv`. A cereal box gets its front (0.68), sides (0.25) and top each laid out right.
+
+Each (variant, face kind, aspect cluster) in use renders its own atlas cell: aspects within 15 % share one cell, and more than 4 clusters in a group fall back to one median aspect (read `face` too to split groups). The bake line reports `N cells by face/aspect`. A `param aspect` / `param face` in the file, or a `mat()` kwarg of that name, replaces the input. For a single visible face (a felt slab) a fixed `param aspect` avoids cells for its thin edges.
+
+`text(..., fit=vec(w,h), fit_ref="00")` scales every string as `"00"` would fit, so 7 and 36 get the same digit height.
 
 ## Author a texture
 

@@ -37,11 +37,14 @@ Without `tex=`, unknown kwargs stay an error as before.
   `inst = k*stride + max(inst,1)`, `stride = max(src.max_inst(),1)` → ids `1..n`, row-major when
   nested. A single copy stays untagged. Helpers: `max_inst`, `inherit_inst`.
   Tagged by: `add(.., at=[..])`, `at=[..]` on primitives, `array`/`pattern_linear`, `radial`/`pattern_radial`.
+  `inst()` nodes sharing one textured prototype: the GLB scene export gives each node its own mesh,
+  numbered like copies (`_INST = k*stride + max(inst,1)`, k = position in the transform list); a
+  single node keeps its ids; untextured prototypes stay shared.
 - Propagation: like `mat_id` through booleans, triangulation, bevel, shell/solidify, subsurf, remesh,
   deform, import, transforms, merges. **Deviation:** rebuilt faces (bevel strips, shell rims, caps)
   take the id of the nearest source face (`inherit_inst`); cut/intersect tools have their ids cleared
   so they never leak onto walls; textured parts are never structurally deduplicated in scene export
-  (instancing.rs), since UVs and params are per part.
+  (instancing.rs), since UVs and params are per part (explicit `inst()` sharing is split per node, above).
 
 ## Texture coordinates (`sculta-core/src/texuv.rs`)
 
@@ -53,8 +56,11 @@ Metric UVs, computed at GLB export for faces of textured materials only:
 3. else triplanar on the dominant normal axis.
 
 **Deviation / addition:** orientation is fixed so textures are never mirrored: `u × v` = outward
-normal, `v` points up (+Z, else +Y, else +X). A +Z face has `u=+X, v=+Y`; a front (−Y) face `u=+X, v=+Z`.
-Coordinates follow the part through rigid transforms.
+normal, `v` points up (+Z, else +Y, else +X); a front (−Y) face has `u=+X, v=+Z`. Horizontal planes
+(|n.z| > 1−1e-5) have no "up": they keep the analytic plane's `ref_dir` frame, so an unrotated primitive
+has `u=+X, v=+Y` on top and the frame turns with the part (copy k of `radial(n)` by 360°·k/n, `rot`,
+rotated `at=`): an upright decal on copy 0 reads radially on every copy. Triplanar fallback faces stay
+on world axes. Coordinates follow the part through rigid transforms.
 
 Export (`export.rs`): `TEXCOORD_0 = (u, -v)` in metres (`-v` because glTF images are top-down),
 custom `_INST` attribute (FLOAT, per vertex; vertices split on instance boundaries), material
@@ -73,6 +79,13 @@ then height), render one variant per distinct (seed, per-instance values) combin
 - several variants: atlas, one cell per variant; each UV chart (instance faces sharing corners, normals
   < 60° apart) shows a random window of its cell at metric scale (`tile` per cell; shrunk if larger).
 - non-tileable `.ftex`: whole image stretched on each chart of each instance.
+- built-in inputs `face` (chart kind from its mean normal: 0 side, 1 top, 2 bottom) and `aspect`
+  (chart metric width/height; non-tile only), detected at compile (`uses_face`/`uses_aspect`, unless
+  shadowed by a variable/param or set by the material): the atlas gets one cell per (variant, face kind,
+  aspect cluster) in use (`plan_cells`: sorted aspects split where one exceeds the cluster start by 15 %,
+  cell aspect = cluster median; > 4 clusters in a (variant, kind) group → one median cell). Cost grows
+  with cells: a slab's thin edges add cells, so single-face materials may prefer a fixed `param aspect`.
+- `text(..., fit_ref="s")`: `fit` scales as if the text were `s` (uniform digit sizes).
 - Without `tex` in the GLB the bytes are returned unchanged.
 
 Other API: `check`/`check_with`, `write_textures` (the `sculta tex` loop), `preview_view_png`

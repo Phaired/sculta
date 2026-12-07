@@ -1,10 +1,9 @@
-# Porte-étiquettes : bande jaune, 6 étiquettes de prix (aspect = longueur/hauteur du profil)
+# Porte-étiquettes : bande jaune, 6 étiquettes de prix sur les longues faces verticales (fond du C, dos) ; lèvres, chants, dessus unis
 size 1024
-param aspect = 24
 param prix0 = "1,99"
 q = uv*vec(aspect, 1)
 g = grid(q, 6, 1, at=vec(0.02*aspect, 0.08), size=vec(0.96*aspect, 0.84))
-w = g.inside*step(0.06, g.local.x)*step(g.local.x, 0.94)
-p = text(sel(g.i, prix0, "2,49", "0,89", "3,15", "1,20", "4,99"), p=q, at=g.center, size=0.5, fit=vec(2, 0.6), weight=0.16)
+w = g.inside*step(0.06, g.local.x)*step(g.local.x, 0.94)*step(face, 0.5)*step(10, aspect)*step(aspect, 60)
+p = text(sel(g.i, prix0, "2,49", "0,89", "3,15", "1,20", "4,99"), p=q, at=g.center, size=0.5, fit=vec(2, 0.6), weight=0.16)*w
 base = mix(#f2c418, mix(#fbfaf3, #111111, p), w)
 rough = 0.5 - 0.2*w
