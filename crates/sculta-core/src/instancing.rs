@@ -414,18 +414,10 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
         mat_hash = fnv_mix(mat_hash, m.ior.to_bits() as u64);
         mat_hash = fnv_mix(mat_hash, m.double_sided as u64);
     }
-    // Textured parts are never merged structurally: metric UVs and per-instance texture
-    // parameters depend on the part itself (explicit `inst()` nodes share their `Arc`, and the GLB
-    // scene export gives each of them its own numbered mesh).
-    let textured = mesh.materials.iter().any(|m| m.tex.is_some());
-
     let mut topo_uv_hash = FNV_OFFSET;
     for f in &mesh.faces {
         topo_uv_hash = fnv_mix(topo_uv_hash, f.verts.len() as u64);
         topo_uv_hash = fnv_mix(topo_uv_hash, f.mat_id as u64);
-        if textured {
-            topo_uv_hash = fnv_mix(topo_uv_hash, f.inst as u64);
-        }
         for &vi in &f.verts {
             topo_uv_hash = fnv_mix(topo_uv_hash, vi as u64);
         }

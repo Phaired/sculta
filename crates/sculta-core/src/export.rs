@@ -706,15 +706,25 @@ pub fn write_scene_glb_bytes_with_options(
     }
 
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
-        let mesh = arc_mesh.as_ref();
+        // Metric UVs of textured materials must see the node scale: a textured mesh has a single
+        // node (see above), so its per-axis scale magnitude is baked into the vertices and the
+        // node keeps only the sign (mirroring), so a 1x1x4-scaled cube side maps 1 m x 4 m.
+        let mut baked: Option<PolyMesh> = None;
+        if arc_mesh.materials.iter().any(|m| m.tex.is_some()) {
+            if let [ii] = proto_clusters[pi][..] {
+                let sc = instances[ii].trs.scale;
+                let mag = sc.map(f64::abs);
+                if mag.iter().all(|s| s.is_finite() && *s > 0.0) && mag.iter().any(|s| (s - 1.0).abs() > 1e-12) {
+                    let mut m = arc_mesh.as_ref().clone();
+                    m.scale(Vec3::new(mag[0], mag[1], mag[2]));
+                    instances[ii].trs.scale = sc.map(|s| if s < 0.0 { -1.0 } else { 1.0 });
+                    baked = Some(m);
+                }
+            }
+        }
+        let mesh = baked.as_ref().unwrap_or(arc_mesh.as_ref());
         let has_mats = !mesh.materials.is_empty();
-        // Metric UVs of textured materials include the node scale (textured meshes have one node).
-        let node_scale = proto_clusters[pi]
-            .first()
-            .map(|&ii| instances[ii].trs.scale.iter().map(|s| s.abs()).product::<f64>().cbrt())
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or(1.0);
-        let packed = pack_glb_primitives(mesh, opts.yup, k, k * node_scale, proto_copy[pi]);
+        let packed = pack_glb_primitives(mesh, opts.yup, k, k, proto_copy[pi]);
         if packed.is_empty() {
             continue;
         }

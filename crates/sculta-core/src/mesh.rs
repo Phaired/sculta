@@ -443,37 +443,98 @@ impl PolyMesh {
     /// `inst = k * stride + max(inst, 1)`, with `stride = max(src.max_inst(), 1)` computed by the
     /// caller on the source mesh before copying. Plain sources give ids `1..=n`; nested copies
     /// number row-major (outer copy major). Per-instance texture lists use index `inst - 1`.
+    /// Ids reach the GLB as the f32 `_INST` vertex attribute, so they stay exact up to 2^24;
+    /// the arithmetic saturates rather than wrapping.
     pub fn tag_copy(&mut self, k: u32, stride: u32) {
-        let stride = stride.max(1);
+        let base = k.saturating_mul(stride.max(1));
         for f in &mut self.faces {
-            f.inst = k * stride + f.inst.max(1);
+            f.inst = base.saturating_add(f.inst.max(1));
+        }
+    }
+
+    /// Shifts every non-zero instance id by `offset` (saturating), so copies added to a mesh that
+    /// already numbers its own copies continue after them instead of colliding.
+    pub fn offset_inst(&mut self, offset: u32) {
+        if offset == 0 {
+            return;
+        }
+        for f in self.faces.iter_mut().filter(|f| f.inst != 0) {
+            f.inst = f.inst.saturating_add(offset);
         }
     }
 
     /// Restores instance ids on faces an operation rebuilt from scratch (bevel strips, shell rims,
-    /// caps): every face left at `inst == 0` takes the id of the nearest `src` face (centroid
-    /// distance, same-facing faces preferred). No-op when `src` carries no instance id.
+    /// caps, boolean walls): every face left at `inst == 0` takes the id of the nearest `src` face
+    /// (centroid distance, same-facing faces preferred). The search runs on a uniform grid of the
+    /// source centroids (cell ~ typical face size), so it stays near-linear on large copy sets.
+    /// No-op when `src` carries no instance id.
     pub fn inherit_inst(&mut self, src: &PolyMesh) {
         let Some(first) = src.faces.first().map(|f| f.inst) else { return };
         if src.max_inst() == 0 || self.faces.iter().all(|f| f.inst != 0) {
             return;
         }
         if src.faces.iter().all(|f| f.inst == first) {
-            self.faces.iter_mut().for_each(|f| f.inst = first);
+            self.faces.iter_mut().filter(|f| f.inst == 0).for_each(|f| f.inst = first);
             return;
         }
         let info: Vec<(Vec3, Vec3, u32)> =
             (0..src.faces.len()).map(|fi| (src.face_centroid(fi), src.face_normal(fi), src.faces[fi].inst)).collect();
+        // Cell: mean source face extent, so a cell holds a handful of centroids.
+        let mut extent = 0.0;
+        for f in &src.faces {
+            let mut bb = Aabb::empty();
+            for &vi in &f.verts {
+                if let Some(&p) = src.verts.get(vi) {
+                    bb.include(p);
+                }
+            }
+            if bb.is_valid() {
+                extent += (bb.max - bb.min).len_sq().sqrt();
+            }
+        }
+        let cell = (extent / info.len() as f64).max(1e-9);
+        if !cell.is_finite() {
+            return;
+        }
+        let ckey = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
+        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+        let (mut lo, mut hi) = ((i64::MAX, i64::MAX, i64::MAX), (i64::MIN, i64::MIN, i64::MIN));
+        for (i, &(c, _, _)) in info.iter().enumerate() {
+            let k = ckey(c);
+            lo = (lo.0.min(k.0), lo.1.min(k.1), lo.2.min(k.2));
+            hi = (hi.0.max(k.0), hi.1.max(k.1), hi.2.max(k.2));
+            grid.entry(k).or_default().push(i);
+        }
         for fi in 0..self.faces.len() {
             if self.faces[fi].inst != 0 {
                 continue;
             }
             let (c, n) = (self.face_centroid(fi), self.face_normal(fi));
-            let mut best = (f64::INFINITY, 0);
-            for &(sc, sn, inst) in &info {
-                let d = (sc - c).len_sq() * (2.0 - n.dot(sn));
-                if d < best.0 {
-                    best = (d, inst);
+            let (cx, cy, cz) = ckey(c);
+            // Rings needed to cover the whole grid from this cell.
+            let max_r = [cx - lo.0, hi.0 - cx, cy - lo.1, hi.1 - cy, cz - lo.2, hi.2 - cz].into_iter().max().unwrap_or(0).max(0);
+            let mut best = (f64::INFINITY, 0u32);
+            for r in 0..=max_r {
+                // Every centroid in ring r is at least (r - 1) cells away; the weight is >= 1.
+                let reach = (r - 1).max(0) as f64 * cell;
+                if reach * reach > best.0 {
+                    break;
+                }
+                for dx in -r..=r {
+                    for dy in -r..=r {
+                        let edge = dx.abs() == r || dy.abs() == r;
+                        let dzs: SmallVec<[i64; 2]> = if edge { (-r..=r).collect() } else { [-r, r].into_iter().collect() };
+                        for dz in dzs {
+                            let Some(list) = grid.get(&(cx + dx, cy + dy, cz + dz)) else { continue };
+                            for &i in list {
+                                let (sc, sn, inst) = info[i];
+                                let d = (sc - c).len_sq() * (2.0 - n.dot(sn));
+                                if d < best.0 {
+                                    best = (d, inst);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             self.faces[fi].inst = best.1;

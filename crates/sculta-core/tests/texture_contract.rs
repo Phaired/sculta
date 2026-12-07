@@ -528,3 +528,92 @@ fn instance_ids_never_change_untextured_geometry() {
     let differing: Vec<&str> = ops_list.iter().filter(|(_, op)| glb(&op(&row)) != glb(&op(&plain))).map(|(n, _)| *n).collect();
     assert!(differing.is_empty(), "instance ids changed the geometry of: {differing:?}");
 }
+
+/// `inherit_inst` gives every rebuilt face the id of its own copy, on many spaced copies (the
+/// linear-time path), and falls back to the nearest copy for pieces touching nothing tagged.
+#[test]
+fn inherit_inst_assigns_each_copy_its_own_id() {
+    let cyl = make_cylinder(0.3, 1.0, 12, 1);
+    let row = ops::array_linear(&cyl, 20, Vec3::new(1.0, 0.0, 0.0), true, 2).unwrap();
+    let grid = ops::array_linear(&row, 5, Vec3::new(0.0, 1.0, 0.0), true, 3).unwrap();
+    assert_eq!(grid.max_inst(), 100);
+    let bev = ops::bevel_edges(&grid, &EdgeSelector::parse_simple("all").unwrap(), 0.02, 2, 4).unwrap();
+    for (fi, f) in bev.faces.iter().enumerate() {
+        let c = bev.face_centroid(fi);
+        let want = c.y.round() as u32 * 20 + c.x.round() as u32 + 1;
+        assert_eq!(f.inst, want, "face {fi} at {c:?}");
+    }
+    // A piece that touches no tagged face takes the id of the nearest copy.
+    let row = row3();
+    let mut m = row.clone();
+    let mut lone = make_box(0.2, 0.2, 0.2, 5);
+    lone.translate(Vec3::new(4.2, 0.0, 3.0));
+    for f in &mut lone.faces {
+        f.inst = 0;
+    }
+    let base = m.verts.len();
+    for f in &lone.faces {
+        let verts: Vec<usize> = f.verts.iter().map(|&v| v + base).collect();
+        let mut nf = f.clone();
+        nf.verts = verts.into();
+        m.faces.push(nf);
+    }
+    m.verts.extend(lone.verts.iter().copied());
+    m.inherit_inst(&row);
+    assert!(m.faces[m.faces.len() - lone.faces.len()..].iter().all(|f| f.inst == 3));
+    // Untagged sources leave every id alone.
+    let mut plain = tagged(make_box(1.0, 1.0, 1.0, 1), 0);
+    plain.inherit_inst(&tagged(make_box(1.0, 1.0, 1.0, 1), 0));
+    assert_eq!(insts(&plain), [0].into());
+}
+
+/// Walls a part-on-part cut leaves behind belong to the copy they bound, never id 0.
+#[test]
+fn scene_cut_walls_keep_the_target_copy_id() {
+    use sculta_core::scene::Scene;
+    let mut scene = Scene::new();
+    scene.set_part("row", row3()).unwrap();
+    let mut drill = tagged(make_cylinder(0.2, 3.0, 16, 9), 5);
+    drill.translate(Vec3::new(2.0, 0.0, 0.0));
+    scene.set_part("drill", drill).unwrap();
+    scene.boolean_parts("row", "drill", BoolOp::Difference, false).unwrap();
+    let m = scene.get_part("row").unwrap();
+    assert_eq!(insts(m), [1, 2, 3].into());
+    for (fi, f) in m.faces.iter().enumerate() {
+        let c = m.face_centroid(fi);
+        if (c.x - 2.0).abs() < 0.25 && c.y.abs() < 0.25 {
+            assert_eq!(f.inst, 2, "bore wall {fi} at {c:?}");
+        }
+    }
+}
+
+/// A textured `inst()` node with a non-uniform scale gets metric UVs of its scaled size: the
+/// scale is baked into its own mesh and the node keeps none.
+#[test]
+fn non_uniform_inst_scale_gives_metric_uvs() {
+    use sculta_core::instancing::Trs;
+    use sculta_core::scene::Scene;
+    let mut cube = make_box(1.0, 1.0, 1.0, 1);
+    cube.assign_material(tex_material(), None);
+    let mut scene = Scene::new();
+    let trs = Trs::from_translation_rot_deg_scale(Vec3::new(5.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(1.0, 1.0, 4.0));
+    scene.add_instances("post", cube, vec![trs], None).unwrap();
+    let glb = scene.export_scene_glb_bytes(true).unwrap();
+    let (json, bin) = glb_json(&glb);
+    let node = json["nodes"].as_array().unwrap().iter().find(|n| n.get("mesh").is_some()).unwrap();
+    if let Some(s) = node.get("scale") {
+        assert_eq!(s, &serde_json::json!([1.0, 1.0, 1.0]), "{node}");
+    }
+    let attrs = &json["meshes"][0]["primitives"][0]["attributes"];
+    let (uv, nrm, pos) = (read_f32(&json, bin, &attrs["TEXCOORD_0"]), read_f32(&json, bin, &attrs["NORMAL"]), read_f32(&json, bin, &attrs["POSITION"]));
+    // glTF +Y up: the 4 m axis is glTF Y. The +X side spans 1 m x 4 m.
+    let side: Vec<usize> = (0..nrm.len() / 3).filter(|&i| nrm[3 * i] > 0.99).collect();
+    assert!(!side.is_empty());
+    let spanf = |f: &dyn Fn(usize) -> f32| {
+        let (lo, hi) = side.iter().map(|&i| f(i)).fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+        hi - lo
+    };
+    assert!((spanf(&|i| pos[3 * i + 1]) - 4.0).abs() < 1e-5, "baked height");
+    let (su, sv) = (spanf(&|i| uv[2 * i]), spanf(&|i| uv[2 * i + 1]));
+    assert!((su.min(sv) - 1.0).abs() < 1e-5 && (su.max(sv) - 4.0).abs() < 1e-5, "side UVs {su} x {sv}");
+}

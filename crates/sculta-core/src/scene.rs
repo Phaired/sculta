@@ -1287,8 +1287,18 @@ impl Scene {
         let mut b = b;
         if op_kind != BoolOp::Union && b.max_inst() != 0 {
             Arc::make_mut(&mut b).faces.iter_mut().for_each(|f| f.inst = 0);
+        } else if op_kind == BoolOp::Union && b.max_inst() != 0 {
+            // Added copies number after the target's own copies so ids never collide.
+            let offset = a.max_inst();
+            if offset != 0 {
+                Arc::make_mut(&mut b).offset_inst(offset);
+            }
         }
-        let res = boolean_op(&a, &b, op_kind, Some(other), op).map_err(SceneError::OpFailed)?;
+        let mut res = boolean_op(&a, &b, op_kind, Some(other), op).map_err(SceneError::OpFailed)?;
+        if op_kind != BoolOp::Union {
+            // Walls a cut/intersect leaves behind belong to the target copy they bound.
+            res.inherit_inst(&a);
+        }
         let inv = self.set_part(target, res)?;
         if !keep_other && target != other {
             self.parts.remove(other);
