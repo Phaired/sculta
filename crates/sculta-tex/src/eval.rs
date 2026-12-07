@@ -4,6 +4,8 @@ use crate::font;
 use crate::noise::{self, BrkP};
 use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 
 pub type V = [f32; 8];
 const Z: V = [0.0; 8];
@@ -195,6 +197,8 @@ pub struct TextN {
     pub slant: f32,
     /// Size of one pixel in units of p, times the resolution.
     pub px: f32,
+    /// Shared with [`Compiled::text_min`].
+    pub seen: Arc<AtomicU32>,
 }
 
 type Lin = [[f32; 2]; 3];
@@ -223,6 +227,20 @@ pub struct Compiled {
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
     pub uses_aspect: bool,
+    /// The source calls `text()`.
+    pub has_text: bool,
+    /// Smallest cap height drawn so far by a `text()`, as a fraction of the image side (f32
+    /// bits, +inf until ink is drawn): filled by rendering, independent of the resolution.
+    pub text_min: Arc<AtomicU32>,
+}
+
+impl Compiled {
+    /// Cap height in pixels of the smallest text drawn by the renders done so far, for an image
+    /// `res` pixels wide; `None` when no text left ink.
+    pub fn text_px(&self, res: u32) -> Option<f32> {
+        let f = f32::from_bits(self.text_min.load(Ordering::Relaxed));
+        f.is_finite().then_some(f * res as f32)
+    }
 }
 
 /// Built-in constant inputs, set like params (`--set face=0`, or by the bake per atlas cell):
@@ -255,6 +273,7 @@ const MAX_UNROLL: u32 = 4096;
 struct Cx {
     seed: u32,
     site: u32,
+    text_min: Arc<AtomicU32>,
     scale: f32,
     tile: bool,
     line: usize,
@@ -394,6 +413,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
     let mut cx = Cx {
         seed: noise::hash_u32(seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995),
         site: 0,
+        text_min: Arc::new(AtomicU32::new(f32::INFINITY.to_bits())),
         scale: p.scale,
         tile: p.tile,
         line: 0,
@@ -497,6 +517,8 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         bump: p.bump,
         uses_face: cx.used[0],
         uses_aspect: cx.used[1],
+        has_text: Arc::strong_count(&cx.text_min) > 1,
+        text_min: cx.text_min,
     })
 }
 
@@ -1686,6 +1708,7 @@ impl Cx {
                 align: pr[2].clamp(-1.0, 1.0),
                 slant: if pr[5] >= 0.5 { 0.2 } else { 0.0 },
                 px: (foot[0] * aspect).max(foot[1]),
+                seen: Arc::clone(&self.text_min),
             })),
             Ty::F,
             LZ,
@@ -2099,7 +2122,15 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
         return 0.0;
     }
     let d = f.dist(items, gx, gy, reach);
-    (0.5 + (t.hw - d) / px).clamp(0.0, 1.0)
+    let m = (0.5 + (t.hw - d) / px).clamp(0.0, 1.0);
+    if m > 0.0 {
+        // cap height / image side; positive f32 bits order like the floats
+        let frac = (font::CAP / (k * t.px)).to_bits();
+        if frac < t.seen.load(Ordering::Relaxed) {
+            t.seen.fetch_min(frac, Ordering::Relaxed);
+        }
+    }
+    m
 }
 
 #[cfg(test)]

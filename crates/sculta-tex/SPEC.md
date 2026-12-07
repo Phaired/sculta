@@ -65,6 +65,7 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 
 ## In a Sculta script
 `mat(name, tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", <param>=value | [one per instance])`, baked into the GLB by builds with feature `tex`; UVs are automatic (metric, upright, never mirrored).
+- Resolution: the header `size` is a minimum, raised automatically (up to 2048 px per variant) until the smallest text is 16 px tall and a stretched face gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material and `WARN tex: text in 'm' is 6 px tall (min 12)` when text stays illegible: raise `size=` or the text size.
 - `tile` .ftex: repeats every `tile` script units. With `variants=N` or per-instance lists, each instance (copy made by `add(at=[…])`, array, radial; else each separate solid) gets its own variant.
 - .ftex without `tile` (labels, decals): the whole image fills each face of each instance; top faces: u → +X, v → +Y.
 - Per-instance list: instance k (order of the copies; else `order`: default x then depth then height, `"x"`, `"-y"`, `"xy"` (last axis = major key), `"angle"` = counter-clockwise from +X seen from above) takes element k % len.
