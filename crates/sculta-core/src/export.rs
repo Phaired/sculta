@@ -551,8 +551,9 @@ pub(crate) fn write_named_glb_bytes(
     let yup_flag = if yup { "true" } else { "false" };
     let name_json = serde_json::json!(name);
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"sculta-core 0.4","extras":{{"sculta_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"sculta-core 0.4","extras":{{"sculta_yup":{},"sculta_unit":"{}"}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":{name_json}}}],"meshes":[{{"name":{name_json},"primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
+        unit.symbol(),
         prims_json,
         mats_json,
         exts_json,
@@ -1075,7 +1076,7 @@ pub fn write_scene_glb_bytes_with_options(
     while bin.len() % 4 != 0 { bin.push(0); }
 
     let mut root = serde_json::json!({
-        "asset": {"version": "2.0", "generator": "sculta-core 0.4", "extras": {"sculta_yup": opts.yup}},
+        "asset": {"version": "2.0", "generator": "sculta-core 0.4", "extras": {"sculta_yup": opts.yup, "sculta_unit": unit.symbol()}},
         "scene": 0,
         "scenes": [{"nodes": root_node_indices}],
         "nodes": gltf_nodes,

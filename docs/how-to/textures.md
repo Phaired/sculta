@@ -104,6 +104,16 @@ sculta tex --spec                                    # full .ftex language refer
 
 `--seeds` takes `a..b` or a comma list (default `1`), `--out` defaults to `./out`, `--size` is 16..8192, `--set name=value` is repeatable. Language reference: [`crates/sculta-tex/SPEC.md`](../../crates/sculta-tex/SPEC.md).
 
+## Preview a baked GLB
+
+```sh
+sculta eval --scene --out scene.glb scene.sculta
+sculta tex preview scene.glb shot.png --size 1400x900 --cam 1050,-1100,1750:-500,150,780:52
+sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52 scene.sculta
+```
+
+`--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `--cam-gltf` (and `--view cam-gltf:`) keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
+
 ## MCP and spec topics
 
 `inspect({ topic: "tex" })` returns the `mat(tex=...)` syntax and, in a `tex` build, the full `.ftex` reference (0 base-prompt tokens). `export` to `.glb` bakes in place and reports `tex: N material baked`; `.png` is a textured preview. CLI: `sculta spec --topic tex`. `.ftex` paths in MCP resolve against the server's cwd.

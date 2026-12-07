@@ -30,9 +30,16 @@ pub fn render(scene: &Scene, whole_scene: bool, png: &Path, size: usize, view: &
     let mut o = opts(fs);
     o.max_size = 1024;
     let (baked, _) = sculta_tex::bake_glb(&glb, base_dir, &o)?;
-    // `--view cam:ex,ey,ez:tx,ty,tz[:fov]` (glTF Y-up metres): free camera of the textured preview.
-    if let Some(c) = view.strip_prefix("cam:") {
-        let v = sculta_tex::preview::parse_cam(c)?;
+    // Free camera of the textured preview: `--view cam:ex,ey,ez:tx,ty,tz[:fov]` in script
+    // coordinates (Z up, script units), `--view cam-gltf:...` in glTF ones (Y up, metres).
+    let cam = if let Some(c) = view.strip_prefix("cam:") {
+        Some(sculta_tex::preview::parse_cam_script(c, scene.unit.meters_per_unit() as f32, true)?)
+    } else if let Some(c) = view.strip_prefix("cam-gltf:") {
+        Some(sculta_tex::preview::parse_cam(c)?)
+    } else {
+        None
+    };
+    if let Some(v) = cam {
         let s = size as u32;
         return sculta_tex::preview_png(&baked, png, s, s, v, &sculta_tex::preview::RenderOpts::default());
     }
@@ -50,7 +57,9 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
 
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
                      sculta tex --spec          print the .ftex language reference\n\
-                     sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov]] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
+                     sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
+                     \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
+                     \x20 --cam-gltf eye:target[:fov] in glTF coordinates (Y up, metres)\n\
                      \x20 --check   compile only (errors carry the line number), write nothing\n\
                      \x20 output    <out>/sNN/{base,orm,normal}.png + <out>/contact.png (default out: ./out)";
 

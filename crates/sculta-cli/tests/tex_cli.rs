@@ -132,3 +132,29 @@ fn ftex_files_honour_allow_import_dir() {
     assert!(ok, "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "tex")]
+#[test]
+fn preview_cam_takes_script_coordinates() {
+    // mm script: --cam in script coordinates (Z up, mm) = --cam-gltf (Y up, m) with (x, z, -y)/1000
+    let dir = tmp("cam");
+    let script = format!("units(\"mm\")\n{}", SCRIPT.replace("box(2, 0.2, 0.02)", "box(2000, 200, 20)"));
+    std::fs::write(dir.join("p.sculta"), script).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "p.glb", "p.sculta"]);
+    assert!(ok, "{err}");
+    assert_eq!(glb_json(&dir.join("p.glb"))["asset"]["extras"]["sculta_unit"], "mm");
+    let shot = |cam: &[&str], png: &str| {
+        let mut a = vec!["tex", "preview", "p.glb", png, "--size", "64x48"];
+        a.extend(cam);
+        let (ok, _, err) = sculta(&dir, &a);
+        assert!(ok, "{err}");
+        std::fs::read(dir.join(png)).expect("png")
+    };
+    let script_cam = shot(&["--cam", "500,-1500,800:0,0,0:40"], "a.png");
+    assert_eq!(script_cam, shot(&["--cam-gltf", "0.5,0.8,1.5:0,0,0:40"], "b.png"));
+    // the same numbers in metres would put the camera 1000x farther: another image
+    assert_ne!(script_cam, shot(&["--cam", "500,-1500,800:0,0,0:40", "--unit", "m"], "c.png"));
+    let (ok, _, err) = sculta(&dir, &["eval", "--render", "d.png", "--size", "64", "--view", "cam:500,-1500,800:0,0,0", "p.sculta"]);
+    assert!(ok, "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

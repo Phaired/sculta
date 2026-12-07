@@ -333,6 +333,11 @@ pub struct Scene {
     floor_mat: u32,
     /// World bounding box (min, max).
     pub bbox: (V3, V3),
+    /// Frame of the script that exported the GLB (`asset.extras` of Sculta GLBs): metres per
+    /// script unit (`sculta_unit`, None when absent) and whether the file is Y-up
+    /// (`sculta_yup`, default true).
+    pub script_unit: Option<f32>,
+    pub script_yup: bool,
 }
 
 fn fnum(v: &Value, d: f32) -> f32 {
@@ -645,12 +650,18 @@ impl Scene {
         if tris.is_empty() {
             return Err("no triangles to draw".into());
         }
+        let extras = &j["asset"]["extras"];
         Ok(Scene {
             tris,
             mats,
             texs,
             floor_mat,
             bbox: (lo, hi),
+            script_unit: extras["sculta_unit"]
+                .as_str()
+                .and_then(|u| sculta_core::units::Unit::parse(u).ok())
+                .map(|u| u.meters_per_unit() as f32),
+            script_yup: extras["sculta_yup"].as_bool().unwrap_or(true),
         })
     }
 
@@ -2020,7 +2031,9 @@ pub fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> 
 }
 
 /// Syntax of `forma-tex preview` (options after the two paths).
-pub const CLI_USAGE: &str = "forma-tex preview <scene.glb> <out.png> [--size 1200x900] [--view overview|34] [--mat name [--dist m]] [--cam ex,ey,ez:tx,ty,tz[:fov]] [--ss 1|2|3] [--exposure EV] [--bg dark|light|env] [--floor on|off]";
+pub const CLI_USAGE: &str = "sculta tex preview <scene.glb> <out.png> [--size 1200x900] [--view overview|34] [--mat name [--dist m]] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ex,ey,ez:tx,ty,tz[:fov]] [--ss 1|2|3] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
+  --cam       eye:target[:fov] in script coordinates (Z up, script units, as in the .sculta; unit read from the GLB, else --unit, else m)\n\
+  --cam-gltf  eye:target[:fov] in glTF coordinates (Y up, metres)";
 
 fn parse_v3(s: &str) -> Option<V3> {
     let v: Vec<f32> = s
@@ -2030,7 +2043,33 @@ fn parse_v3(s: &str) -> Option<V3> {
     (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| [v[0], v[1], v[2]])
 }
 
-/// `--cam ex,ey,ez:tx,ty,tz[:fov]` -> `View::LookAt` (fov 40° by default).
+/// `--cam ex,ey,ez:tx,ty,tz[:fov]` in script coordinates (Z up, `meters_per_unit` metres per
+/// unit) -> `View::LookAt` in the frame of a GLB that is Y-up (`yup`, script y = glTF -z) or not.
+pub fn parse_cam_script(s: &str, meters_per_unit: f32, yup: bool) -> Result<View, String> {
+    let to_gltf = |p: V3| {
+        let p = [
+            p[0] * meters_per_unit,
+            p[1] * meters_per_unit,
+            p[2] * meters_per_unit,
+        ];
+        if yup {
+            [p[0], p[2], -p[1]]
+        } else {
+            p
+        }
+    };
+    match parse_cam(s).map_err(|e| e.replace("(metres, degrees)", "(script units, degrees)"))? {
+        View::LookAt { eye, target, fov } => Ok(View::LookAt {
+            eye: to_gltf(eye),
+            target: to_gltf(target),
+            fov,
+        }),
+        v => Ok(v),
+    }
+}
+
+/// `--cam-gltf ex,ey,ez:tx,ty,tz[:fov]` (glTF: Y up, metres) -> `View::LookAt` (fov 40° by
+/// default).
 pub fn parse_cam(s: &str) -> Result<View, String> {
     let err = || format!("--cam {s}: expected ex,ey,ez:tx,ty,tz[:fov] (metres, degrees)");
     let p: Vec<&str> = s.split(':').collect();
@@ -2111,8 +2150,20 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     let t = std::time::Instant::now();
     let sc = Scene::load(Path::new(inp))?;
     let t_load = t.elapsed();
-    let view = if let Some(c) = flag("--cam") {
+    let view = if let Some(c) = flag("--cam-gltf") {
         parse_cam(c)?
+    } else if let Some(c) = flag("--cam") {
+        let k = match (flag("--unit"), sc.script_unit) {
+            (Some(u), _) => sculta_core::units::Unit::parse(u)
+                .map_err(|e| format!("--unit: {e}"))?
+                .meters_per_unit() as f32,
+            (None, Some(k)) => k,
+            (None, None) => {
+                eprintln!("NOTE: {inp} records no script unit: --cam taken in metres (set --unit mm, or use --cam-gltf)");
+                1.0
+            }
+        };
+        parse_cam_script(c, k, sc.script_yup)?
     } else if let Some(m) = flag("--mat") {
         let (a, b) = sc
             .material_bbox(m)
@@ -2167,6 +2218,38 @@ pub fn render_glb(
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn cam_in_script_coordinates() {
+        // script (Z up, mm) -> glTF (Y up, m): (x, y, z) mm -> (x, z, -y) / 1000
+        let la = |v: View| match v {
+            View::LookAt { eye, target, fov } => (eye, target, fov),
+            v => panic!("{v:?}"),
+        };
+        let (e, t, f) = la(parse_cam_script("1000,-2000,500:0,300,0:30", 1e-3, true).unwrap());
+        assert_eq!((e, t, f), ([1.0, 0.5, 2.0], [0.0, 0.0, -0.3], 30.0));
+        let (e, _, f) = la(parse_cam_script("1,2,3:0,0,0", 2.0, false).unwrap());
+        assert_eq!((e, f), ([2.0, 4.0, 6.0], 40.0));
+        assert!(parse_cam_script("1,2:0,0,0", 1.0, true)
+            .unwrap_err()
+            .contains("script units"));
+        // the GLB records the script unit; the same view either way renders the same image
+        let mut m = sculta_core::primitives::make_box(400.0, 200.0, 100.0, 1);
+        m.materials = vec![sculta_core::Material::default()];
+        let unit = sculta_core::units::Unit::Millimeter;
+        let glb = sculta_core::export::write_glb_bytes_with_unit(&m, true, unit).unwrap();
+        let sc = Scene::from_bytes(&glb).unwrap();
+        assert_eq!((sc.script_unit, sc.script_yup), (Some(1e-3), true));
+        let k = sc.script_unit.unwrap();
+        let a = sc.render(
+            48,
+            32,
+            parse_cam_script("600,-900,700:0,0,0:35", k, true).unwrap(),
+        );
+        let b = sc.render(48, 32, parse_cam("0.6,0.7,0.9:0,0,0:35").unwrap());
+        let d = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max();
+        assert!(d <= Some(2), "{d:?}");
+    }
 
     /// Shelf check renders: `cargo test --release rendu_etagere -- --ignored --nocapture`
     #[test]
