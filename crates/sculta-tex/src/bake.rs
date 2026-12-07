@@ -1203,6 +1203,11 @@ fn bake_material(
         })?)
     };
     let mut warn: Vec<String> = vec![];
+    if !c0.uses_color && !free_input("color") {
+        warn.push(format!(
+            "color= of '{name}' ignored: the .ftex neither reads `color` nor declares `param color`"
+        ));
+    }
     if c0.tile && (layout.is_some() || edge_rgb.is_some()) {
         warn.push(format!(
             "layout=/edge= of '{name}' ignored: the texture tiles (they apply to non-tile textures)"
@@ -2014,6 +2019,66 @@ mod tests {
         assert!(
             a[2] > 0.8 && a[0] < 0.2,
             "x=0 is the last component (blue): {a:?}"
+        );
+    }
+
+    #[test]
+    fn bake_mat_color_feeds_the_color_input() {
+        // `mat(color=[...])` reaches the .ftex as `color`, per instance (inst 3, 2, 1 along +X)
+        let per = |src: &str| TexRef {
+            per: vec![(
+                "color".into(),
+                vec![
+                    TexVal::Str("#ff0000".into()),
+                    TexVal::Str("#00ff00".into()),
+                    TexVal::Str("#0000ff".into()),
+                ],
+            )],
+            ..tex(src)
+        };
+        for src in [
+            "size 64\nbase = color",
+            "size 64\nparam color = #ffffff\nbase = color",
+        ] {
+            let (g, rep) = bake(&textured(three_boxes(true), per(src)));
+            assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+            let (a, c) = (tint_at(&g, 0.0), tint_at(&g, 2.0));
+            assert!(
+                a[2] > 0.8 && a[0] < 0.2,
+                "{src}: x=0 is instance 3 (blue): {a:?}"
+            );
+            assert!(
+                c[0] > 0.8 && c[2] < 0.2,
+                "{src}: x=2 is instance 1 (red): {c:?}"
+            );
+        }
+        // a constant tints every instance; without color= the input is white
+        let red = TexRef {
+            set: vec![("color".into(), TexVal::Str("#ff0000".into()))],
+            ..tex("size 64\nbase = color*0.5")
+        };
+        let (g, _) = bake(&textured(three_boxes(true), red));
+        let a = tint_at(&g, 0.0);
+        assert!((a[0] - 0.5).abs() < 0.02 && a[1] < 0.02, "{a:?}");
+        let (g, _) = bake(&textured(
+            three_boxes(true),
+            tex("size 64\nbase = color*0.5"),
+        ));
+        let a = tint_at(&g, 0.0);
+        assert!(
+            (a[0] - 0.5).abs() < 0.02 && (a[0] - a[2]).abs() < 0.02,
+            "{a:?}"
+        );
+        // a .ftex that does not take it: color= is ignored, with a warning
+        let (_, rep) = bake(&textured(
+            three_boxes(true),
+            per("size 64\nbase = rgb(0.5)"),
+        ));
+        assert_eq!(rep.warnings.len(), 1, "{:?}", rep.warnings);
+        assert!(
+            rep.warnings[0].contains("color= of 'wood' ignored"),
+            "{:?}",
+            rep.warnings
         );
     }
 

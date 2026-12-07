@@ -416,9 +416,22 @@ fn tex_val(v: &Val, in_list: bool, key: &str, ctx: &str) -> Result<TexVal, Strin
     }
 }
 
+/// `#rrggbb` of a display-sRGB colour (alpha dropped).
+fn hex_rgb(c: &[f32; 4]) -> String {
+    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", b(c[0]), b(c[1]), b(c[2]))
+}
+
 /// Texture kwargs of a `mat(..., tex=)`: `seed variants tile size order`, then every kwarg that is
 /// not a regular mat() one becomes a texture param (scalar → `set`, list → `per`), sorted by name.
-fn parse_tex_ref(kw: &HashMap<String, Val>, regular: &[&str], meters_per_unit: f64, ctx: &str) -> Result<TexRef, String> {
+/// `colors` = the mat() `color=` when given (one, or one per instance): the .ftex input `color`.
+fn parse_tex_ref(
+    kw: &HashMap<String, Val>,
+    regular: &[&str],
+    colors: Option<&[[f32; 4]]>,
+    meters_per_unit: f64,
+    ctx: &str,
+) -> Result<TexRef, String> {
     let mut t = TexRef::default();
     let src = match kw.get("tex") {
         Some(Val::Str(s)) if !s.trim().is_empty() => s,
@@ -494,6 +507,13 @@ fn parse_tex_ref(kw: &HashMap<String, Val>, regular: &[&str], meters_per_unit: f
             v => t.set.push((key.clone(), tex_val(v, false, key, ctx)?)),
         }
     }
+    match colors {
+        Some([c]) => t.set.push(("color".into(), TexVal::Str(hex_rgb(c)))),
+        Some(cs) => t.per.push(("color".into(), cs.iter().map(|c| TexVal::Str(hex_rgb(c))).collect())),
+        None => {}
+    }
+    t.set.sort_by(|a, b| a.0.cmp(&b.0));
+    t.per.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(t)
 }
 
@@ -2524,11 +2544,17 @@ impl<'a> Parser<'a> {
             }
             "mat" | "material" => {
                 let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("mat").to_string();
-                let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
-                    cv.as_rgba(&ctx)?
-                } else {
-                    [0.78, 0.80, 0.84, 1.0]
+                // With tex=, a list of colours gives one per instance (the .ftex input `color`);
+                // the flat colour (builds without textures) is the first one.
+                let colors: Option<Vec<[f32; 4]>> = match kw.get("color").or_else(|| pos.get(1)) {
+                    Some(Val::List(items)) if textured && !items.is_empty() && items.iter().all(|x| matches!(x, Val::List(_))) => {
+                        let c = format!("{ctx}: color=[...] (one colour per instance)");
+                        Some(items.iter().map(|x| x.as_rgba(&c)).collect::<Result<_, _>>()?)
+                    }
+                    Some(cv) => Some(vec![cv.as_rgba(&ctx)?]),
+                    None => None,
                 };
+                let mut rgba = colors.as_ref().map_or([0.78, 0.80, 0.84, 1.0], |c| c[0]);
                 let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0) as f32;
                 let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5) as f32;
                 if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
@@ -2573,7 +2599,7 @@ impl<'a> Parser<'a> {
                 let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
                 let tex = if textured {
                     let regular = allowed_pipe_kwargs(op_name).unwrap_or(&[]);
-                    Some(Box::new(parse_tex_ref(&kw, regular, self.scene.unit.meters_per_unit(), &ctx)?))
+                    Some(Box::new(parse_tex_ref(&kw, regular, colors.as_deref(), self.scene.unit.meters_per_unit(), &ctx)?))
                 } else {
                     None
                 };

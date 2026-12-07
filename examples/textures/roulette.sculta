@@ -8,10 +8,10 @@ ZT = 780        # dessus du plateau (roue, feutre)
 ZR = 830        # dessus de la main courante
 WS = 1.085      # échelle radiale de la roue (cuvette r = 510)
 dd = 2*pi/37
-def bois(p) = p | mat("bois_vernis", color=(0.3,0.12,0.05), tex="bois_vernis.ftex", tile=600)
-def laiton(p) = p | mat("laiton", color=(0.88,0.69,0.35), metallic=1, tex="laiton.ftex", tile=300)
-def chrome(p) = p | mat("chrome", color=(0.95,0.95,0.95), metallic=1, tex="chrome.ftex", tile=300)
-def cuir(p) = p | mat("cuir", color=(0.37,0.19,0.09), tex="cuir.ftex", tile=400)
+def bois(p) = p | mat("bois_vernis", tex="bois_vernis.ftex", tile=600)
+def laiton(p) = p | mat("laiton", metallic=1, tex="laiton.ftex", tile=300)
+def chrome(p) = p | mat("chrome", metallic=1, tex="chrome.ftex", tile=300)
+def cuir(p) = p | mat("cuir", tex="cuir.ftex", tile=400)
 # roue : numéros dans l'ordre réel (sens horaire vu de dessus), copie k à l'angle k*360/37 ;
 # le repère UV du dessus de chaque case tourne avec la copie : numéros radiaux sans liste rot
 NUM = [0,26,3,35,12,28,7,29,18,22,9,31,14,20,1,33,16,24,5,10,23,8,30,11,36,13,27,6,34,17,25,2,21,4,19,15,32]
@@ -44,8 +44,8 @@ corps = cuir(box(BX - WX, 2*BY, ZD - 59, z0=60, at=((BX + WX)/2, 0, 0))
   | intersect(box(BX + 30 - WX, 2*BY + 60, ZD - 60, z0=60, at=((BX + 30 + WX)/2, 0, 0)) | add(cyl(BY + 30, ZD - 60, segs=96, z0=60), at=(WX, 0, 0))))
 
 # ---------- Feutre et tapis (le tableau remplit la dalle 1600 x 1000) ----------
-feutre = box(1960, 1160, 3, z0=ZT, at=(500, 0, 0)) | mat("feutre", color=(0.05,0.4,0.2), tex="feutre.ftex", tile=400)
-tapis = box(1600, 1000, 2, z0=ZT + 3, at=(520, 0, 0)) | mat("tapis", color=(0.05,0.4,0.2), tex="tapis.ftex")
+feutre = box(1960, 1160, 3, z0=ZT, at=(500, 0, 0)) | mat("feutre", tex="feutre.ftex", tile=400)
+tapis = box(1600, 1000, 2, z0=ZT + 3, at=(520, 0, 0)) | mat("tapis", tex="tapis.ftex")
 
 # ---------- Roue ----------
 def pa(f, r) = (r*WS*cos(f*dd), r*WS*sin(f*dd))
@@ -53,10 +53,10 @@ cuvette = bois(revolve([(0,0),(450,0),(464,14),(470,40),(470,160),(466,184),(455
 rotor = bois(revolve([(0,48),(325,48),(325,100),(168,100),(164,106),(130,125),(90,142),(45,153),(0,156)], segs=128) | scale(WS, WS, 1) | move(WX, 0, ZT))
 alveoles = extrude2d([pa(-0.45,172), pa(0,172), pa(0.45,172), pa(0.45,255), pa(0.225,255), pa(0,255), pa(-0.225,255), pa(-0.45,255)], 100, 106)
   | radial(37) | move(WX, 0, ZT)
-  | mat("alveole", color=(0.5,0.08,0.08), tex="alveole.ftex", tile=200, teinte=["#b3121b","#141414"], label=NUM)
+  | mat("alveole", tex="alveole.ftex", tile=200, teinte=["#b3121b","#141414"], label=NUM)
 cases = extrude2d([pa(-0.46,262), pa(0,262), pa(0.46,262), pa(0.46,318), pa(0.23,318), pa(0,318), pa(-0.23,318), pa(-0.46,318)], 100, 110)
   | radial(37) | move(WX, 0, ZT)
-  | mat("case_roue", color=(0.3,0.05,0.05), tex="case_roue.ftex", teinte=["#b3121b","#141414"], label=NUM)
+  | mat("case_roue", tex="case_roue.ftex", teinte=["#b3121b","#141414"], label=NUM)
 _fret = box(90, 2, 18, at=(214, 0, 109)) | rot(0, 0, 180/37) | radial(37)
 _defl = box(22, 22, 14) | rot(0, 0, 45) | scale(1.6, 0.6, 1) | move(352, 0, 140) | radial(8)
 roue_laiton = laiton(_fret | add(_defl) | add(torus(258.5, 3, segs=96), at=(0, 0, 104)) | add(cone(58, 26, 30, z0=154)) | add(cyl(30, 10, z0=182))
@@ -64,7 +64,7 @@ roue_laiton = laiton(_fret | add(_defl) | add(torus(258.5, 3, segs=96), at=(0, 0
 _bras = tube([(0,0,222),(55,0,222),(82,0,214)], r=6) | add(sphere(12, segs=16), at=(86,0,212)) | radial(4)
 tourelle = chrome(cyl(9, 60, segs=24, z0=190) | add(cyl(14, 14, segs=24, z0=214)) | add(_bras) | add(sphere(13, segs=16), at=(0, 0, 252))
   | scale(WS, WS, 1) | move(WX, 0, ZT))
-bille = sphere(9, segs=16) | move(WX + 372*WS*cos(1.2), 372*WS*sin(1.2), ZT + 186) | mat("bille", color=(0.95,0.95,0.92), tex="bille.ftex")
+bille = sphere(9, segs=16) | move(WX + 372*WS*cos(1.2), 372*WS*sin(1.2), ZT + 186) | mat("bille", tex="bille.ftex")
 
 # ---------- Rambarde laiton autour du bout roue ----------
 RR = 615
@@ -97,8 +97,8 @@ jetons = cyl(19.5, 3.3, segs=48, z0=0) | array(5, (60, 0, 0)) | array(9, (0, 0, 
   | cut(box(50, 50, 40, z0=3.6*7 - 0.15), at=(120, 0, 0))
   | cut(box(50, 50, 40, z0=3.6*3 - 0.15), at=(180, 0, 0))
   | move(-200, -468, ZT + 5)
-  | mat("jeton", color=(0.7,0.1,0.1), tex="jeton.ftex", col=JC, bande=JB)
+  | mat("jeton", tex="jeton.ftex", col=JC, bande=JB)
 # mises posées sur le tableau (17, 26, 10, 2nd 12)
 _m = cyl(19.5, 3.3, segs=48, z0=ZT + 5)
 mises = _m | move(470, 20, 0) | add(_m, at=[(770, 20, 0), (270, -160, 0), (640, 420, 0), (640, 420, 3.6), (770, 20, 3.6)])
-  | mat("mise", color=(0.7,0.1,0.1), tex="jeton.ftex", col=JC, bande=JB)
+  | mat("mise", tex="jeton.ftex", col=JC, bande=JB)

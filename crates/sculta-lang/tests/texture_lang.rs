@@ -55,7 +55,11 @@ fn mat_tex_kwargs_build_texref() {
     assert_eq!((t.seed, t.variants, t.size), (3, 2, 512));
     assert!((t.tile - 0.6).abs() < 1e-6, "tile is given in script units (mm) and stored in metres: {}", t.tile);
     assert_eq!(t.order, "angle");
-    assert_eq!(t.set, vec![("titre".to_string(), st("Hi")), ("usure".to_string(), num(0.4))]);
+    // color= also reaches the .ftex, as its input `color`
+    assert_eq!(
+        t.set,
+        vec![("color".to_string(), st("#991a1a")), ("titre".to_string(), st("Hi")), ("usure".to_string(), num(0.4))]
+    );
     assert_eq!(
         t.per,
         vec![
@@ -67,6 +71,24 @@ fn mat_tex_kwargs_build_texref() {
     let m = s.get_part("p").unwrap();
     let mat = m.materials.iter().find(|m| m.name == "case").unwrap();
     assert!((mat.roughness - 0.3).abs() < 1e-6 && (mat.color[0] - 0.6).abs() < 1e-6);
+}
+
+#[test]
+fn mat_tex_color_list_is_per_instance() {
+    // With tex=, color=[...] gives one colour per instance; the flat colour is the first one.
+    let s = eval("p = box(1,1,1) | mat(\"m\", color=[(1,0,0), (0,0.5,1,0.5)], tex=\"a.ftex\")");
+    let t = tex_of(&s, "p", "m");
+    assert!(t.set.is_empty(), "{:?}", t.set);
+    assert_eq!(t.per, vec![("color".to_string(), vec![st("#ff0000"), st("#0080ff")])]);
+    let m = s.get_part("p").unwrap();
+    assert_eq!(m.materials[0].color, [1.0, 0.0, 0.0, 1.0]);
+    // positional colour, and no color= at all
+    let s = eval("p = box(1,1,1) | mat(\"m\", (0,1,0), tex=\"a.ftex\")");
+    assert_eq!(tex_of(&s, "p", "m").set, vec![("color".to_string(), st("#00ff00"))]);
+    let s = eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\")");
+    assert!(tex_of(&s, "p", "m").set.is_empty());
+    // without tex= a list of colours stays an error
+    assert!(eval_err("p = box(1,1,1) | mat(\"m\", color=[(1,0,0), (0,1,0)])").contains("expected RGB"));
 }
 
 #[test]

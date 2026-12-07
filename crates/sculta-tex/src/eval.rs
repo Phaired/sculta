@@ -226,6 +226,9 @@ pub struct Compiled {
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
     pub uses_aspect: bool,
+    /// The source takes the `color` of the script's `mat()`: it reads the built-in input
+    /// `color` or declares `param color`.
+    pub uses_color: bool,
     /// The source calls `text()`.
     pub has_text: bool,
     /// Smallest cap height drawn so far by a `text()` whose ink reaches an output map, as a
@@ -257,8 +260,9 @@ impl Compiled {
 }
 
 /// Built-in constant inputs, set like params (`--set face=0`, or by the bake per atlas cell):
-/// `face` (0 side, 1 top, 2 bottom) and `aspect` (width/height of the textured face).
-pub const INPUTS: [&str; 2] = ["face", "aspect"];
+/// `face` (0 side, 1 top, 2 bottom), `aspect` (width/height of the textured face) and `color`
+/// (colour, default white: the `color=` of the script's `mat()`, per instance with a list).
+pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 
 struct Var {
     slot: u16,
@@ -302,9 +306,10 @@ struct Cx {
     stack: Vec<String>,
     unrolled: u32,
     grids: Vec<GridP>,
-    /// Values of [`INPUTS`] and whether each one is read.
+    /// Values of [`INPUTS`] (`face`, `aspect`, then the `color` rgb) and whether each one is read.
     env: [f32; 2],
-    used: [bool; 2],
+    color: [f32; 3],
+    used: [bool; 3],
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -399,8 +404,17 @@ pub fn compile(p: &Program, seed: u32) -> Result<Compiled, Error> {
 /// Compiles with overridden `param` values (`--set name=value`).
 pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
     let mut env = [1.0f32; 2];
+    let mut color = [1.0f32; 3];
     for (n, v) in set {
         if p.params.iter().any(|q| &q.name == n) {
+            continue;
+        }
+        if n == "color" {
+            color = match Value::Color(color).coerce(v) {
+                Ok(Value::Color(c)) => c,
+                Ok(_) => unreachable!("coerce keeps the colour type"),
+                Err(e) => return err(0, format!("input 'color': {e}")),
+            };
             continue;
         }
         if let Some(i) = INPUTS.iter().position(|x| x == n) {
@@ -440,7 +454,8 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         unrolled: 0,
         grids: vec![],
         env,
-        used: [false; 2],
+        color,
+        used: [false; 3],
     };
     for d in &p.defs {
         if matches!(d.name.as_str(), "uv" | "pos") || FUNCS.contains(&d.name.as_str()) {
@@ -531,6 +546,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         bump: p.bump,
         uses_face: cx.used[0],
         uses_aspect: cx.used[1],
+        uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
         has_text: cx.has_text,
         text_min: Arc::new(AtomicU32::new(f32::INFINITY.to_bits())),
         stmt_text,
@@ -672,6 +688,15 @@ impl Cx {
                     None if self.strs.contains_key(n) => self.e(format!(
                         "'{n}' is a string: it is only valid in text({n}, ...)"
                     )),
+                    None if n == "color" => {
+                        self.used[2] = true;
+                        let c = self.color;
+                        Ok((
+                            N::Const([c[0], c[1], c[2], 0.0, 0.0, 0.0, 0.0, 0.0]),
+                            Ty::V3,
+                            LZ,
+                        ))
+                    }
                     None if INPUTS.contains(&n.as_str()) => {
                         let i = (n == "aspect") as usize;
                         self.used[i] = true;
@@ -2663,6 +2688,30 @@ mod tests {
         );
         let b = gray("base = rgb(text(\"17\", fit=vec(0.5, 0.5)))", 64);
         assert_eq!(a.base, b.base);
+    }
+
+    #[test]
+    fn eval_input_color() {
+        let p = parse("base = color*0.5").unwrap();
+        let c = compile_with(&p, 1, &[]).unwrap();
+        assert!(c.uses_color);
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.5, 0.5, 0.5]); // default white
+        let set = [("color".to_string(), Value::Str("#ff0000".into()))];
+        let c = compile_with(&p, 1, &set).unwrap();
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.5, 0.0, 0.0]);
+        // `param color` receives it; a variable shadows it; unread it is accepted
+        let p = parse("param color = #00ff00\nbase = color").unwrap();
+        let c = compile_with(&p, 1, &[]).unwrap();
+        assert!(c.uses_color);
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.0, 1.0, 0.0]);
+        let c = compile_with(&p, 1, &set).unwrap();
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [1.0, 0.0, 0.0]);
+        let p = parse("color = rgb(0.2)\nbase = color").unwrap();
+        assert!(!compile_with(&p, 1, &set).unwrap().uses_color);
+        let p = parse("base = rgb(0.5)").unwrap();
+        assert!(!compile_with(&p, 1, &set).unwrap().uses_color);
+        let bad = [("color".to_string(), Value::Str("nope".into()))];
+        assert!(compile_with(&parse("base = color").unwrap(), 1, &bad).is_err());
     }
 
     #[test]

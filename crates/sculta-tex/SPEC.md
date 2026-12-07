@@ -11,7 +11,7 @@ One .ftex describes ONE material, rendered on CPU to base colour (sRGB), ORM (R=
 - Operators: `+ - * / ^` (power), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
 - Types: `float`, `vec2`, `vec3`. A float combines with a vector per component. Swizzles: `.x .y .z`, `.r .g .b`, `.xy`, `.yx`, `.rgb`…
 - Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases accepted).
-- Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale); per-face constants (default 1, `--set face=0`): `face` (0 side, 1 top, 2 bottom), `aspect` (face width/height, not with `tile`).
+- Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale); constants (default 1, `--set face=0`): `face` (0 side, 1 top, 2 bottom), `aspect` (face width/height, not with `tile`); `color` (rgb) = `mat(color=)`, tints one .ftex.
 - Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p`/`rot`/`fit` of `text`.
 
 ## Outputs (variables to assign)
@@ -64,7 +64,7 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 ```
 
 ## In a Sculta script
-`mat(name, tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", <param>=value | [one per instance])`, baked into the GLB by builds with feature `tex`; UVs are automatic (metric, upright, never mirrored).
+`mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", <param>=value | [one per instance])`, baked into the GLB by builds with feature `tex`; UVs are automatic (metric, upright, never mirrored).
 - Resolution: the header `size` is a minimum, raised automatically (up to 2048 px per variant) until the smallest text is 16 px tall and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material and `WARN tex: text in 'm' is 6 px tall (min 12)` when text stays illegible: raise `size=` or the text size. Only text that shows in an output counts: a label multiplied by a mask that is 0 there (`text(...)*step(10, aspect)`), on the unused side of a `mix`, or in an unused variable is ignored.
 - `tile` .ftex: repeats every `tile` script units. With `variants=N` or per-instance lists, each instance (copy made by `add(at=[…])`, array, radial; else each separate solid) gets its own variant.
 - .ftex without `tile` (labels, decals, layouts): the whole image fills the main face of each instance (the largest; a top wins within 10 %) and the faces shaped like it (parallel, aspect within ×1.5: a slab's bottom); top faces: u → +X, v → +Y. Other faces (a slab's thin sides, a chip's rim, a can's caps) are plain: `edge="#hex"`, default the average of the image border. `layout="all"` puts the image on every face, `"top"`, `"bottom"`, `"sides"` (comma list) on those kinds. A .ftex reading `face` draws every face itself (default `all`). Ignored with `tile`.

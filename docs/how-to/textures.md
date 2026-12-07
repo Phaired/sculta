@@ -28,7 +28,7 @@ sculta eval --strict --out scene.glb --render scene.png --scene script.sculta
 - `seed=` (default 1), `variants=` (seed variants spread over instances), `size=` (px, 16..8192, overrides the `.ftex` header), `order=` (see below).
 - UVs are automatic: metric, never mirrored; vertical faces are upright (`v` up). Horizontal faces use their own frame, which turns with the part: copy `k` of `radial(n)` (or any copy rotated about Z) shows the texture turned by its angle, so one upright design on copy 0 reads radially on every copy, with no per-copy `rot` list. Explicit `unwrap()` UVs are kept.
 - Output: `.glb` gets baked base colour (JPEG, sRGB), ORM and normal maps (PNG, linear) plus tangents; images have power-of-two sides of at most 4096 px and the file requires no glTF extension (opens in macOS Preview / Quick Look). `--render` and MCP `export` PNG previews are textured too. `--no-fs` forbids reading `.ftex` files (inline only).
-- Other formats (`.step`, `.3mf`, `.stl`, `.obj`) carry the flat `color=` of the material: set it close to the texture's mean colour. (`sculta_tex::average_color` exists but is not wired to these exporters yet.)
+- Other formats (`.step`, `.3mf`, `.stl`, `.obj`) carry the average colour of the texture (builds without `tex`: the flat `color=`).
 
 ## Where a non-tile image goes
 
@@ -70,6 +70,17 @@ Copies made by these ops get ids 1..n in their given order (instance k uses list
 Nested copies are numbered row-major (outer index major). Ids survive booleans, bevel, shell, subsurf, transforms and merges; cut/intersect tools do not leak their ids onto the result.
 
 Faces with no id (a single solid, or several separate solids): connected components, numbered by `order=`: default x then y then z; `"x"`, `"-x"`, `"y"`, `"z"`, `"xz"` (last axis is the major key), or `"angle"` (counter-clockwise from +X seen from above, `"-angle"` clockwise). Axes are script axes (Z-up).
+
+## Tint: `color`
+
+`color=` of a textured `mat()` reaches the `.ftex` as the built-in input `color` (rgb, white when not given), so one file serves several tints; a list gives one colour per instance, like any param.
+
+```
+crate = box(400, 300, 250, at=[(i*450, 0, 0) for i in range(3)])
+  | mat("crate", color=[(0.6,0.1,0.1), (0.1,0.3,0.6)], tex="size 512 tile\nbase = color*(0.7+0.5*fbm(pos*vec(2,40)))", tile=400)
+```
+
+A `param color = #c0392b` in the file receives it too (and keeps its default when `color=` is absent). When the `.ftex` reads neither, the bake warns `color= of 'm' ignored`.
 
 ## Per-face inputs: `face`, `aspect`
 
