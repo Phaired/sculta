@@ -252,10 +252,12 @@ struct Maps {
     base: Vec<u8>,
     orm: Vec<u8>,
     nrm: Vec<u8>,
+    /// Opacity (8 bits per pixel) when the `.ftex` sets `alpha`.
+    alpha: Option<Vec<u8>>,
 }
 
 impl Maps {
-    fn new(w: u32, h: u32) -> Maps {
+    fn new(w: u32, h: u32, alpha: bool) -> Maps {
         let n = (w * h) as usize * 3;
         let mut nrm = vec![128u8; n];
         for p in nrm.chunks_mut(3) {
@@ -267,6 +269,7 @@ impl Maps {
             base: vec![0; n],
             orm: vec![255; n],
             nrm,
+            alpha: alpha.then(|| vec![255; n / 3]),
         }
     }
     /// Fills a `w` x `h` rectangle at (x, y) with a constant colour (sRGB), roughness and
@@ -278,6 +281,9 @@ impl Maps {
                 self.base[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
                 self.orm[d..d + 3].copy_from_slice(&[255, q8(r), q8(m)]);
                 self.nrm[d..d + 3].copy_from_slice(&[128, 128, 255]);
+                if let Some(a) = &mut self.alpha {
+                    a[d / 3] = 255;
+                }
             }
         }
     }
@@ -301,6 +307,9 @@ impl Maps {
                     q8(n[1] * 0.5 + 0.5),
                     q8(n[2] * 0.5 + 0.5),
                 ]);
+                if let Some(a) = &mut self.alpha {
+                    a[d / 3] = q8(img.alpha.as_ref().map_or(1.0, |p| p[s]));
+                }
             }
         }
     }
@@ -1273,7 +1282,7 @@ fn bake_material(
         size = pot_size(size, max_size);
         let img = crate::render(&c0, size, c0.aa);
         let n = output::normals(&img);
-        let mut m = Maps::new(size, size);
+        let mut m = Maps::new(size, size, c0.alpha.is_some());
         m.paste(&img, &n, 0, 0, 0);
         let uvs = geo
             .iter()
@@ -1421,7 +1430,7 @@ fn bake_material(
                 (edge_rgb.unwrap_or(c), r, mt)
             })
             .collect();
-        let mut m = Maps::new(aw, ah);
+        let mut m = Maps::new(aw, ah, c0.alpha.is_some());
         // unused atlas area: mean swatch (keeps distant mip levels neutral)
         let k = swatch.len().max(1) as f32;
         let mean = swatch.iter().fold(([0.0f32; 3], 0.0f32, 0.0f32), |a, s| {
@@ -1535,8 +1544,20 @@ fn bake_material(
     }
     // --- images + material
     let q = opts.jpeg_quality.clamp(1, 100);
+    // with `alpha`: RGBA PNG base colour (JPEG has no alpha), blended material
     let (b, (o, n)) = rayon::join(
-        || jpeg_bytes(maps.w, maps.h, &maps.base, q),
+        || match &maps.alpha {
+            None => jpeg_bytes(maps.w, maps.h, &maps.base, q),
+            Some(a) => {
+                let rgba: Vec<u8> = maps
+                    .base
+                    .chunks_exact(3)
+                    .zip(a)
+                    .flat_map(|(c, &a)| [c[0], c[1], c[2], a])
+                    .collect();
+                png_bytes(maps.w, maps.h, 4, &rgba)
+            }
+        },
         || {
             rayon::join(
                 || png_bytes(maps.w, maps.h, 3, &maps.orm),
@@ -1548,13 +1569,21 @@ fn bake_material(
     let bytes = b.len() + o.len() + n.len();
     *image_bytes += bytes;
     let s = glb.add_sampler(wrap);
-    let ib = glb.add_image(b, "image/jpeg", &format!("{name}_base"));
+    let base_mime = if maps.alpha.is_some() {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    let ib = glb.add_image(b, base_mime, &format!("{name}_base"));
     let io = glb.add_image(o, "image/png", &format!("{name}_orm"));
     let inn = glb.add_image(n, "image/png", &format!("{name}_normal"));
     let tb = glb.add_texture(ib, s, &format!("{name}_base"));
     let to = glb.add_texture(io, s, &format!("{name}_orm"));
     let tn = glb.add_texture(inn, s, &format!("{name}_normal"));
     glb.set_pbr_textures(mi, Some(tb), Some(to), Some(tn));
+    if maps.alpha.is_some() {
+        glb.set_alpha_blend(mi);
+    }
     let text = text_px
         .map(|p| format!(", text {p:.0} px"))
         .unwrap_or_default();
@@ -2216,6 +2245,41 @@ mod tests {
         let (of, cells) = plan_cells(&many, 2, false, true);
         assert_eq!(of, [0, 0, 0, 0, 0, 0, 1]);
         assert_eq!(cells, [(0, 1, 1.5f32.powi(3)), (1, 1, 1.0)]);
+    }
+
+    #[test]
+    fn bake_alpha_gives_rgba_png_and_blend() {
+        // without alpha: JPEG base colour, no alphaMode
+        let (g, _) = bake(&textured(bevelled_slab(), tex(LABEL)));
+        let mat = &g.json["materials"][0];
+        assert!(mat.get("alphaMode").is_none(), "{mat}");
+        let bi = &g.json["images"][0];
+        assert_eq!(bi["mimeType"], "image/jpeg");
+        // with alpha: RGBA PNG carrying it, alphaMode BLEND (atlas and tile paths)
+        for src in [
+            "size 64\nbase = rgb(1,0,0)\nalpha = uv.x",
+            "size 64 tile\nbase = rgb(1,0,0)\nalpha = 0.25",
+        ] {
+            let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+            let mat = &g.json["materials"][0];
+            assert_eq!(mat["alphaMode"], "BLEND", "{src}: {mat}");
+            let t = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+                .as_u64()
+                .unwrap() as usize;
+            let img = &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+            assert_eq!(img["mimeType"], "image/png", "{src}");
+            let b = g
+                .blob(img["bufferView"].as_u64().unwrap() as usize)
+                .unwrap();
+            let mut r = png::Decoder::new(std::io::Cursor::new(b))
+                .read_info()
+                .unwrap();
+            assert_eq!(r.info().color_type, png::ColorType::Rgba, "{src}");
+            let mut buf = vec![0; r.output_buffer_size().unwrap()];
+            r.next_frame(&mut buf).unwrap();
+            let alphas: Vec<u8> = buf.chunks_exact(4).map(|p| p[3]).collect();
+            assert!(alphas.iter().any(|&a| a < 200), "{src}: alpha lost");
+        }
     }
 
     #[test]

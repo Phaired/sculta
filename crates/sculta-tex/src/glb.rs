@@ -712,6 +712,18 @@ impl Glb {
         }
     }
 
+    /// Sets `alphaMode: "BLEND"` on material `mat` (its base colour texture carries alpha).
+    pub fn set_alpha_blend(&mut self, mat: usize) {
+        if let Some(m) = self
+            .json
+            .get_mut("materials")
+            .and_then(|m| m.get_mut(mat))
+            .and_then(Value::as_object_mut)
+        {
+            m.insert("alphaMode".into(), json!("BLEND"));
+        }
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let mut g = self.json.clone();
         // 1) purge / renumber accessors
