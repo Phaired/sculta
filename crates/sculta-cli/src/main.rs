@@ -19,9 +19,6 @@ use std::process;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn print_help() {
-    if cfg!(feature = "tex") {
-        println!("TEXTURES (feature \"tex\"): sculta tex <file.ftex> [--seeds 1..4] [--out DIR] [--size N] [--set k=v] [--check] | sculta tex --spec\n");
-    }
     println!(
         "sculta {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
@@ -31,8 +28,13 @@ fn print_help() {
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene|tex] [--gbnf]\n\
-           sculta version | --version | -V\n\
+           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene|tex] [--gbnf]"
+    );
+    if cfg!(feature = "tex") {
+        println!("sculta tex <file.ftex> [--seeds 1..4] [--out DIR] [--size N] [--set k=v] [--check] | sculta tex --spec   (feature \"tex\")");
+    }
+    println!(
+        "sculta version | --version | -V\n\
            sculta --help\n\
          \n\
          KEY OPTIONS:\n\
@@ -588,7 +590,11 @@ fn main() {
                     match tex::bake_file(out, &tex_dir, tex_fs) {
                         Ok(Some(line)) => eprintln!("{line}"),
                         Ok(None) => {}
-                        Err(e) => fail_output(format!("tex: {e}")),
+                        Err(e) => {
+                            // Never leave the unbaked GLB behind as if the export had worked.
+                            let _ = std::fs::remove_file(out);
+                            fail_output(format!("tex: {e}"))
+                        }
                     }
                 }
             }

@@ -248,7 +248,11 @@ fn export_single_path(
             .map_err(|e| e.to_string())
             .and_then(|glb| sculta_tex::bake_glb(&glb, std::path::Path::new("."), &opts))
             .and_then(|(baked, report)| std::fs::write(p, baked).map(|()| report).map_err(|e| e.to_string()))
-            .map_err(|e| format!("ERR: tex: {e}"))?;
+            .map_err(|e| {
+                // Never leave the unbaked GLB behind as if the export had worked.
+                let _ = std::fs::remove_file(p);
+                format!("ERR: tex: {e}")
+            })?;
         msg.push_str(&format!("\n{}", report.summary()));
         Ok((msg, png))
     }

@@ -232,3 +232,24 @@ f = box(20, 20, 20) | radial(6, r=60) | move(-300, 0, 0) | mat("label", tex=L)
     assert!(textured >= 2 && tris > 500, "{textured} textured primitives, {tris} triangles");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "tex")]
+#[test]
+fn failed_bake_leaves_no_glb_behind() {
+    let dir = tmp("bad_bake");
+    std::fs::write(dir.join("bad.sculta"), r#"p = box(1, 1, 1) | mat("m", tex="missing.ftex")"#).expect("write script");
+    let out = Command::new(env!("CARGO_BIN_EXE_sculta")).current_dir(&dir).args(["eval", "--out", "bad.glb", "bad.sculta"]).output().expect("run sculta");
+    assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!dir.join("bad.glb").exists(), "the unbaked GLB must not stay on disk");
+}
+
+#[test]
+fn help_starts_with_the_title() {
+    let (ok, out, _) = sculta(&std::env::temp_dir(), &["--help"]);
+    assert!(ok);
+    assert!(out.starts_with("sculta "), "{out}");
+    let (usage, examples) = (out.find("USAGE:").expect("usage"), out.find("KEY OPTIONS:").expect("options"));
+    if let Some(t) = out.find("sculta tex <file.ftex>") {
+        assert!(usage < t && t < examples, "{out}");
+    }
+}
