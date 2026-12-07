@@ -1,0 +1,8 @@
+# Tranche de jeton : 8 inserts blancs
+size 256
+param col = #bf1414
+param bande = #f2f0e8
+b = stripes(uv.x*8, 0.3, 0.02)
+n = fbm(pos*40, oct=3)
+base = mix(col, bande, b)*(0.94 + 0.08*n)
+rough = 0.35 + 0.1*n
