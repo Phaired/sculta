@@ -247,3 +247,74 @@ fn not_and_or_stay_usable_as_names_in_kwargs_and_assignments() {
     let s = run("def f(x, not=2) = x * not\np = box(f(3), f(1, not=4), 1)");
     assert_eq!(size(&s, "p"), (6.0, 4.0, 1.0));
 }
+
+#[test]
+fn conditional_expression_is_lazy() {
+    // recursion stops thanks to the lazy branch
+    let s = run("def stack(n) = box(1, 1, 1) if n <= 1 else box(1, 1, 1) | add(stack(n - 1) | move(0, 0, 1))\np = stack(5)");
+    assert!(close(size(&s, "p").2, 5.0));
+    // the branch not taken is not evaluated (L[9] would fail)
+    let s = run("L = [7]\nx = L[0] if len(L) > 0 else L[9]\ny = L[9] if len(L) > 5 else 2\np = box(x, y, 1)");
+    assert_eq!(size(&s, "p"), (7.0, 2.0, 1.0));
+    // right-associative chain, inside a comprehension body, and inside a filter
+    let s = run("xs = [1 if i % 2 == 0 else 3 for i in range(4)]\np = box(xs[0], xs[1], 4 if 0 else 2 if 1 else 3)");
+    assert_eq!(size(&s, "p"), (1.0, 3.0, 2.0));
+    let s = run("xs = [i for i in range(6) if i > 1 if i < 4 else False]\np = box(len(xs), 1, 1)");
+    assert!(close(size(&s, "p").0, 2.0));
+    // inside a keyword argument
+    let s = run("p = box(1, 1, 1) | move(0, 0, 1 if 2 > 1 else 0)");
+    let Ok(m) = s.get_part("p") else { panic!("missing p") };
+    assert!(close(m.aabb().min.z, 0.5));
+}
+
+#[test]
+fn power_text_slices_membership() {
+    let s = run("p = box(-2 ** 2 + 6, 2 ** 3 ** 2 / 256, 9 ** 0.5)");
+    assert_eq!(size(&s, "p"), (2.0, 2.0, 3.0));
+    let s = run("s = \"N\" + str(7) + \"!\"\np = box(len(s), len(\"abcdef\"[1:-1]), len(s[::-1]))");
+    assert_eq!(size(&s, "p"), (3.0, 4.0, 3.0));
+    assert!(err("p = box(len(\"a\" + 1), 1, 1)").contains("str(n)"));
+    let s = run("xs = [0, 1, 2, 3, 4, 5]\np = box(len(xs[1:4]), xs[::-1][0], sum(xs[-2:]))");
+    assert_eq!(size(&s, "p"), (3.0, 5.0, 9.0));
+    let s = run("xs = [0, 1, 2, 3, 4, 5]\np = box(len(xs[::2]), xs[4:1:-1][0], len(xs[10:]) + 1)");
+    assert_eq!(size(&s, "p"), (3.0, 4.0, 1.0));
+    let s = run("R = [1, 3, 5]\na = [n for n in range(7) if n in R]\nb = [n for n in range(7) if n not in R and n != 0]\np = box(len(a), len(b), 1)");
+    assert_eq!(size(&s, "p"), (3.0, 3.0, 1.0));
+    assert!(err("x = 1 in 3").contains("list or string"));
+}
+
+#[test]
+fn list_and_math_helpers() {
+    let s = run("p = box(len(range(2, 10, 3)), sum(linspace(0, 1, 5)) * 2, len(zip([1, 2, 3], [4, 5])))");
+    assert_eq!(size(&s, "p"), (3.0, 5.0, 2.0));
+    let s = run("p = add([box(1, 1, 1) | move(3 * i, 0, 0) for (i, v) in enumerate([7, 8, 9]) if v > 7])");
+    assert!(close(size(&s, "p").0, 4.0));
+    let s = run("p = box(clamp(5, 0, 2), lerp(0, 10, 0.3), hypot(3, 4) + sign(-3) + pow(2, 2) - log(exp(1)))");
+    assert!(close(size(&s, "p").0, 2.0) && close(size(&s, "p").1, 3.0) && (size(&s, "p").2 - 7.0).abs() < 1e-9);
+    let s = run("P = lerp((0, 0, 0), (10, 20, 30), 0.5)\nq = rev([1, 2, 3])\np = box(P[0], P[1], q[0])");
+    assert_eq!(size(&s, "p"), (5.0, 10.0, 3.0));
+    assert!(err("x = clamp(1, 3, 2)").contains("greater than"));
+}
+
+#[test]
+fn union_or_group_of_a_list_needs_no_base_part() {
+    let s = run("p = group([box(1, 1, 1), box(1, 1, 1) | move(2, 0, 0)])\nq = union([box(1, 1, 1), box(1, 1, 1) | move(4, 0, 0)])");
+    assert!(close(size(&s, "p").0, 3.0));
+    assert!(close(size(&s, "q").0, 5.0));
+    // the scene-hierarchy form of group() is unchanged
+    let s = run("a = box(1, 1, 1)\nb = box(1, 1, 1) | move(3, 0, 0)\ngroup(\"g\", [\"a\", \"b\"])");
+    assert!(s.get_part("a").is_ok() && s.get_part("b").is_ok());
+}
+
+#[test]
+fn duplicate_named_parts_are_reported() {
+    let mut s = Scene::new();
+    let obs = eval_script(&mut s, Dialect::Pipe, "wheel = cyl(1, 1)\nrim = wheel | mat(\"x\", color=(1, 0, 0))").unwrap();
+    assert!(obs.warnings.iter().any(|w| w.contains("DUPLICATE_PART") && w.contains("'rim'") && w.contains("'wheel'")), "{:?}", obs.warnings);
+    // a local helper or a real change gives no warning
+    for script in ["_w = cyl(1, 1)\nrim = _w | mat(\"x\", color=(1, 0, 0))", "a = box(1, 1, 1)\nb = a | add(box(1, 1, 1) | move(2, 0, 0))"] {
+        let mut s = Scene::new();
+        let obs = eval_script(&mut s, Dialect::Pipe, script).unwrap();
+        assert!(!obs.warnings.iter().any(|w| w.contains("DUPLICATE_PART")), "{script}: {:?}", obs.warnings);
+    }
+}

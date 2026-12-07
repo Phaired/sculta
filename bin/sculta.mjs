@@ -22,7 +22,7 @@ function printHelp() {
       `  sculta lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  sculta render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  sculta draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n` +
+      `  sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene|lang] [--gbnf]\n` +
       `  sculta mcp\n` +
       `  sculta version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -98,7 +98,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (deform|curves|uv|remesh|scene)");
+        topic = requireVal(args, i++, a, "value (deform|curves|uv|remesh|scene|lang)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {

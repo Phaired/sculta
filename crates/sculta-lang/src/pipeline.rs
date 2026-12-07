@@ -41,6 +41,8 @@ enum Tok {
     Star,
     Percent,
     Slash,
+    Pow,
+    Colon,
     EqEq,
     Ne,
     Lt,
@@ -69,6 +71,8 @@ impl Tok {
             Tok::Star => "'*'".into(),
             Tok::Percent => "'%'".into(),
             Tok::Slash => "'/'".into(),
+            Tok::Pow => "'**'".into(),
+            Tok::Colon => "':'".into(),
             Tok::EqEq => "'=='".into(),
             Tok::Ne => "'!='".into(),
             Tok::Lt => "'<'".into(),
@@ -154,7 +158,9 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
+            '*' if chars.get(i + 1) == Some(&'*') => { out.push((Tok::Pow, line)); i += 2; }
             '*' => { out.push((Tok::Star, line)); i += 1; }
+            ':' => { out.push((Tok::Colon, line)); i += 1; }
             '/' => { out.push((Tok::Slash, line)); i += 1; }
             '%' => { out.push((Tok::Percent, line)); i += 1; }
             ';' => { out.push((Tok::Newline, line)); i += 1; }
@@ -816,6 +822,8 @@ struct Parser<'a> {
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
+    /// Named parts assigned by this script, in order, for the duplicate-part check.
+    assigned_parts: Vec<String>,
     invariant_err: Option<crate::LangError>,
 }
 
@@ -908,6 +916,7 @@ impl<'a> Parser<'a> {
                 self.bump();
             }
         }
+        self.warn_duplicate_parts();
         if let Some((line, name, sel)) = self.last_stmt_bare_selector.take() {
             let fallback = self.scene.last_part_name().unwrap_or("none").to_string();
             if self.scene.strict_manifold {
@@ -920,6 +929,44 @@ impl<'a> Parser<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Warn when a part this script assigned has the same geometry as another live named part:
+    /// the scene (and every export) then holds it twice, usually because a building block was
+    /// named without `_` (`wheel = ...` then `rim = wheel | mat(...)`).
+    fn warn_duplicate_parts(&mut self) {
+        let live: Vec<String> = self
+            .scene
+            .part_names()
+            .into_iter()
+            .filter(|n| !n.starts_with('_'))
+            .collect();
+        let mut warned: Vec<(String, String)> = Vec::new();
+        for name in std::mem::take(&mut self.assigned_parts) {
+            let Ok(a) = self.scene.get_part(&name) else { continue };
+            if a.verts.is_empty() || !live.contains(&name) {
+                continue;
+            }
+            for other in &live {
+                if *other == name || warned.iter().any(|(x, y)| (x == other && *y == name) || (*x == name && y == other)) {
+                    continue;
+                }
+                let Ok(b) = self.scene.get_part(other) else { continue };
+                let same = a.verts.len() == b.verts.len()
+                    && a.faces.len() == b.faces.len()
+                    && a.verts.iter().zip(&b.verts).all(|(p, q)| (*p - *q).len_sq() <= 1e-18);
+                if same {
+                    warned.push((name.clone(), other.clone()));
+                }
+            }
+        }
+        for (a, b) in warned {
+            let (first, second) = if a < b { (a, b) } else { (b, a) };
+            self.scene.push_warning(format!(
+                "DUPLICATE_PART: '{first}' and '{second}' have identical geometry, so the scene exports it twice; \
+                 if one is only a building block, name it with a leading '_' (local) or del(\"name\") it"
+            ));
+        }
     }
 
     fn map_scene_err(&mut self, ctx: &str, err: sculta_core::SceneError) -> String {
@@ -973,6 +1020,9 @@ impl<'a> Parser<'a> {
                             self.scene
                                 .set_part(name.clone(), m)
                                 .map_err(|e| self.map_scene_err(&ctx, e))?;
+                            if !self.assigned_parts.contains(&name) {
+                                self.assigned_parts.push(name.clone());
+                            }
                             if let Some(grp) = self.pending_group.take() {
                                 self.scene
                                     .set_part_group(&name, grp)
@@ -1168,7 +1218,87 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
+    /// `A if C else B` around a pipe expression. Lazy: only the chosen branch is evaluated, so a
+    /// recursive `def` can stop (`def f(n) = box(1,1,1) if n <= 1 else f(n - 1) | add(...)`).
     fn parse_pipe(&mut self) -> Result<Val, String> {
+        let Some((if_pos, else_pos)) = self.find_conditional() else {
+            return self.parse_pipe_inner();
+        };
+        let a_start = self.pos;
+        let line = self.line();
+        self.pos = if_pos + 1;
+        let c = self.parse_or()?;
+        if self.pos != else_pos {
+            return Err(format!("line {}: unexpected {} in 'if' condition (expected 'else')", self.line(), self.peek().describe()));
+        }
+        if c.as_bool(&format!("line {line}: 'if' condition"))? {
+            self.pos = a_start;
+            let v = self.parse_pipe_inner()?;
+            if self.pos != if_pos {
+                return Err(format!("line {}: unexpected {} before 'if'", self.line(), self.peek().describe()));
+            }
+            self.pos = else_pos + 1;
+            self.skip_expr();
+            Ok(v)
+        } else {
+            self.pos = else_pos + 1;
+            self.parse_pipe()
+        }
+    }
+
+    /// From the current position, find a depth-0 `if` and its matching `else` before the end of the
+    /// expression (`,` `)` `]` end of line, `for`). An `if` with no `else` (a comprehension filter) is not one.
+    fn find_conditional(&self) -> Option<(usize, usize)> {
+        let mut k = self.pos;
+        let mut depth = 0usize;
+        let mut if_pos = None;
+        let mut open_ifs = 0usize;
+        while let Some((tok, _)) = self.toks.get(k) {
+            match tok {
+                Tok::Eof => return None,
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::Comma | Tok::Newline if depth == 0 => return None,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Ident(s) if depth == 0 && s == "for" => return None,
+                Tok::Ident(s) if depth == 0 && s == "if" => {
+                    if if_pos.is_none() {
+                        if_pos = Some(k);
+                    }
+                    open_ifs += 1;
+                }
+                Tok::Ident(s) if depth == 0 && s == "else" => {
+                    if open_ifs == 0 {
+                        return None;
+                    }
+                    open_ifs -= 1;
+                    if open_ifs == 0 {
+                        return if_pos.map(|i| (i, k));
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        None
+    }
+
+    /// Skip one expression without evaluating it: up to a depth-0 `,` `)` `]`, end of line or `for`.
+    fn skip_expr(&mut self) {
+        let mut depth = 0usize;
+        loop {
+            match self.peek() {
+                Tok::Eof => return,
+                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::RParen | Tok::RBracket | Tok::Comma | Tok::Newline if depth == 0 => return,
+                Tok::RParen | Tok::RBracket => depth -= 1,
+                Tok::Ident(s) if depth == 0 && s == "for" => return,
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+
+    fn parse_pipe_inner(&mut self) -> Result<Val, String> {
         self.enter()?;
         let res = (|| {
             let head_start = self.pos;
@@ -1320,6 +1450,31 @@ impl<'a> Parser<'a> {
     /// `a < b`, `a == b`, ...; chains like Python: `0 < x <= 1` means `0 < x and x <= 1`.
     fn parse_cmp(&mut self) -> Result<Val, String> {
         let first = self.parse_add()?;
+        let not_in = self.is_kw("not") && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Ident(s)) if s == "in");
+        if self.is_kw("in") || not_in {
+            let line = self.line();
+            self.bump();
+            if not_in {
+                self.bump();
+            }
+            let ctx = format!("line {line}: 'in'");
+            let hay = self.parse_add()?;
+            let found = match &hay {
+                Val::List(xs) => {
+                    let mut f = false;
+                    for x in xs {
+                        if vals_equal(&first, x, &ctx)? {
+                            f = true;
+                            break;
+                        }
+                    }
+                    f
+                }
+                Val::Str(s) => s.contains(first.as_str(&ctx)?),
+                _ => return Err(format!("{ctx}: expected a list or string on the right")),
+            };
+            return Ok(Val::Bool(found != not_in));
+        }
         if !matches!(self.peek(), Tok::EqEq | Tok::Ne | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge) {
             return Ok(first);
         }
@@ -1359,8 +1514,18 @@ impl<'a> Parser<'a> {
             let op = self.bump();
             let rhs = self.parse_mul()?;
             let ctx = format!("line {line}: arithmetic");
-            if matches!((&lhs, &rhs, &op), (Val::List(_), Val::List(_), Tok::Plus)) {
-                return Err(format!("{ctx}: '+' does not join lists; use concat(a, b)"));
+            if op == Tok::Plus {
+                match (&lhs, &rhs) {
+                    (Val::List(_), Val::List(_)) => return Err(format!("{ctx}: '+' does not join lists; use concat(a, b)")),
+                    (Val::Str(a), Val::Str(b)) => {
+                        lhs = Val::Str(format!("{a}{b}"));
+                        continue;
+                    }
+                    (Val::Str(_), Val::Num(_)) | (Val::Num(_), Val::Str(_)) => {
+                        return Err(format!("{ctx}: cannot add text and a number; use str(n)"))
+                    }
+                    _ => {}
+                }
             }
             let a = lhs.as_num(&ctx)?;
             let b = rhs.as_num(&ctx)?;
@@ -1400,10 +1565,24 @@ impl<'a> Parser<'a> {
             self.bump();
             self.parse_unary()
         } else {
-            self.parse_postfix()
+            self.parse_power()
         };
         self.leave();
         res
+    }
+
+    /// `a ** b`, right-associative and tighter than unary minus: `-2 ** 2 == -4`, `2 ** 3 ** 2 == 512`.
+    fn parse_power(&mut self) -> Result<Val, String> {
+        let base = self.parse_postfix()?;
+        if !matches!(self.peek(), Tok::Pow) {
+            return Ok(base);
+        }
+        let line = self.line();
+        self.bump();
+        let exp = self.parse_unary()?;
+        let ctx = format!("line {line}: '**'");
+        let r = base.as_num(&ctx)?.powf(exp.as_num(&ctx)?);
+        Ok(Val::Num(check_finite(r, &ctx)?))
     }
 
     /// `atom[i][j]...`: whole-number indexing into lists/tuples (and strings); negative counts from the end.
@@ -1413,7 +1592,13 @@ impl<'a> Parser<'a> {
             let line = self.line();
             self.bump();
             let ctx = format!("line {line}: index");
-            let i = self.parse_pipe()?.as_num(&ctx)?;
+            let first = if matches!(self.peek(), Tok::Colon) { None } else { Some(self.parse_pipe()?) };
+            if matches!(self.peek(), Tok::Colon) {
+                v = self.parse_slice(v, first, &ctx)?;
+                continue;
+            }
+            let Some(first) = first else { return Err(format!("{ctx}: empty index")) };
+            let i = first.as_num(&ctx)?;
             self.expect(&Tok::RBracket)?;
             let i = whole_int(i, &ctx).map_err(|_| format!("{ctx}: index must be a whole number (got {i})"))?;
             let len = match &v {
@@ -1432,6 +1617,52 @@ impl<'a> Parser<'a> {
             };
         }
         Ok(v)
+    }
+
+    /// `xs[a:b]`, `xs[a:b:step]`, `xs[::-1]`: Python slicing of lists and strings. The cursor is on the first `:`.
+    fn parse_slice(&mut self, v: Val, start: Option<Val>, ctx: &str) -> Result<Val, String> {
+        let mut parts = vec![start];
+        while matches!(self.peek(), Tok::Colon) && parts.len() < 3 {
+            self.bump();
+            parts.push(if matches!(self.peek(), Tok::Colon | Tok::RBracket) { None } else { Some(self.parse_pipe()?) });
+        }
+        self.expect(&Tok::RBracket)?;
+        let num = |x: &Option<Val>| -> Result<Option<i64>, String> {
+            match x {
+                None => Ok(None),
+                Some(v) => whole_int(v.as_num(ctx)?, ctx).map(Some).map_err(|_| format!("{ctx}: slice bounds must be whole numbers")),
+            }
+        };
+        let (a, b) = (num(&parts[0])?, num(&parts[1])?);
+        let step = num(parts.get(2).unwrap_or(&None))?.unwrap_or(1);
+        if step == 0 {
+            return Err(format!("{ctx}: slice step must not be 0"));
+        }
+        let items: Vec<Val> = match &v {
+            Val::List(xs) => xs.clone(),
+            Val::Str(s) => s.chars().map(|c| Val::Str(c.to_string())).collect(),
+            _ => return Err(format!("{ctx}: only lists, tuples and strings can be sliced")),
+        };
+        let len = items.len() as i64;
+        let clamp_idx = |i: i64, lo: i64, hi: i64| -> i64 { (if i < 0 { i + len } else { i }).clamp(lo, hi) };
+        let mut out = Vec::new();
+        if step > 0 {
+            let (mut i, end) = (a.map_or(0, |x| clamp_idx(x, 0, len)), b.map_or(len, |x| clamp_idx(x, 0, len)));
+            while i < end {
+                out.push(items[i as usize].clone());
+                i += step;
+            }
+        } else {
+            let (mut i, end) = (a.map_or(len - 1, |x| clamp_idx(x, -1, len - 1)), b.map_or(-1, |x| clamp_idx(x, -1, len - 1)));
+            while i > end {
+                out.push(items[i as usize].clone());
+                i += step;
+            }
+        }
+        Ok(match v {
+            Val::Str(_) => Val::Str(out.into_iter().filter_map(|c| if let Val::Str(s) = c { Some(s) } else { None }).collect()),
+            _ => Val::List(out),
+        })
     }
 
     fn parse_atom(&mut self) -> Result<Val, String> {
@@ -1621,6 +1852,12 @@ impl<'a> Parser<'a> {
                     depth -= 1;
                 }
                 Some(Tok::Ident(s)) if depth == 0 && (s == "for" || s == "if") => marks.push(k),
+                // `x if c else y` inside a clause: that `if` is not a filter
+                Some(Tok::Ident(s)) if depth == 0 && s == "else" => {
+                    if marks.len() > 1 && matches!(&self.toks[*marks.last().unwrap_or(&0)].0, Tok::Ident(m) if m == "if") {
+                        marks.pop();
+                    }
+                }
                 _ => {}
             }
             k += 1;
@@ -2031,6 +2268,92 @@ impl<'a> Parser<'a> {
                 }
                 return best.map(Val::Num).ok_or(format!("{ctx}: empty list"));
             }
+            "range" if kw.is_empty() && (1..=3).contains(&pos.len()) => {
+                let n: Vec<i64> = pos.iter().map(|v| whole_int(v.as_num(&ctx)?, &ctx)).collect::<Result<_, _>>()?;
+                let (a, b, s) = match n.as_slice() {
+                    [b] => (0, *b, 1),
+                    [a, b] => (*a, *b, 1),
+                    [a, b, s] => (*a, *b, *s),
+                    _ => unreachable!(),
+                };
+                if s == 0 {
+                    return Err(format!("{ctx}: step must not be 0"));
+                }
+                let count = if s > 0 { (b - a + s - 1).max(0) / s } else { (a - b - s - 1).max(0) / -s };
+                if count as usize > MAX_COMP_ITERS {
+                    return Err(format!("{ctx}: range count ({count}) exceeds limit ({MAX_COMP_ITERS})"));
+                }
+                return Ok(Val::List((0..count).map(|i| Val::Num((a + i * s) as f64)).collect()));
+            }
+            "linspace" if kw.is_empty() && pos.len() == 3 => {
+                let (a, b) = (pos[0].as_num(&ctx)?, pos[1].as_num(&ctx)?);
+                let n = whole_count(pos[2].as_num(&ctx)?, &ctx)?;
+                if n > MAX_COMP_ITERS {
+                    return Err(format!("{ctx}: count {n} exceeds limit ({MAX_COMP_ITERS})"));
+                }
+                return Ok(Val::List(
+                    (0..n).map(|i| Val::Num(if n == 1 { a } else { a + (b - a) * i as f64 / (n - 1) as f64 })).collect(),
+                ));
+            }
+            "enumerate" if kw.is_empty() && pos.len() == 1 => {
+                let Val::List(xs) = &pos[0] else { return Err(format!("{ctx}: expected a list")) };
+                return Ok(Val::List(xs.iter().enumerate().map(|(i, x)| Val::List(vec![Val::Num(i as f64), x.clone()])).collect()));
+            }
+            "zip" if kw.is_empty() && !pos.is_empty() => {
+                let mut lists = Vec::new();
+                for v in &pos {
+                    let Val::List(xs) = v else { return Err(format!("{ctx}: every argument must be a list")) };
+                    lists.push(xs);
+                }
+                let n = lists.iter().map(|l| l.len()).min().unwrap_or(0);
+                return Ok(Val::List((0..n).map(|i| Val::List(lists.iter().map(|l| l[i].clone()).collect())).collect()));
+            }
+            "sum" if kw.is_empty() && pos.len() == 1 => {
+                let Val::List(xs) = &pos[0] else { return Err(format!("{ctx}: expected a list")) };
+                let mut s = 0.0;
+                for x in xs {
+                    s += x.as_num(&ctx)?;
+                }
+                return Ok(Val::Num(check_finite(s, &ctx)?));
+            }
+            "rev" | "reversed" if kw.is_empty() && pos.len() == 1 => {
+                return match &pos[0] {
+                    Val::List(xs) => Ok(Val::List(xs.iter().rev().cloned().collect())),
+                    Val::Str(s) => Ok(Val::Str(s.chars().rev().collect())),
+                    _ => Err(format!("{ctx}: expected a list or string")),
+                };
+            }
+            "lerp" if kw.is_empty() && pos.len() == 3 => {
+                let tt = pos[2].as_num(&ctx)?;
+                return match (&pos[0], &pos[1]) {
+                    (Val::Num(a), Val::Num(b)) => Ok(Val::Num(a + (b - a) * tt)),
+                    (Val::List(a), Val::List(b)) if a.len() == b.len() => {
+                        let mut out = Vec::with_capacity(a.len());
+                        for (p, q) in a.iter().zip(b) {
+                            let (p, q) = (p.as_num(&ctx)?, q.as_num(&ctx)?);
+                            out.push(Val::Num(p + (q - p) * tt));
+                        }
+                        Ok(Val::List(out))
+                    }
+                    _ => Err(format!("{ctx}: expected two numbers or two points of the same size")),
+                };
+            }
+            "sign" if kw.is_empty() && pos.len() == 1 => {
+                let x = pos[0].as_num(&ctx)?;
+                return Ok(Val::Num(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }));
+            }
+            "exp" | "log" | "hypot" if kw.is_empty() && !pos.is_empty() && pos.len() <= 2 => {
+                let x = pos[0].as_num(&ctx)?;
+                let y = pos.get(1).map(|v| v.as_num(&ctx)).transpose()?;
+                let r = match (name, y) {
+                    ("exp", None) => x.exp(),
+                    ("log", None) => x.ln(),
+                    ("log", Some(base)) => x.log(base),
+                    ("hypot", Some(e)) => x.hypot(e),
+                    _ => return Err(format!("{ctx}: wrong number of arguments")),
+                };
+                return Ok(Val::Num(check_finite(r, &ctx)?));
+            }
             "len" if kw.is_empty() && pos.len() == 1 => {
                 return match &pos[0] {
                     Val::List(xs) => Ok(Val::Num(xs.len() as f64)),
@@ -2247,6 +2570,10 @@ impl<'a> Parser<'a> {
                     _ => self.scene.export_settings.smooth_deg = Some(0.0),
                 }
                 return Ok(Val::Bool(true));
+            }
+            // `group([m1, m2, ...])`: one mesh from a list, no base part needed (same as union([...])).
+            "group" if kw.is_empty() && matches!(pos.as_slice(), [Val::List(xs)] if xs.first().is_some_and(|x| matches!(x, Val::Mesh(_)))) => {
+                return self.eval_call("union", pos, kw, arg_names, line);
             }
             "group" => {
                 let path = pos
@@ -3345,6 +3672,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         bool_read_depth: 0,
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
+        assigned_parts: Vec::new(),
         invariant_err: None,
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))

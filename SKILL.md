@@ -77,6 +77,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
   - Indexing `xs[i]` (negative from the end) and `str(n)` for `text3d` labels.
   - Macros as pipe steps: `def lift(m, d=1) = m | move(0, 0, d)` then `box(1,1,1) | lift(2)`. Lists: `len(xs)`, `concat(a, b)` (`+` does not join lists).
   - Comparisons `== != < <= > >=` (chainable: `0 < x <= 1`) and `and or not`, e.g. `[n for n in range(37) if n != 0 and ROUGE[n] == 0]`.
+  - `a if c else b` (lazy, so recursive defs can stop), `x in xs`, `**`, `"N" + str(i)`, slices `xs[1:]`/`xs[::-1]`, `range linspace enumerate zip sum rev clamp lerp sign exp log pow hypot`, `union([...])`/`group([...])` with no base part. Full list: `sculta spec --topic lang`.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
 - **Math:** `+ - * / % sqrt sin cos tan asin acos atan atan2 abs pi floor ceil round min max clamp pow rand(i, seed=0)`; `%` is floored as in Python (`-1 % 3` is `2`) and `rand` is a seeded hash in `[0, 1)` of whole numbers (loop index, literal seed), so `at=[(i % 3, floor(i / 3), 0) for i in range(12)]` is a grid and `at=[(rand(i, 1), rand(i, 2), 0) for i in range(n)]` a repeatable scatter.
