@@ -11,7 +11,7 @@ use sculta_core::boolean::BoolOp;
 use sculta_core::math::{Aabb, Vec3};
 use sculta_core::selector::{EdgeSelector, FaceSelector};
 use sculta_core::{PolyMesh, Scene, TexRef, TexVal};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 #[derive(Default)]
@@ -428,6 +428,7 @@ fn hex_rgb(c: &[f32; 4]) -> String {
 fn parse_tex_ref(
     kw: &HashMap<String, Val>,
     regular: &[&str],
+    tuples: &HashSet<String>,
     colors: Option<&[[f32; 4]]>,
     meters_per_unit: f64,
     ctx: &str,
@@ -497,6 +498,11 @@ fn parse_tex_ref(
     keys.sort_unstable();
     for key in keys {
         match &kw[key] {
+            // A literal (r,g,b[,a]) tuple is one colour (`#rrggbb`); [..] lists stay per instance.
+            Val::List(items) if tuples.contains(key.as_str()) => {
+                let c = items.iter().map(|v| v.as_num(ctx)).collect::<Result<Vec<_>, _>>()?;
+                t.set.push((key.clone(), TexVal::Str(hex_rgb(&[c[0] as f32, c[1] as f32, c[2] as f32, 1.0]))));
+            }
             Val::List(items) if items.is_empty() => {
                 return Err(format!("{ctx}: texture param '{key}' is an empty list (give one value per instance)"));
             }
@@ -795,6 +801,9 @@ struct Parser<'a> {
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
     invariant_err: Option<crate::LangError>,
+    /// Keyword args of the call parsed last whose value is a literal tuple `(a, b, c[, d])` of
+    /// numbers: a `mat(tex=)` param written that way is one colour, not a per-instance list.
+    tuple_kw: HashSet<String>,
 }
 
 #[inline]
@@ -1574,6 +1583,7 @@ impl<'a> Parser<'a> {
         let mut pos_args = Vec::new();
         let mut kw_args = HashMap::new();
         let mut names = ArgNames::default();
+        let mut tuple_kw = HashSet::new();
         while !matches!(self.peek(), Tok::RParen | Tok::Eof) {
             if let Tok::Ident(k) = self.peek().clone() {
                 if self.pos + 1 < self.toks.len() && matches!(self.toks[self.pos + 1].0, Tok::Eq) {
@@ -1585,6 +1595,12 @@ impl<'a> Parser<'a> {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                             names.kw.insert(k.clone(), id.clone());
                         }
+                    }
+                    let literal_tuple = matches!(self.toks.get(arg_start), Some((Tok::LParen, _)))
+                        && matches!(self.toks.get(self.pos.wrapping_sub(1)), Some((Tok::RParen, _)))
+                        && matches!(&v, Val::List(c) if (3..=4).contains(&c.len()) && c.iter().all(|x| matches!(x, Val::Num(_))));
+                    if literal_tuple {
+                        tuple_kw.insert(k.clone());
                     }
                     kw_args.insert(k, v);
                 } else {
@@ -1624,6 +1640,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(&Tok::RParen)?;
+        self.tuple_kw = tuple_kw;
         Ok((pos_args, kw_args, names))
     }
 
@@ -2370,7 +2387,9 @@ impl<'a> Parser<'a> {
                 } else {
                     vec![Vec3::ZERO]
                 };
-                if placements.len() > 1 {
+                // Added copies number after the target's own copies so ids never collide.
+                let offset = if tag { mesh.max_inst() } else { 0 };
+                let out = if placements.len() > 1 {
                     let stride = other_mesh.max_inst().max(1);
                     let tools: Vec<PolyMesh> = placements
                         .into_iter()
@@ -2382,21 +2401,29 @@ impl<'a> Parser<'a> {
                             }
                             if tag {
                                 inst.tag_copy(k as u32, stride);
+                                inst.offset_inst(offset);
                             }
                             inst
                         })
                         .collect();
-                    mesh = sculta_core::boolean::boolean_batch(&mesh, &tools, kind, None, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
-                } else if let Some(&p) = placements.first() {
+                    sculta_core::boolean::boolean_batch(&mesh, &tools, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
+                } else {
+                    let p = placements.first().copied().unwrap_or(Vec3::ZERO);
                     let mut inst = other_mesh;
                     if p.len_sq() > 1e-12 {
                         inst.translate(p);
                     }
-                    mesh = sculta_core::boolean::boolean_op(&mesh, &inst, kind, None, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    if inst.max_inst() != 0 {
+                        inst.offset_inst(offset);
+                    }
+                    sculta_core::boolean::boolean_op(&mesh, &inst, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
+                };
+                let mut out = out;
+                if !tag {
+                    // Walls a cut/intersect leaves behind belong to the target copy they bound.
+                    out.inherit_inst(&mesh);
                 }
-                Ok(mesh)
+                Ok(out)
             }
             "bevel" => {
                 let sel_s = kw.get("edges").or_else(|| pos.first()).ok_or(format!("{ctx}: missing edges selector"))?.as_str(&ctx)?;
@@ -2599,7 +2626,8 @@ impl<'a> Parser<'a> {
                 let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
                 let tex = if textured {
                     let regular = allowed_pipe_kwargs(op_name).unwrap_or(&[]);
-                    Some(Box::new(parse_tex_ref(&kw, regular, colors.as_deref(), self.scene.unit.meters_per_unit(), &ctx)?))
+                    let tuples = std::mem::take(&mut self.tuple_kw);
+                    Some(Box::new(parse_tex_ref(&kw, regular, &tuples, colors.as_deref(), self.scene.unit.meters_per_unit(), &ctx)?))
                 } else {
                     None
                 };
@@ -2802,6 +2830,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
         invariant_err: None,
+        tuple_kw: HashSet::new(),
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
 }

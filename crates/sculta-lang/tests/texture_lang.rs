@@ -448,3 +448,46 @@ fn cut_tools_do_not_leak_instance_ids() {
     let s = eval("p = box(8,1,1) | intersect(box(1,1,1, at=[(-2,0,0),(2,0,0)]))");
     assert_eq!(s.get_part("p").unwrap().max_inst(), 0);
 }
+
+#[test]
+fn cut_walls_keep_the_id_of_the_copy_they_bound() {
+    // A cut through copy 2 of an array: the bore walls belong to copy 2, no face is left at 0.
+    for src in [
+        "p = box(1,1,1) | array(3, step=(2,0,0)) | cut(cyl(0.2, 3, at=(2,0,0)))",
+        "p = box(1,1,1) | array(3, step=(2,0,0)) | intersect(box(5.5,0.8,0.8, at=(2,0,0)))",
+    ] {
+        let s = eval(src);
+        let m = s.get_part("p").unwrap();
+        let seen = check_inst(m, |c| (c.x / 2.0).round() as u32 + 1);
+        assert_eq!(seen, BTreeSet::from([1, 2, 3]), "{src}");
+    }
+    let mut s = Scene::new();
+    eval_script(&mut s, Dialect::Compact, "new p box 1 1 1\nadd p box 1 1 1 @ 2 0 0, 4 0 0\nsub p cyl .2 3 @ 2 0 0").unwrap();
+    let m = s.get_part("p").unwrap();
+    // Copies at x=2, 4 are ids 1, 2; the base box at x=0 stays untagged.
+    let seen = check_inst(m, |c| if c.x < 1.0 { 0 } else { (c.x / 2.0).round() as u32 });
+    assert_eq!(seen, BTreeSet::from([0, 1, 2]));
+}
+
+#[test]
+fn added_copies_number_after_the_target_copies() {
+    // The target already numbers 3 copies: added copies continue at 4, 5.
+    let s = eval("p = box(1,1,1) | array(3, step=(2,0,0)) | add(box(0.5,0.5,0.5), at=[(0,3,0),(2,3,0)])");
+    let m = s.get_part("p").unwrap();
+    let seen = check_inst(m, |c| if c.y > 2.0 { (c.x / 2.0).round() as u32 + 4 } else { (c.x / 2.0).round() as u32 + 1 });
+    assert_eq!(seen, BTreeSet::from([1, 2, 3, 4, 5]));
+    let mut s = Scene::new();
+    eval_script(&mut s, Dialect::Compact, "new p box 1 1 1\nadd p box 1 1 1 @ 2 0 0, 4 0 0\nadd p box .5 .5 .5 @ 0 3 0, 2 3 0").unwrap();
+    let m = s.get_part("p").unwrap();
+    let seen = check_inst(m, |c| if c.y > 2.0 { (c.x / 2.0).round() as u32 + 3 } else if c.x < 1.0 { 0 } else { (c.x / 2.0).round() as u32 });
+    assert_eq!(seen, BTreeSet::from([0, 1, 2, 3, 4]));
+}
+
+#[test]
+fn mat_tex_tuple_param_is_one_colour() {
+    // A literal (r,g,b) tuple is one colour; a [..] list of numbers stays per instance.
+    let s = eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", tint=(0,0,1), wear=[0.2, 0.5, 0.8], edge_tint=(1, 0.5, 0, 1))");
+    let t = tex_of(&s, "p", "m");
+    assert_eq!(t.set, vec![("edge_tint".to_string(), st("#ff8000")), ("tint".to_string(), st("#0000ff"))]);
+    assert_eq!(t.per, vec![("wear".to_string(), vec![num(0.2), num(0.5), num(0.8)])]);
+}

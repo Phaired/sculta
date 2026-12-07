@@ -57,10 +57,10 @@ Any `mat()` kwarg that is not a regular material kwarg (`color`, `roughness`, ..
 
 ```
 cap = box(8, 8, 3) | add(box(8, 8, 3), at=[(i*10, 0, 0) for i in range(3)])
-  | mat("cap", tex="cap.ftex", tile=8, teinte=["#1a1a1a", "#b3121b"], label=[0, 32, 15], usure=0.4)
+  | mat("cap", tex="cap.ftex", tile=8, tint=["#1a1a1a", "#b3121b"], label=[0, 32, 15], wear=0.4)
 ```
 
-(`cap.ftex` declares `param teinte = #888888`, `param label = "0"`, `param usure = 0.5 [0..1]`.) Instances with identical values share one rendered variant.
+(`cap.ftex` declares `param tint = #888888`, `param label = "0"`, `param wear = 0.5 [0..1]`.) Instances with identical values share one rendered variant.
 
 ### How instance ids are assigned
 
@@ -102,7 +102,7 @@ Each (variant, face kind, aspect cluster) in use renders its own atlas cell: asp
 ```sh
 sculta tex oak.ftex --check                          # compile only; errors carry the line
 sculta tex oak.ftex --seeds 1..4 --out dir           # dir/s01/{base,orm,normal}.png + dir/contact.png
-sculta tex oak.ftex --seeds 1,4,7 --size 512 --set usure=0.8
+sculta tex oak.ftex --seeds 1,4,7 --size 512 --set wear=0.8
 sculta tex --spec                                    # full .ftex language reference
 ```
 

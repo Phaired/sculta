@@ -125,7 +125,7 @@ Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric
 ### Procedural textures (`.ftex`, opt-in feature `tex`)
 
 - `mat(name, tex="f.ftex", seed=, variants=, tile=, size=, order=, ...)`: `tex` is a path or inline source (contains `=`); `tile` = length of one tile in script units.
-- Any other kwarg overrides a `.ftex` `param`: scalar = constant, list = one value per instance (`teinte=["#111","#b00"]`, `label=[0,32,15]`).
+- Any other kwarg overrides a `.ftex` `param`: scalar = constant, list = one value per instance (`tint=["#111","#b00"]`, `label=[0,32,15]`).
 - Instance ids follow `at=[...]` / `array` / `radial` copy order (row-major when nested); copy k takes `list[k % len]`.
 - Baked into `.glb` by builds with `--features tex` (flat `color` otherwise). Load `sculta spec --topic tex` first; full `.ftex` spec: `sculta tex --spec`.
 

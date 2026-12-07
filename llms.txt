@@ -68,7 +68,7 @@ cargo build --release
   - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
   - Procedural textures (opt-in feature `tex`, spec: `sculta spec --topic tex` / `inspect({ topic: "tex" })`):
     `mat(name, tex="f.ftex"|"inline .ftex", seed=, variants=, tile=, size=, order=, <param>=v|[per-instance list])`
-    - other kwargs override `.ftex` params: scalar = constant, list = per instance (`teinte=["#111","#b00"]`, `label=[0,32,15]`)
+    - other kwargs override `.ftex` params: scalar = constant, list = per instance (`tint=["#111","#b00"]`, `label=[0,32,15]`)
     - instance ids = `at=[...]` / `array` / `radial` copy order (row-major when nested); copy k takes `list[k % len]`
     - `tile` = length of one texture tile in script units; baked into `.glb` (flat `color` without the feature)
 - Spatial Queries & State (emitted in compact observation output):

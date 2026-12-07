@@ -119,7 +119,7 @@ Procedural textures (opt-in, `cargo build --release -p sculta-cli --features tex
 
 ```
 mat("oak", tex="oak.ftex", seed=3, tile=600)                       # one material, tiled in script units
-mat("cap", tex="cap.ftex", teinte=["#1a1a1a","#b3121b"], label=[0,32,15])  # per-instance variants
+mat("cap", tex="cap.ftex", tint=["#1a1a1a","#b3121b"], label=[0,32,15])  # per-instance variants
 ```
 
 `sculta tex oak.ftex --seeds 1..4 --out dir` previews variants. Default binary size is unchanged. See [How to use procedural textures](docs/how-to/textures.md).
