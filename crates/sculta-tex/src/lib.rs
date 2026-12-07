@@ -33,7 +33,7 @@ pub mod preview;
 )]
 pub mod uvgen;
 
-use eval::{ev, Buf, Compiled, Ctx, Ty, V};
+use eval::{ev, ev_text, Buf, Compiled, Ctx, Ty, V};
 use output::Images;
 use rayon::prelude::*;
 use std::path::Path;
@@ -57,28 +57,81 @@ pub fn build_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Compi
     compile_with(&parse(src)?, seed, set)
 }
 
+/// Per-pixel variable values, and the smallest text each one shows (see `Ctx::ink`).
+struct Slots {
+    v: Vec<V>,
+    text: Vec<f32>,
+    ink: std::cell::Cell<f32>,
+}
+
+impl Slots {
+    fn new(n: usize) -> Self {
+        Slots {
+            v: vec![[0.0f32; 8]; n],
+            text: vec![f32::INFINITY; n],
+            ink: std::cell::Cell::new(f32::INFINITY),
+        }
+    }
+
+    fn ctx<'a>(
+        &'a self,
+        c: &Compiled,
+        uv: [f32; 2],
+        px: [u32; 2],
+        res: u32,
+        blurs: &'a [Buf],
+    ) -> Ctx<'a> {
+        Ctx {
+            uv,
+            px,
+            slots: &self.v,
+            blurs,
+            res,
+            tile: c.tile,
+            ink: &self.ink,
+            taint: &self.text,
+        }
+    }
+
+    /// Smallest text shown by the given slots.
+    fn text_of(&self, slots: impl IntoIterator<Item = u16>) -> f32 {
+        slots
+            .into_iter()
+            .map(|s| self.text[s as usize])
+            .fold(f32::INFINITY, f32::min)
+    }
+}
+
 fn run(
     c: &Compiled,
     upto: usize,
-    slots: &mut [V],
+    slots: &mut Slots,
     uv: [f32; 2],
     px: [u32; 2],
     res: u32,
     blurs: &[Buf],
 ) {
+    // plain pass; `text()` notes in `ink` whether it drew anything at this sample
+    slots.ink.set(f32::INFINITY);
     for (slot, node) in &c.stmts[..upto] {
-        let v = {
-            let cx = Ctx {
-                uv,
-                px,
-                slots,
-                blurs,
-                res,
-                tile: c.tile,
-            };
+        let v = ev(node, &slots.ctx(c, uv, px, res, blurs));
+        slots.v[*slot as usize] = v;
+    }
+    slots.text.fill(f32::INFINITY);
+    if slots.ink.get() == f32::INFINITY && !c.blur_text.iter().any(|&b| b) {
+        return;
+    }
+    // some text has ink here: run again, tracking which variables show it (rarer, slower)
+    for ((slot, node), &text) in c.stmts[..upto].iter().zip(&c.stmt_text) {
+        let cx = slots.ctx(c, uv, px, res, blurs);
+        let v = if text {
+            slots.ink.set(f32::INFINITY);
+            ev_text(node, &cx)
+        } else {
             ev(node, &cx)
         };
-        slots[*slot as usize] = v;
+        slots.v[*slot as usize] = v;
+        slots.text[*slot as usize] = if text { slots.ink.get() } else { f32::INFINITY };
     }
 }
 
@@ -86,33 +139,40 @@ fn run(
 pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
-    for bp in &c.blurs {
+    for (bp, &bp_text) in c.blurs.iter().zip(&c.blur_text) {
         let ch = bp.w as usize;
-        let mut data: Vec<f32> = (0..r)
+        let rows: Vec<(Vec<f32>, f32)> = (0..r)
             .into_par_iter()
-            .flat_map_iter(|y| {
-                let mut slots = vec![[0.0f32; 8]; c.nslots];
-                let bufs = &bufs;
-                (0..r).flat_map(move |x| {
+            .map(|y| {
+                let mut slots = Slots::new(c.nslots);
+                let mut row = Vec::with_capacity(r * ch);
+                let mut text = f32::INFINITY;
+                for x in 0..r {
                     let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
-                    run(c, bp.stmt, &mut slots, uv, [x as u32, y as u32], res, bufs);
-                    let v = ev(
-                        &bp.node,
-                        &Ctx {
-                            uv,
-                            px: [x as u32, y as u32],
-                            slots: &slots,
-                            blurs: bufs,
-                            res,
-                            tile: c.tile,
-                        },
-                    );
-                    v.into_iter().take(ch).collect::<Vec<f32>>()
-                })
+                    run(c, bp.stmt, &mut slots, uv, [x as u32, y as u32], res, &bufs);
+                    let cx = slots.ctx(c, uv, [x as u32, y as u32], res, &bufs);
+                    let v = if bp_text {
+                        slots.ink.set(f32::INFINITY);
+                        let v = ev_text(&bp.node, &cx);
+                        text = text.min(slots.ink.get());
+                        v
+                    } else {
+                        ev(&bp.node, &cx)
+                    };
+                    row.extend_from_slice(&v[..ch]);
+                }
+                (row, text)
             })
             .collect();
+        let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
+        let mut data: Vec<f32> = rows.into_iter().flat_map(|r| r.0).collect();
         noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
-        bufs.push(Buf { res: r, ch, data });
+        bufs.push(Buf {
+            res: r,
+            ch,
+            data,
+            text,
+        });
     }
 
     let aa = aa.max(1);
@@ -120,7 +180,12 @@ pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
     let rows: Vec<Vec<[f32; 7]>> = (0..r)
         .into_par_iter()
         .map(|y| {
-            let mut slots = vec![[0.0f32; 8]; c.nslots];
+            let mut slots = Slots::new(c.nslots);
+            let outputs: Vec<u16> = [Some(c.base.0), c.rough, c.metal, c.height, c.alpha]
+                .into_iter()
+                .flatten()
+                .collect();
+            let mut text = f32::INFINITY;
             let mut out = Vec::with_capacity(r);
             for x in 0..r {
                 let mut acc = [0.0f32; 7];
@@ -139,14 +204,16 @@ pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
                             res,
                             &bufs,
                         );
-                        let b = slots[c.base.0 as usize];
+                        // only text that reaches an output map counts for legibility
+                        text = text.min(slots.text_of(outputs.iter().copied()));
+                        let b = slots.v[c.base.0 as usize];
                         let (br, bg, bb) = if c.base.1 == Ty::F {
                             (b[0], b[0], b[0])
                         } else {
                             (b[0], b[1], b[2])
                         };
                         let g =
-                            |s: Option<u16>, d: f32| s.map(|s| slots[s as usize][0]).unwrap_or(d);
+                            |s: Option<u16>, d: f32| s.map(|s| slots.v[s as usize][0]).unwrap_or(d);
                         let vals = [
                             br,
                             bg,
@@ -166,6 +233,7 @@ pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
                 }
                 out.push(acc);
             }
+            c.record_text(text);
             out
         })
         .collect();

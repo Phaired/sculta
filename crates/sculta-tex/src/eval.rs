@@ -3,6 +3,7 @@
 use crate::font;
 use crate::noise::{self, BrkP};
 use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -197,8 +198,6 @@ pub struct TextN {
     pub slant: f32,
     /// Size of one pixel in units of p, times the resolution.
     pub px: f32,
-    /// Shared with [`Compiled::text_min`].
-    pub seen: Arc<AtomicU32>,
 }
 
 type Lin = [[f32; 2]; 3];
@@ -229,9 +228,15 @@ pub struct Compiled {
     pub uses_aspect: bool,
     /// The source calls `text()`.
     pub has_text: bool,
-    /// Smallest cap height drawn so far by a `text()`, as a fraction of the image side (f32
-    /// bits, +inf until ink is drawn): filled by rendering, independent of the resolution.
+    /// Smallest cap height drawn so far by a `text()` whose ink reaches an output map, as a
+    /// fraction of the image side (f32 bits, +inf until such ink is drawn): filled by
+    /// rendering, independent of the resolution. Text masked out (multiplied by 0, the unused
+    /// side of a `mix`, a variable no output reads) does not count, see [`Ctx::ink`].
     pub text_min: Arc<AtomicU32>,
+    /// Per statement (and per blur pass): it may show text, so it is evaluated with text
+    /// tracking (see [`Ctx::ink`]); the others skip it.
+    pub stmt_text: Vec<bool>,
+    pub blur_text: Vec<bool>,
 }
 
 impl Compiled {
@@ -240,6 +245,14 @@ impl Compiled {
     pub fn text_px(&self, res: u32) -> Option<f32> {
         let f = f32::from_bits(self.text_min.load(Ordering::Relaxed));
         f.is_finite().then_some(f * res as f32)
+    }
+
+    /// Records text of cap height `frac` (fraction of the image side) shown by an output map.
+    pub fn record_text(&self, frac: f32) {
+        // positive f32 bits order like the floats
+        if frac.is_finite() && frac.to_bits() < self.text_min.load(Ordering::Relaxed) {
+            self.text_min.fetch_min(frac.to_bits(), Ordering::Relaxed);
+        }
     }
 }
 
@@ -273,7 +286,7 @@ const MAX_UNROLL: u32 = 4096;
 struct Cx {
     seed: u32,
     site: u32,
-    text_min: Arc<AtomicU32>,
+    has_text: bool,
     scale: f32,
     tile: bool,
     line: usize,
@@ -413,7 +426,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
     let mut cx = Cx {
         seed: noise::hash_u32(seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995),
         site: 0,
-        text_min: Arc::new(AtomicU32::new(f32::INFINITY.to_bits())),
+        has_text: false,
         scale: p.scale,
         tile: p.tile,
         line: 0,
@@ -502,6 +515,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         }
         Some(v) => (v.slot, v.ty),
     };
+    let (stmt_text, blur_text) = text_flow(&cx.out, &cx.blurs, cx.nslots as usize);
     Ok(Compiled {
         rough: get("rough", true)?,
         metal: get("metal", true)?,
@@ -517,9 +531,71 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         bump: p.bump,
         uses_face: cx.used[0],
         uses_aspect: cx.used[1],
-        has_text: Arc::strong_count(&cx.text_min) > 1,
-        text_min: cx.text_min,
+        has_text: cx.has_text,
+        text_min: Arc::new(AtomicU32::new(f32::INFINITY.to_bits())),
+        stmt_text,
+        blur_text,
     })
+}
+
+/// Which statements and blur passes may show text (conservative: a variable may show text if
+/// any of its assignments may).
+fn text_flow(stmts: &[(u16, N)], blurs: &[BlurPass], nslots: usize) -> (Vec<bool>, Vec<bool>) {
+    let mut slot = vec![false; nslots];
+    let mut blur = vec![false; blurs.len()];
+    loop {
+        let mut changed = false;
+        for (s, n) in stmts {
+            if !slot[*s as usize] && may_show_text(n, &slot, &blur) {
+                slot[*s as usize] = true;
+                changed = true;
+            }
+        }
+        for (k, bp) in blurs.iter().enumerate() {
+            if !blur[k] && may_show_text(&bp.node, &slot, &blur) {
+                blur[k] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let stmt = stmts
+        .iter()
+        .map(|(_, n)| may_show_text(n, &slot, &blur))
+        .collect();
+    (stmt, blur)
+}
+
+/// `n` may show text: it contains `text()`, or reads a variable or blur that may (noise
+/// coordinates excluded: they displace, they do not draw).
+fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
+    let m = |n: &N| may_show_text(n, slot, blur);
+    match n {
+        N::Text(_) => true,
+        N::Slot(s) => slot[*s as usize],
+        N::Blur(k, _) => blur[*k as usize],
+        N::Const(_)
+        | N::Uv
+        | N::Pos(_)
+        | N::Noise(..)
+        | N::Vor(..)
+        | N::Brk(..)
+        | N::Warp(..)
+        | N::Gauss(_) => false,
+        N::Sel(i, o, _) => m(i) || o.iter().any(|x| m(&x.0)),
+        N::Un(_, a, _)
+        | N::Swz(a, ..)
+        | N::Length(a, _)
+        | N::Lum(a)
+        | N::Hash(a, ..)
+        | N::Grid(a, _)
+        | N::Stripes(a, ..) => m(a),
+        N::Bi(_, a, b, ..) | N::Dot(a, b, _) => m(a) || m(b),
+        N::Tri(_, a, ..) => a.iter().any(m),
+        N::Gather(v) => v.iter().any(|x| m(&x.0)),
+    }
 }
 
 impl Cx {
@@ -556,6 +632,8 @@ impl Cx {
                 blurs: &[],
                 res: 1,
                 tile: false,
+                ink: &Cell::new(f32::INFINITY),
+                taint: &[],
             };
             let v = ev(&n, &c);
             return Ok((N::Const(v), ty, LZ));
@@ -1692,6 +1770,7 @@ impl Cx {
         };
         let aspect = if pr[3] > 0.0 { pr[3] } else { 1.0 };
         let r = (pr[1] + rot_k).to_radians();
+        self.has_text = true;
         Ok((
             N::Text(Box::new(TextN {
                 src,
@@ -1708,7 +1787,6 @@ impl Cx {
                 align: pr[2].clamp(-1.0, 1.0),
                 slant: if pr[5] >= 0.5 { 0.2 } else { 0.0 },
                 px: (foot[0] * aspect).max(foot[1]),
-                seen: Arc::clone(&self.text_min),
             })),
             Ty::F,
             LZ,
@@ -1753,6 +1831,9 @@ pub struct Buf {
     pub res: usize,
     pub ch: usize,
     pub data: Vec<f32>,
+    /// Smallest text cap height (fraction of the image side) blurred into the buffer, +inf if
+    /// none: reading the buffer carries it like a variable (see [`Ctx::ink`]).
+    pub text: f32,
 }
 
 impl Buf {
@@ -1794,6 +1875,32 @@ pub struct Ctx<'a> {
     pub blurs: &'a [Buf],
     pub res: u32,
     pub tile: bool,
+    /// Smallest cap height (fraction of the image side) of the text whose ink the expression
+    /// being evaluated can show, +inf if none. Text multiplied by 0, or on the unused side of
+    /// a `mix`, is dropped, so a masked-out label does not trip the legibility guard.
+    pub ink: &'a Cell<f32>,
+    /// Same, per slot, for the value each variable holds (read like the slot).
+    pub taint: &'a [f32],
+}
+
+/// Evaluates `n` and returns its value with the smallest text it shows (see [`Ctx::ink`]),
+/// leaving `x.ink` as it was.
+fn ev_ink(n: &N, x: &Ctx) -> (V, f32) {
+    let outer = x.ink.replace(f32::INFINITY);
+    let v = ev_t::<true>(n, x);
+    (v, x.ink.replace(outer))
+}
+
+/// Adds `t` to the text shown by the expression being evaluated.
+fn show(x: &Ctx, t: f32) {
+    if t < x.ink.get() {
+        x.ink.set(t);
+    }
+}
+
+/// Components `0..w` of `v` (broadcast width `wv`) are all exactly `k`.
+fn all_eq(v: &V, wv: u8, w: u8, k: f32) -> bool {
+    (0..w as usize).all(|i| bc(v, wv, i) == k)
 }
 
 #[inline]
@@ -1807,10 +1914,29 @@ fn coord(c: &Coord, x: &Ctx) -> (f32, f32) {
     (p[0] * c.sc[0], y * c.sc[1])
 }
 
+/// Value of `n` at the pixel.
 pub fn ev(n: &N, x: &Ctx) -> V {
+    ev_t::<false>(n, x)
+}
+
+/// Value of `n` at the pixel, adding the text it shows to `x.ink` (see [`Ctx::ink`]).
+pub fn ev_text(n: &N, x: &Ctx) -> V {
+    ev_t::<true>(n, x)
+}
+
+/// Value of `n`; with `T`, tracks the text it shows in `x.ink` (see [`Ctx::ink`]). Without,
+/// `x.ink` only notes the text drawn, visible or not: the render then knows whether a sample
+/// needs the tracking pass. Only statements that may show text are tracked
+/// (see [`Compiled::stmt_text`]).
+fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
     match n {
         N::Const(v) => *v,
-        N::Slot(s) => x.slots[*s as usize],
+        N::Slot(s) => {
+            if T {
+                show(x, x.taint[*s as usize]);
+            }
+            x.slots[*s as usize]
+        }
         N::Uv => {
             let mut o = Z;
             o[0] = x.uv[0];
@@ -1824,7 +1950,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             o
         }
         N::Un(f, a, w) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut o = Z;
             for i in 0..*w as usize {
                 let v = a[i];
@@ -1840,8 +1966,23 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             }
             o
         }
+        N::Bi(F2::Mul, a, b, wa, wb, w) if T => {
+            // a factor that is 0 hides the text drawn by the other one
+            let ((a, ta), (b, tb)) = (ev_ink(a, x), ev_ink(b, x));
+            if !all_eq(&b, *wb, *w, 0.0) {
+                show(x, ta);
+            }
+            if !all_eq(&a, *wa, *w, 0.0) {
+                show(x, tb);
+            }
+            let mut o = Z;
+            for (i, oi) in o[..*w as usize].iter_mut().enumerate() {
+                *oi = bc(&a, *wa, i) * bc(&b, *wb, i);
+            }
+            o
+        }
         N::Bi(f, a, b, wa, wb, w) => {
-            let (a, b) = (ev(a, x), ev(b, x));
+            let (a, b) = (ev_t::<T>(a, x), ev_t::<T>(b, x));
             let mut o = Z;
             for (i, oi) in o[..*w as usize].iter_mut().enumerate() {
                 let (p, q) = (bc(&a, *wa, i), bc(&b, *wb, i));
@@ -1880,8 +2021,37 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             }
             o
         }
+        N::Tri(F3::Mix, args, ws, w) if T => {
+            // mix(a, b, t): t = 0 hides b, t = 1 hides a, a = b hides t
+            let ((a, ta), (b, tb), (t, tt)) = (
+                ev_ink(&args[0], x),
+                ev_ink(&args[1], x),
+                ev_ink(&args[2], x),
+            );
+            let mut o = Z;
+            let mut same = true;
+            for (i, oi) in o[..*w as usize].iter_mut().enumerate() {
+                let (p, q, r) = (bc(&a, ws[0], i), bc(&b, ws[1], i), bc(&t, ws[2], i));
+                same &= p == q;
+                *oi = p + (q - p) * r;
+            }
+            if !all_eq(&t, ws[2], *w, 1.0) {
+                show(x, ta);
+            }
+            if !all_eq(&t, ws[2], *w, 0.0) {
+                show(x, tb);
+            }
+            if !same {
+                show(x, tt);
+            }
+            o
+        }
         N::Tri(f, args, ws, w) => {
-            let (a, b, c) = (ev(&args[0], x), ev(&args[1], x), ev(&args[2], x));
+            let (a, b, c) = (
+                ev_t::<T>(&args[0], x),
+                ev_t::<T>(&args[1], x),
+                ev_t::<T>(&args[2], x),
+            );
             let mut o = Z;
             for (i, oi) in o[..*w as usize].iter_mut().enumerate() {
                 let (p, q, r) = (bc(&a, ws[0], i), bc(&b, ws[1], i), bc(&c, ws[2], i));
@@ -1905,7 +2075,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             let mut o = Z;
             let mut k = 0;
             for (p, w) in parts {
-                let v = ev(p, x);
+                let v = ev_t::<T>(p, x);
                 for &vi in &v[..*w as usize] {
                     if k < 8 {
                         o[k] = vi;
@@ -1916,7 +2086,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             o
         }
         N::Swz(a, idx, w) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut o = Z;
             for i in 0..*w as usize {
                 o[i] = a[idx[i] as usize];
@@ -1924,25 +2094,25 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             o
         }
         N::Length(a, w) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut o = Z;
             o[0] = (0..*w as usize).map(|i| a[i] * a[i]).sum::<f32>().sqrt();
             o
         }
         N::Dot(a, b, w) => {
-            let (a, b) = (ev(a, x), ev(b, x));
+            let (a, b) = (ev_t::<T>(a, x), ev_t::<T>(b, x));
             let mut o = Z;
             o[0] = (0..*w as usize).map(|i| a[i] * b[i]).sum();
             o
         }
         N::Lum(a) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut o = Z;
             o[0] = 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
             o
         }
         N::Hash(a, w, s) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut h = *s;
             for ai in &a[..*w as usize] {
                 h = noise::hash_u32(h ^ ai.to_bits());
@@ -1982,7 +2152,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             [b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row, 0.0]
         }
         N::Grid(p, g) => {
-            let p = ev(p, x);
+            let p = ev_t::<T>(p, x);
             let (u, v) = ((p[0] - g.at[0]) / g.cell[0], (p[1] - g.at[1]) / g.cell[1]);
             let (i, j) = (u.floor(), v.floor());
             if i >= 0.0 && i < g.n[0] && j >= 0.0 && j < g.n[1] {
@@ -2002,7 +2172,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             }
         }
         N::Warp(c, amount, oct, fq, s) => {
-            let p = ev(&c.p, x);
+            let p = ev_t::<T>(&c.p, x);
             let (qx, qy) = (p[0] * c.sc[0] * fq, p[1] * c.sc[1] * fq);
             let per = [c.per[0] * *fq as i32, c.per[1] * *fq as i32];
             let dx = noise::fbm(qx, qy, per, *s, *oct, 0.5, 2.0) - 0.5;
@@ -2013,7 +2183,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             o
         }
         N::Stripes(a, w, soft) => {
-            let a = ev(a, x);
+            let a = ev_t::<T>(a, x);
             let mut o = Z;
             o[0] = noise::stripes(a[0], *w, *soft);
             o
@@ -2023,10 +2193,16 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             o[0] = noise::gauss(x.px[0], x.px[1], *s);
             o
         }
-        N::Blur(k, _) => x.blurs[*k as usize].sample(x.uv, x.tile),
+        N::Blur(k, _) => {
+            let b = &x.blurs[*k as usize];
+            if T {
+                show(x, b.text);
+            }
+            b.sample(x.uv, x.tile)
+        }
         N::Sel(i, opts, w) => {
-            let (n, wn) = &opts[sel_idx(ev(i, x)[0], opts.len())];
-            let v = ev(n, x);
+            let (n, wn) = &opts[sel_idx(ev_t::<T>(i, x)[0], opts.len())];
+            let v = ev_t::<T>(n, x);
             if *wn == 1 && *w > 1 {
                 let mut o = Z;
                 o[..*w as usize].fill(v[0]);
@@ -2037,14 +2213,18 @@ pub fn ev(n: &N, x: &Ctx) -> V {
         }
         N::Text(t) => {
             let mut o = Z;
-            o[0] = text_mask(t, x);
+            let (m, frac) = text_mask(t, x);
+            show(x, frac);
+            o[0] = m;
             o
         }
     }
 }
 
 /// 0..1 mask of a text: distance to the nearest stroke, smoothed over ~1 pixel.
-fn text_mask(t: &TextN, x: &Ctx) -> f32 {
+/// Ink coverage of text `t` at the pixel, and its cap height as a fraction of the image side
+/// (+inf without ink).
+fn text_mask(t: &TextN, x: &Ctx) -> (f32, f32) {
     let f = font::font();
     let mut num = [(0u16, 0.0f32); 9];
     let (items, w): (&[font::Placed], f32) = match &t.src {
@@ -2057,7 +2237,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
             // rounded integer, digits placed on the stack
             let v = ev(n, x)[0];
             if !v.is_finite() {
-                return 0.0;
+                return (0.0, f32::INFINITY);
             }
             let i = (v.round() as i64).clamp(-9_999_999, 99_999_999);
             let mut digs = [0u16; 9];
@@ -2085,7 +2265,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
         }
     };
     if items.is_empty() {
-        return 0.0;
+        return (0.0, f32::INFINITY);
     }
     let cs = match &t.rot {
         Some(r) => {
@@ -2103,7 +2283,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
         let (c, s) = (cs[0].abs(), cs[1].abs());
         let kf = ((tw * c + th * s) / bw).max((tw * s + th * c) / bh);
         if !kf.is_finite() {
-            return 0.0;
+            return (0.0, f32::INFINITY);
         }
         k = k.max(kf);
     }
@@ -2114,23 +2294,22 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
     let px = k * t.px / x.res as f32;
     let reach = t.hw + px;
     if !(font::Y_MIN - reach..=font::Y_MAX + reach).contains(&gy) {
-        return 0.0;
+        return (0.0, f32::INFINITY);
     }
     let gx = (cs[0] * dx + cs[1] * dy) * k - t.slant * (gy - 0.5 * font::CAP)
         + 0.5 * w * (t.align + 1.0);
     if gx < -reach - 2.0 || gx > w + reach + 2.0 {
-        return 0.0;
+        return (0.0, f32::INFINITY);
     }
     let d = f.dist(items, gx, gy, reach);
     let m = (0.5 + (t.hw - d) / px).clamp(0.0, 1.0);
-    if m > 0.0 {
-        // cap height / image side; positive f32 bits order like the floats
-        let frac = (font::CAP / (k * t.px)).to_bits();
-        if frac < t.seen.load(Ordering::Relaxed) {
-            t.seen.fetch_min(frac, Ordering::Relaxed);
-        }
-    }
-    m
+    // cap height / image side
+    let frac = if m > 0.0 {
+        font::CAP / (k * t.px)
+    } else {
+        f32::INFINITY
+    };
+    (m, frac)
 }
 
 #[cfg(test)]
@@ -2232,6 +2411,47 @@ mod tests {
         );
         let ink = |i: &crate::output::Images| i.base.iter().map(|p| p[0]).sum::<f32>();
         assert!(r.base != a.base && (ink(&r) - ink(&a)).abs() < 0.05 * ink(&a));
+    }
+
+    #[test]
+    fn eval_text_size_counts_only_visible_text() {
+        // cap height 0.05 of the image side; a mask that is 0 everywhere hides it
+        let px_of = |src: &str| {
+            let c = build(src, 1).unwrap();
+            render(&c, 64, 1);
+            c.text_px(1000)
+        };
+        let t = "text(\"AB\", size=0.05)";
+        let shown = px_of(&format!("base = rgb({t})")).unwrap();
+        assert!((shown - 50.0).abs() < 1.0, "{shown}");
+        let none = "step(2, uv.x)";
+        for src in [
+            format!("base = rgb({t} * {none})"),
+            format!("base = rgb({none} * {t})"),
+            format!("m = {t} * {none}\nbase = mix(rgb(1), rgb(0), m)"),
+            format!("base = mix(rgb(0.2), rgb({t}), {none})"),
+            format!("base = mix(rgb({t}), rgb(0.2), 1 - {none})"),
+            format!("unused = {t}\nbase = rgb(0.5)"),
+        ] {
+            assert_eq!(px_of(&src), None, "{src}");
+        }
+        // through a variable, a partial mask, or a roughness map: still counted
+        for src in [
+            format!("m = {t}\nbase = rgb(m * step(0.5, uv.x))"),
+            format!("base = mix(rgb(0.2), rgb(1), {t})"),
+            format!("base = rgb(0.5)\nrough = 0.5 + 0.3 * {t}"),
+        ] {
+            assert_eq!(px_of(&src), Some(shown), "{src}");
+        }
+        // read only through a blur: still counted; a blur of masked text is not
+        assert_eq!(
+            px_of(&format!("base = rgb(blur({t}, r=0.01))")),
+            Some(shown)
+        );
+        assert_eq!(
+            px_of(&format!("base = rgb(blur({t} * {none}, r=0.01))")),
+            None
+        );
     }
 
     #[test]

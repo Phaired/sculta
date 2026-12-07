@@ -1856,6 +1856,27 @@ mod tests {
     }
 
     #[test]
+    fn bake_ignores_text_masked_out_of_every_cell() {
+        // labels drawn only on long faces (aspect >= 10): a cube shows none, so its tiny text
+        // neither warns nor raises the size (the C-profile ends of a label rail)
+        let masked = "size 256\nbase = rgb(text(\"AB\", size=0.02) * step(10, aspect))";
+        let rep = bake_auto(&textured(make_box(0.1, 0.1, 0.1, 1), tex(masked)));
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        assert!(!rep.lines[0].contains("text "), "{}", rep.lines[0]);
+        // the same text shown on every face still warns at a forced size
+        let shown = masked.replace("step(10, aspect)", "step(0.5, aspect)");
+        let rep = bake_auto(&textured(
+            make_box(0.1, 0.1, 0.1, 1),
+            TexRef {
+                size: 256,
+                ..tex(&shown)
+            },
+        ));
+        assert!(rep.lines[0].contains("text 5 px"), "{}", rep.lines[0]);
+        assert_eq!(rep.warnings.len(), 1, "{:?}", rep.warnings);
+    }
+
+    #[test]
     fn bake_auto_size_follows_the_physical_size() {
         // non-tile texture: 1 px/mm of the largest face, at least 256 px; tiles keep their size
         let line = |w: f64, src: &str| {
