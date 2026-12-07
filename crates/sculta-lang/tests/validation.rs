@@ -117,7 +117,7 @@ fn pipe_valid_deform_argument_forms_still_shape_the_part() {
 fn pipe_rejects_a_second_expression_on_the_same_line() {
     for (src, tok) in [
         ("x = 5 [2]", "'['"),
-        ("def p(a) = (a, 0, 1)\nz = p(30)[2]", "'['"),
+        ("def p(a) = (a, 0, 1)\nz = p(30) [2]", "'['"),
         ("a = box(1,1,1) box(2,2,2)", "identifier 'box'"),
         ("box(1,1,1) sphere(1)", "identifier 'sphere'"),
     ] {
@@ -125,8 +125,12 @@ fn pipe_rejects_a_second_expression_on_the_same_line() {
         assert!(e.contains("unexpected") && e.contains(tok) && e.contains("end of statement"), "{src:?} -> {e}");
         assert!(e.lines().count() == 1, "one-line message expected: {e}");
     }
-    let e = pipe_err("a = box(1,1,1)\nz = (1, 2, 3)[2]");
+    let e = pipe_err("a = box(1,1,1)\nz = (1, 2, 3) [2]");
     assert!(e.starts_with("line 2:"), "{e}");
+    // stuck to its value, `[i]` indexes it
+    let mut s = Scene::new();
+    eval_script(&mut s, Dialect::Pipe, "def p(a) = (a, 0, 1)\nz = box(p(3)[0], (1, 2, 3)[1], 1)").unwrap();
+    assert_eq!(s.get_part("z").unwrap().aabb().size().x, 3.0);
 
     // A newline or ';' still separates statements, and a rejected line rolls back.
     let mut s = Scene::new();

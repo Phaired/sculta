@@ -151,3 +151,53 @@ fn limits_and_errors() {
     let many = format!("xs = [1 for a in [1]{}]", " if 1".repeat(5000));
     assert!(err(&many).contains("clauses"));
 }
+
+#[test]
+fn macro_as_pipe_step() {
+    let s = run(
+        r#"
+def lift(m, d=1) = m | move(0, 0, d)
+def grid(m, n) = m | add([m | move(2 * i, 0, 0) for i in range(1, n)])
+p = box(1, 1, 1) | lift(2) | lift(d=3) | grid(3)
+"#,
+    );
+    let Ok(m) = s.get_part("p") else { panic!("missing p") };
+    let bb = m.aabb();
+    assert!(close(bb.min.z, 4.5), "{bb:?}");
+    assert!(close(bb.size().x, 5.0), "{bb:?}");
+}
+
+#[test]
+fn modulo_floor_and_friends() {
+    // % follows Python (sign of the divisor): -7 % 3 == 2; 7.5 % 2 == 1.5
+    let s = run("p = box(-7 % 3, 7.5 % 2 + 0.5, 1 + 10 % 4 * 2)");
+    assert_eq!(size(&s, "p"), (2.0, 2.0, 5.0));
+    // * / % share one precedence level, left to right
+    let s = run("p = box(7 % 4 * 2, 2 * 7 % 4, 1)");
+    assert_eq!(size(&s, "p"), (6.0, 2.0, 1.0));
+    let s = run("p = box(floor(2.7), ceil(2.1), round(2.5))");
+    assert_eq!(size(&s, "p"), (2.0, 3.0, 3.0));
+    let s = run("p = box(floor(-0.5) + 2, min(4, 2, 9), max([1, 7, 3]))");
+    assert_eq!(size(&s, "p"), (1.0, 2.0, 7.0));
+    // grid row/column from a flat index
+    let s = run("p = add([box(1, 1, 1) | move(2 * (i % 3), 2 * floor(i / 3), 0) for i in range(6)])");
+    assert_eq!(size(&s, "p"), (5.0, 3.0, 1.0));
+    assert!(err("p = box(1 % 0, 1, 1)").contains("by zero"));
+    assert!(err("p = box(min([]), 1, 1)").contains("empty"));
+}
+
+#[test]
+fn list_helpers() {
+    let s = run("xs = concat([1, 2], [3], [])\np = box(len(xs), xs[-1], len(\"abcd\"))");
+    assert_eq!(size(&s, "p"), (3.0, 3.0, 4.0));
+    assert!(err("p = box(len([1] + [2]), 1, 1)").contains("concat"));
+    assert!(err("xs = concat([1], 2)").contains("must be a list"));
+}
+
+#[test]
+fn user_defs_shadow_the_new_helpers() {
+    let s = run("def len(x) = 2\np = box(floor(1.2) + 4, len([1, 2, 3]), 1)");
+    assert_eq!(size(&s, "p"), (5.0, 2.0, 1.0));
+    // floor is an upstream built-in: it cannot be redefined
+    assert!(err("def floor(x) = 5").contains("built-in"));
+}

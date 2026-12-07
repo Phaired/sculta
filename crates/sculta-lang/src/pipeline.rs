@@ -30,6 +30,8 @@ enum Tok {
     LParen,
     RParen,
     LBracket,
+    /// `[` right after a value (`xs[i]`, `f(x)[0]`): an index, not a new list.
+    Index,
     RBracket,
     Comma,
     Eq,
@@ -51,7 +53,7 @@ impl Tok {
             Tok::Str(s) => format!("string \"{s}\""),
             Tok::LParen => "'('".into(),
             Tok::RParen => "')'".into(),
-            Tok::LBracket => "'['".into(),
+            Tok::LBracket | Tok::Index => "'['".into(),
             Tok::RBracket => "']'".into(),
             Tok::Comma => "','".into(),
             Tok::Eq => "'='".into(),
@@ -121,7 +123,13 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
         match c {
             '(' => { depth += 1; out.push((Tok::LParen, line)); i += 1; }
             ')' => { depth -= 1; out.push((Tok::RParen, line)); i += 1; }
-            '[' => { depth += 1; out.push((Tok::LBracket, line)); i += 1; }
+            '[' => {
+                depth += 1;
+                // stuck to a value it indexes it; after a space it starts a new expression
+                let tight = i > 0 && (chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | ')' | ']' | '"'));
+                out.push((if tight { Tok::Index } else { Tok::LBracket }, line));
+                i += 1;
+            }
             ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
@@ -1043,7 +1051,7 @@ impl<'a> Parser<'a> {
                     match self.peek() {
                         Tok::LParen => p_depth += 1,
                         Tok::RParen => p_depth = p_depth.saturating_sub(1),
-                        Tok::LBracket => b_depth += 1,
+                        Tok::LBracket | Tok::Index => b_depth += 1,
                         Tok::RBracket => b_depth = b_depth.saturating_sub(1),
                         _ => {}
                     }
@@ -1089,7 +1097,7 @@ impl<'a> Parser<'a> {
                     }
                     p_depth -= 1;
                 }
-                Tok::LBracket => b_depth += 1,
+                Tok::LBracket | Tok::Index => b_depth += 1,
                 Tok::RBracket => {
                     if b_depth == 0 {
                         return Err(format!("line {}: unmatched ']' in macro '{macro_name}'", self.line()));
@@ -1141,6 +1149,13 @@ impl<'a> Parser<'a> {
                     Tok::Ident(s) => s,
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
+                if let Some(mdef) = self.macros.get(&op_name).cloned() {
+                    // `m | f(a, b)` calls the macro as `f(m, a, b)`.
+                    let (mut pos_args, kw_args) = self.parse_call_args()?;
+                    pos_args.insert(0, cur);
+                    cur = self.eval_macro_call(&op_name, mdef, pos_args, kw_args, line)?;
+                    continue;
+                }
                 let is_bool = is_boolean_op(&op_name);
                 if is_inplace_refinement_op(&op_name) {
                     used_refine_op = true;
@@ -1180,6 +1195,9 @@ impl<'a> Parser<'a> {
             let op = self.bump();
             let rhs = self.parse_mul()?;
             let ctx = format!("line {line}: arithmetic");
+            if matches!((&lhs, &rhs, &op), (Val::List(_), Val::List(_), Tok::Plus)) {
+                return Err(format!("{ctx}: '+' does not join lists; use concat(a, b)"));
+            }
             let a = lhs.as_num(&ctx)?;
             let b = rhs.as_num(&ctx)?;
             let r = if op == Tok::Plus { a + b } else { a - b };
@@ -1227,7 +1245,7 @@ impl<'a> Parser<'a> {
     /// `atom[i][j]...`: whole-number indexing into lists/tuples (and strings); negative counts from the end.
     fn parse_postfix(&mut self) -> Result<Val, String> {
         let mut v = self.parse_atom()?;
-        while matches!(self.peek(), Tok::LBracket) {
+        while matches!(self.peek(), Tok::Index) {
             let line = self.line();
             self.bump();
             let ctx = format!("line {line}: index");
@@ -1367,7 +1385,7 @@ impl<'a> Parser<'a> {
                 Tok::Eof => return None,
                 Tok::LParen => p_depth += 1,
                 Tok::RParen => p_depth = p_depth.saturating_sub(1),
-                Tok::LBracket => b_depth += 1,
+                Tok::LBracket | Tok::Index => b_depth += 1,
                 Tok::RBracket => {
                     if b_depth == 0 && p_depth == 0 {
                         return None;
@@ -1430,7 +1448,7 @@ impl<'a> Parser<'a> {
         let close = loop {
             match self.toks.get(k).map(|t| &t.0) {
                 None | Some(Tok::Eof) => return Err(format!("{ctx}: missing ']'")),
-                Some(Tok::LParen | Tok::LBracket) => depth += 1,
+                Some(Tok::LParen | Tok::LBracket | Tok::Index) => depth += 1,
                 Some(Tok::RParen) => depth = depth.saturating_sub(1),
                 Some(Tok::RBracket) => {
                     if depth == 0 {
@@ -1835,6 +1853,37 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Num(check_finite(y.atan2(x), "atan2")?));
             }
             "abs" => return Ok(Val::Num(get_num(0, "x", None)?.abs())),
+            // `min(xs)` / `max(xs)` over one list (several numbers: the upstream form below)
+            "min" | "max" if kw.is_empty() && matches!(pos.as_slice(), [Val::List(_)]) => {
+                let Some(Val::List(items)) = pos.first() else { unreachable!() };
+                let mut best: Option<f64> = None;
+                for v in items {
+                    let x = v.as_num(&ctx)?;
+                    best = Some(match best {
+                        None => x,
+                        Some(b) if name == "min" => b.min(x),
+                        Some(b) => b.max(x),
+                    });
+                }
+                return best.map(Val::Num).ok_or(format!("{ctx}: empty list"));
+            }
+            "len" if kw.is_empty() && pos.len() == 1 => {
+                return match &pos[0] {
+                    Val::List(xs) => Ok(Val::Num(xs.len() as f64)),
+                    Val::Str(s) => Ok(Val::Num(s.chars().count() as f64)),
+                    _ => Err(format!("{ctx}: expected a list or string")),
+                };
+            }
+            "concat" if kw.is_empty() => {
+                let mut out = Vec::new();
+                for v in pos {
+                    match v {
+                        Val::List(xs) => out.extend(xs),
+                        _ => return Err(format!("{ctx}: every argument must be a list")),
+                    }
+                }
+                return Ok(Val::List(out));
+            }
             "str" => {
                 let v = kw.get("x").or_else(|| pos.first()).ok_or(format!("{ctx}: missing argument 'x'"))?;
                 return Ok(Val::Str(match v {
