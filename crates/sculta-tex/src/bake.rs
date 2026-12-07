@@ -2154,6 +2154,23 @@ mod tests {
     }
 
     #[test]
+    fn bake_per_instance_equal_values_share_a_cell() {
+        // values red, green, red (+ an equal number and a constant param): 2 cells, not 3
+        let mut t = per_tints();
+        t.per[0].1[2] = TexVal::Str("#ff0000".into());
+        t.per.push(("k".into(), vec![TexVal::Num(1.0)]));
+        t.src = "size 64\nparam teinte = #ffffff\nparam k = 0\nbase = teinte*k".into();
+        let (g, rep) = bake(&textured(three_boxes(true), t));
+        assert!(
+            rep.lines[0].contains("3 instances, 2 variants"),
+            "{}",
+            rep.lines[0]
+        );
+        let (a, c) = (tint_at(&g, 0.0), tint_at(&g, 2.0));
+        assert!(a[0] > 0.8 && c[0] > 0.8, "{a:?} {c:?}");
+    }
+
+    #[test]
     fn bake_untagged_components_follow_order() {
         // No ids: connected components, default order = x ascending; order "-x" reverses.
         let (g, _) = bake(&textured(three_boxes(false), per_tints()));
