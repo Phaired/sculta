@@ -564,6 +564,12 @@ fn main() {
             let tex_root = scene.fs_import_root.clone();
             #[cfg(feature = "tex")]
             let tex_fs = tex::Fs { allow: allow_fs_import, root: tex_root.as_deref() };
+            #[cfg(feature = "tex")]
+            if textured && allow_fs_import && tex_root.is_none() && (out_path.is_some() || render_path.is_some()) {
+                if let Err(e) = tex::check_sources(&scene, &tex_dir) {
+                    fail_output(format!("tex: {e}"));
+                }
+            }
             if let Some(ref out) = out_path {
                 #[cfg(feature = "tex")]
                 let is_glb = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));

@@ -231,7 +231,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "tex" | "texture" | "textures" => Ok(
             "Sculta-Pipe // Procedural textures (.ftex; baked into GLB by `tex` builds, UVs automatic):\n\
-             - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path, or inline source if it contains `=` (lines split by `;` or `\\n`). tile: length of one tile in script units (units() first).\n\
+             - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path (relative to the script's dir; MCP: server cwd), or inline source if it contains `=` (lines split by `;` or `\\n`). tile: length of one tile in script units (units() first).\n\
              - `mat(\"name\")` alone reuses the last mat of that name (tex=, params...); warns if undefined or redefined differently.\n\
              - No `tile` header: image on each instance's main face and faces shaped like it (slab top+bottom), other faces plain `edge=\"#hex\"` (default: border average); `layout=\"all\"|\"top,sides\"`; .ftex reading `face` = all faces.\n\
              - Other kwargs set .ftex params: number/string (\"#rrggbb\", text)/literal (r,g,b) = constant; [list] = per instance ((r,g,b) items = colors): `tint=[\"#111\",\"#b00\"], label=[0,32,15]`. `color=(r,g,b)` or `[(r,g,b), ...]` (per instance) = .ftex input `color` (warns if unused). Not params: r m a faces tag.\n\

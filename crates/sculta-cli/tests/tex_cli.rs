@@ -243,6 +243,20 @@ fn failed_bake_leaves_no_glb_behind() {
     assert!(!dir.join("bad.glb").exists(), "the unbaked GLB must not stay on disk");
 }
 
+#[cfg(feature = "tex")]
+#[test]
+fn missing_ftex_error_names_given_and_resolved_paths() {
+    let dir = tmp("missing_ftex");
+    std::fs::create_dir_all(dir.join("sub")).expect("sub dir");
+    std::fs::write(dir.join("sub/s.sculta"), r#"p = box(1, 1, 1) | mat("m", tex="tex/wood.ftex")"#).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "s.glb", "sub/s.sculta"]);
+    assert!(!ok, "{err}");
+    let resolved = Path::new("sub").join("tex/wood.ftex");
+    assert!(err.contains("tex=\"tex/wood.ftex\": file not found at '") && err.contains(&resolved.display().to_string()), "{err}");
+    assert!(err.contains("relative to the script's directory"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn help_starts_with_the_title() {
     let (ok, out, _) = sculta(&std::env::temp_dir(), &["--help"]);

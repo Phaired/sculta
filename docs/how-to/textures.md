@@ -23,7 +23,8 @@ felt  = box(900, 500, 3) | mat("felt", tex="size 512 tile\nbase = rgb(0.05,0.35,
 sculta eval --strict --out scene.glb --render scene.png --scene script.sculta
 ```
 
-- `tex=` is a path to a `.ftex` (relative to the script's directory, or the cwd for stdin) or an inline source. A string containing `=` is inline; `\n` or `;` separate lines.
+- `tex=` is a path to a `.ftex` (relative to the script's directory, or the cwd for stdin) or an inline source. A string containing `=` is inline; `\n` or `;` separate lines. Run from `~/proj`, `sculta eval --out a.glb models/a.sculta` reads `tex="wood.ftex"` from `~/proj/models/wood.ftex`; a missing file fails before the bake with both paths: `tex="wood.ftex": file not found at 'models/wood.ftex'`. MCP resolves against the server's cwd.
+- `mat("oak")` with only a name (or `faces=`) reuses the last `mat("oak", ...)` of the script, `tex=` and params included: define a textured material once and assign it by name. An undefined name warns and stays default grey.
 - `tile=` is the length of one texture tile in **script units** (after `units()`), default 0.5 m. Only for `.ftex` with the `tile` header. A `.ftex` without `tile` (labels, decals, a betting layout) fills the main face of each instance, see [Where a non-tile image goes](#where-a-non-tile-image-goes).
 - `seed=` (default 1), `variants=` (seed variants spread over instances), `size=` (px, 16..8192, overrides the `.ftex` header), `order=` (see below).
 - UVs are automatic: metric, never mirrored; vertical faces are upright (`v` up). Horizontal faces use their own frame, which turns with the part: copy `k` of `radial(n)` (or any copy rotated about Z) shows the texture turned by its angle, so one upright design on copy 0 reads radially on every copy, with no per-copy `rot` list. Explicit `unwrap()` UVs are kept.

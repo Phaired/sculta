@@ -13,6 +13,25 @@ fn opts(fs: Fs) -> sculta_tex::BakeOpts {
     sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default() }
 }
 
+/// Every `.ftex` file named by a `mat(tex=)` must exist, `base_dir` being the script's directory
+/// (cwd for stdin): the error gives the path as written and the one looked for.
+pub fn check_sources(scene: &Scene, base_dir: &Path) -> Result<(), String> {
+    for t in scene.materials().filter_map(|m| m.tex.as_deref()) {
+        if t.src.contains('=') || !t.src.to_ascii_lowercase().ends_with(".ftex") {
+            continue;
+        }
+        let path = base_dir.join(&t.src);
+        if !path.is_file() {
+            return Err(format!(
+                "tex=\"{}\": file not found at '{}' (.ftex paths are relative to the script's directory, the current one for stdin)",
+                t.src,
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Bakes the textured materials of the GLB at `path` in place. `Ok(None)` when it has none.
 pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>, String> {
     let glb = std::fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
