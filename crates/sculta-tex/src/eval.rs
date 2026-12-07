@@ -1526,10 +1526,47 @@ impl Cx {
     }
 
     fn is_str(&self, e: &Expr) -> bool {
+        self.is_str_d(e, 0)
+    }
+
+    /// `e` is a string: literal, string variable, `sel` with a string choice, or a call of a
+    /// def whose body is one (a parameter counting as a string when its argument is).
+    fn is_str_d(&self, e: &Expr, depth: usize) -> bool {
         match e {
             Expr::Str(_) => true,
             Expr::Var(v) => self.strs.contains_key(v),
-            Expr::Call(f, pos, _) => f == "sel" && pos.iter().skip(1).any(|a| self.is_str(a)),
+            Expr::Call(f, pos, _) if f == "sel" => {
+                pos.iter().skip(1).any(|a| self.is_str_d(a, depth))
+            }
+            Expr::Call(f, pos, named) if depth < MAX_DEF_NESTING => {
+                let Some(d) = self.defs.get(f) else {
+                    return false;
+                };
+                let arg_str = |p: &str| {
+                    let i = d.params.iter().position(|q| q.0 == p);
+                    let a = i.and_then(|i| {
+                        pos.get(i)
+                            .or_else(|| named.iter().find(|n| n.0 == p).map(|n| &n.1))
+                            .or(d.params[i].1.as_ref())
+                    });
+                    a.is_some_and(|a| self.is_str_d(a, depth + 1))
+                };
+                fn body_str(
+                    cx: &Cx,
+                    b: &Expr,
+                    arg_str: &dyn Fn(&str) -> bool,
+                    depth: usize,
+                ) -> bool {
+                    match b {
+                        Expr::Var(v) if arg_str(v) => true,
+                        Expr::Call(f, pos, _) if f == "sel" => {
+                            pos.iter().skip(1).any(|a| body_str(cx, a, arg_str, depth))
+                        }
+                        _ => cx.is_str_d(b, depth + 1),
+                    }
+                }
+                body_str(self, &d.body, &arg_str, depth)
+            }
             _ => false,
         }
     }
@@ -1540,6 +1577,12 @@ impl Cx {
         match e {
             Expr::Str(s) => Ok(Some(StrV::One(s.clone()))),
             Expr::Var(v) => Ok(self.strs.get(v).cloned()),
+            Expr::Call(f, pos, named) if f != "sel" && self.is_str(e) => {
+                let Some(d) = self.defs.get(f).cloned() else {
+                    return Ok(None);
+                };
+                self.call_def_with(&d, pos, named, |cx, b| cx.str_val(b))
+            }
             Expr::Call(f, pos, named) if f == "sel" && named.is_empty() && self.is_str(e) => {
                 let mut opts = vec![];
                 for a in &pos[1..] {
@@ -1612,6 +1655,17 @@ impl Cx {
 
     /// Call of a user function: arguments bound, then the body compiled in place.
     fn call_def(&mut self, d: &Def, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        self.call_def_with(d, pos, named, |cx, b| cx.expr(b))
+    }
+
+    /// Binds the arguments of `d`, then compiles its body with `body`.
+    fn call_def_with<T>(
+        &mut self,
+        d: &Def,
+        pos: &[Expr],
+        named: &[(String, Expr)],
+        body: impl FnOnce(&mut Self, &Expr) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let name = &d.name;
         if self.stack.iter().any(|n| n == name) {
             return self.e(format!("def {name}: recursion is not allowed"));
@@ -1665,7 +1719,7 @@ impl Cx {
         }
         let r = r.and_then(|_| {
             self.line = d.line;
-            self.expr(&d.body)
+            body(self, &d.body)
         });
         self.line = line;
         self.stack.pop();
@@ -2970,5 +3024,39 @@ mod tests {
         // atan2: quarter turn
         let img = gray("base = rgb(atan2(uv.y - 0.5, uv.x - 0.5)/3.14159265)", 64);
         assert!((px(&img, 0.5, 0.9)[0] - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn def_returns_text() {
+        let same = |a: &str, b: &str| {
+            let (x, y) = (gray(a, 48), gray(b, 48));
+            assert!(x.base == y.base, "{a}\n  differs from\n{b}");
+            assert!(x.base.iter().any(|p| p[0] > 0.5), "{a}: no ink");
+        };
+        let syms = "def sym(i) = sel(i, \"BAR\", \"7\", \"BELL\")\n";
+        // constant index, per-pixel index, through a variable, a string argument passed through
+        same(
+            &format!("{syms}base = rgb(text(sym(1), size=0.5))"),
+            "base = rgb(text(\"7\", size=0.5))",
+        );
+        same(
+            &format!("{syms}k = floor(uv.x*3)\nbase = rgb(text(sym(k), at=vec(0.5,0.5), size=0.2))"),
+            "k = floor(uv.x*3)\nbase = rgb(text(sel(k, \"BAR\", \"7\", \"BELL\"), at=vec(0.5,0.5), size=0.2))",
+        );
+        same(
+            &format!("{syms}s = sym(2)\nbase = rgb(text(s, size=0.3))"),
+            "base = rgb(text(\"BELL\", size=0.3))",
+        );
+        same(
+            "def lbl(s, n=\"9\") = sel(n, s, \"X\")\nbase = rgb(text(lbl(\"AB\", 0), size=0.3))",
+            "base = rgb(text(\"AB\", size=0.3))",
+        );
+        same(
+            &format!("{syms}base = rgb(max(k, 0..3, text(sym(k), at=vec(0.2+0.3*k, 0.5), size=0.1)))"),
+            "base = rgb(max(k, 0..3, text(sel(k, \"BAR\", \"7\", \"BELL\"), at=vec(0.2+0.3*k, 0.5), size=0.1)))",
+        );
+        // a string used as a number: clear error
+        let e = fails(&format!("{syms}base = rgb(sym(1))"));
+        assert!(e.contains("line 2"), "{e}");
     }
 }
