@@ -1,0 +1,20 @@
+[package]
+name = "sculta-tex"
+description = "Opt-in procedural textures for Sculta: .ftex language, GLB baking, textured preview"
+version.workspace = true
+# Ported from forma-tex (edition 2024, let-chains): building this crate needs Rust >= 1.88, and
+# loading the workspace needs a cargo that knows edition 2024 (>= 1.85).
+edition = "2024"
+rust-version = "1.88"
+license.workspace = true
+
+[dependencies]
+sculta-core = { path = "../sculta-core" }
+serde_json = "1.0"
+rayon = "1.10"
+png = "0.18"
+jpeg-encoder = "0.7"
+jpeg-decoder = "0.3"
+
+[lints]
+workspace = true

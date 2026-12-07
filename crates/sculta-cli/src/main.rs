@@ -19,6 +19,9 @@ use std::process;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn print_help() {
+    if cfg!(feature = "tex") {
+        println!("TEXTURES (feature \"tex\"): sculta tex <file.ftex> [--seeds 1..4] [--out DIR] [--size N] [--set k=v] [--check] | sculta tex --spec\n");
+    }
     println!(
         "sculta {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
@@ -28,7 +31,7 @@ fn print_help() {
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n\
+           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene|tex] [--gbnf]\n\
            sculta version | --version | -V\n\
            sculta --help\n\
          \n\
@@ -49,7 +52,7 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            sculta eval --scene --out scene.glb --render preview.png scene.sculta\n\
-           sculta spec --topic deform     # also: curves, uv, remesh, scene\n\
+           sculta spec --topic deform     # also: curves, uv, remesh, scene, tex\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
@@ -57,6 +60,14 @@ fn print_help() {
            2  Invalid CLI usage or flag\n\
            3  Strict manifold/invariant check failed"
     );
+}
+
+#[cfg(feature = "tex")]
+mod tex;
+
+/// True when a part of the scene has a `mat(tex=...)` material.
+fn scene_has_tex(scene: &Scene) -> bool {
+    scene.part_names().iter().any(|n| scene.get_part(n).is_ok_and(|m| m.materials.iter().any(|m| m.tex.is_some())))
 }
 
 fn main() {
@@ -91,7 +102,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene)");
+                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene|tex)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -231,6 +242,8 @@ fn main() {
             }
             return;
         }
+        #[cfg(feature = "tex")]
+        "tex" => process::exit(tex::subcommand(&args[1..])),
         "eval" | "lint" | "render" | "draw" => {}
         other => {
             eprintln!("ERR: unknown subcommand '{other}'. Run `sculta --help`.");
@@ -457,8 +470,19 @@ fn main() {
         scene.unit = u;
     }
 
+    // Directory of the script: `.ftex` paths of `mat(tex=...)` are relative to it.
+    #[cfg(feature = "tex")]
+    let tex_dir: PathBuf = match in_file.as_deref() {
+        None | Some("-") => PathBuf::from("."),
+        Some(p) => std::path::Path::new(p).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).to_path_buf(),
+    };
+
     match eval_script_typed(&mut scene, dialect, &src) {
         Ok(obs) => {
+            let textured = scene_has_tex(&scene);
+            if textured && !cfg!(feature = "tex") {
+                eprintln!("tex= ignored: built without feature \"tex\"");
+            }
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = out_path.is_some() || render_path.is_some() || draw_path.is_some();
             if !export_scene && wrote_any && total_objs > 1 {
@@ -492,6 +516,20 @@ fn main() {
                     }
                 } else if let Err(e) = scene.export(out, None) {
                     fail_output(format!("export failed: {e}"));
+                }
+                #[cfg(feature = "tex")]
+                if textured && out.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) {
+                    match tex::bake_file(out, &tex_dir, allow_fs_import) {
+                        Ok(Some(line)) => eprintln!("{line}"),
+                        Ok(None) => {}
+                        Err(e) => fail_output(format!("tex: {e}")),
+                    }
+                }
+            }
+            #[cfg(feature = "tex")]
+            if let Some(png) = render_path.take_if(|_| textured) {
+                if let Err(e) = tex::render(&scene, export_scene, &png, render_size, &render_view, &tex_dir, allow_fs_import) {
+                    fail_output(format!("render failed: tex: {e}"));
                 }
             }
             if let Some(ref png) = render_path {

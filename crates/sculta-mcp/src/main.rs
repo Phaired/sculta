@@ -191,7 +191,62 @@ fn collect_export_paths(args: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// True when a part of the scene has a `mat(tex=...)` material.
+fn scene_has_tex(scene: &Scene) -> bool {
+    scene.part_names().iter().any(|n| scene.get_part(n).is_ok_and(|m| m.materials.iter().any(|m| m.tex.is_some())))
+}
+
+/// Feature `tex`: textured PNG preview (GLB export baked in memory, sources relative to the cwd).
+#[cfg(feature = "tex")]
+fn tex_render(scene: &mut Scene, p: &str, part: Option<&str>, is_scene: bool, size: usize, view: &str) -> Result<(String, Option<Vec<u8>>), String> {
+    let t0 = Instant::now();
+    let glb = if is_scene { scene.export_scene_glb_bytes(true) } else { scene.export_part_glb_bytes(part) }.map_err(|e| format!("ERR: {e}"))?;
+    let opts = sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, max_size: 1024, ..sculta_tex::BakeOpts::default() };
+    let bytes = sculta_tex::bake_glb(&glb, std::path::Path::new("."), &opts)
+        .and_then(|(baked, _)| sculta_tex::preview_view_png(&baked, size as u32, view))
+        .map_err(|e| format!("ERR: tex: {e}"))?;
+    std::fs::write(p, &bytes).map_err(|e| format!("ERR: {e}"))?;
+    scene.mark_rendered();
+    Ok((format!("OK rendered {size}x{size} textured {view} preview '{p}' [{:.2}ms]", t0.elapsed().as_secs_f64() * 1000.0), Some(bytes)))
+}
+
+/// [`export_single_path_flat`] plus procedural textures: with feature `tex`, GLB outputs are baked
+/// in place and PNG previews are textured (without it the caller adds one warning per call).
 fn export_single_path(
+    scene: &mut Scene,
+    p: &str,
+    part: Option<&str>,
+    is_scene: bool,
+    size: usize,
+    view: &str,
+) -> Result<(String, Option<Vec<u8>>), String> {
+    let ext = PathBuf::from(p).extension().and_then(|s| s.to_str()).map(str::to_lowercase).unwrap_or_default();
+    if !matches!(ext.as_str(), "glb" | "png") || !scene_has_tex(scene) {
+        return export_single_path_flat(scene, p, part, is_scene, size, view);
+    }
+    #[cfg(feature = "tex")]
+    {
+        if ext == "png" {
+            if let Some(parent) = PathBuf::from(p).parent().filter(|dir| !dir.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
+            }
+            return tex_render(scene, p, part, is_scene, size, view);
+        }
+        let (mut msg, png) = export_single_path_flat(scene, p, part, is_scene, size, view)?;
+        let opts = sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, ..sculta_tex::BakeOpts::default() };
+        let report = std::fs::read(p)
+            .map_err(|e| e.to_string())
+            .and_then(|glb| sculta_tex::bake_glb(&glb, std::path::Path::new("."), &opts))
+            .and_then(|(baked, report)| std::fs::write(p, baked).map(|()| report).map_err(|e| e.to_string()))
+            .map_err(|e| format!("ERR: tex: {e}"))?;
+        msg.push_str(&format!("\n{}", report.summary()));
+        Ok((msg, png))
+    }
+    #[cfg(not(feature = "tex"))]
+    export_single_path_flat(scene, p, part, is_scene, size, view)
+}
+
+fn export_single_path_flat(
     scene: &mut Scene,
     p: &str,
     part: Option<&str>,
@@ -398,6 +453,9 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                     }
                 }
             }
+            if !cfg!(feature = "tex") && scene_has_tex(scene) {
+                lines.push("tex= ignored: built without feature \"tex\"".into());
+            }
             if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
                 lines.push(note);
             }
@@ -413,9 +471,13 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                spec_topic(topic)
-                    .map(ToolOk::text)
-                    .map_err(|e| format!("ERR: {e}"))
+                let text = spec_topic(topic).map_err(|e| format!("ERR: {e}"))?;
+                // Feature `tex`: the `tex` topic also carries the full .ftex language reference.
+                #[cfg(feature = "tex")]
+                if matches!(topic, "tex" | "texture" | "textures") {
+                    return Ok(ToolOk::text(format!("{text}\n\n{}", sculta_tex::SPEC)));
+                }
+                Ok(ToolOk::text(text))
             } else if args.get("lint").and_then(|v| v.as_bool()).unwrap_or(false) {
                 let rep = scene.lint(sculta_core::LintOptions::default());
                 Ok(ToolOk::text(rep.full_text()))
@@ -498,6 +560,9 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 if let Some(bytes) = maybe_png {
                     pngs.push(bytes);
                 }
+            }
+            if !cfg!(feature = "tex") && scene_has_tex(scene) {
+                messages.push("tex= ignored: built without feature \"tex\"".into());
             }
             if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
                 messages.push(note);
@@ -717,6 +782,35 @@ mod tests {
         assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
         assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
         assert_eq!(base64_encode(&[0x89, 0x50, 0x4e, 0x47]), "iVBORw==");
+    }
+
+    /// `mat(tex=...)`: baked GLB + textured PNG + .ftex spec with feature `tex`, one warning without.
+    #[test]
+    fn textured_material_outputs_follow_the_tex_feature() {
+        let dir = std::env::temp_dir().join(format!("sculta_mcp_tex_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (glb, png) = (dir.join("p.glb"), dir.join("p.png"));
+        let mut scene = Scene::new();
+        let code = r#"p = box(2, 0.2, 0.02) | mat("bois", tex="size 64 tile\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(pos*4))")"#;
+        let r = handle_tool_call(&mut scene, "eval", &json!({ "code": code, "out": [glb.to_str().unwrap(), png.to_str().unwrap()], "size": 64 }));
+        assert!(!r.is_error, "{}", r.text);
+        let bytes = std::fs::read(&glb).unwrap();
+        let n = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+        let j: Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
+        let spec = handle_tool_call(&mut scene, "inspect", &json!({ "topic": "tex" }));
+        assert!(!spec.is_error && spec.text.contains("mat(name, tex="), "{}", spec.text);
+        if cfg!(feature = "tex") {
+            assert!(r.text.contains("tex: 1 material baked") && r.text.contains("textured quad preview"), "{}", r.text);
+            assert_eq!(j["images"].as_array().map(Vec::len), Some(3));
+            assert!(!j.to_string().contains("sculta_tex") && !j.to_string().contains("_INST"));
+            assert_eq!(r.png_blocks.len(), 1);
+            assert!(spec.text.contains("# .ftex") && spec.text.contains("voronoi(p, jitter=1)"));
+        } else {
+            assert_eq!(r.text.matches("tex= ignored: built without feature \"tex\"").count(), 1, "{}", r.text);
+            assert!(j.get("images").is_none() && j.to_string().contains("sculta_tex"));
+            assert!(!spec.text.contains("# .ftex"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,0 +1,97 @@
+//! Procedural textures through the CLI: baked with feature `tex`, one warning line without.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SCRIPT: &str = r#"plank = box(2, 0.2, 0.02) | mat("bois", tex="size 64 tile\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(pos*4))")"#;
+
+fn tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sculta_tex_cli_{}_{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+fn sculta(dir: &Path, args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_sculta")).current_dir(dir).args(args).output().expect("run sculta");
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[cfg(feature = "tex")]
+fn glb_json(path: &Path) -> serde_json::Value {
+    let glb = std::fs::read(path).expect("read glb");
+    assert_eq!(&glb[0..4], b"glTF");
+    let n = u32::from_le_bytes([glb[12], glb[13], glb[14], glb[15]]) as usize;
+    serde_json::from_slice(&glb[20..20 + n]).expect("GLB JSON chunk")
+}
+
+#[cfg(feature = "tex")]
+#[test]
+fn eval_bakes_textures_into_the_glb() {
+    let dir = tmp("bake");
+    std::fs::write(dir.join("plank.sculta"), SCRIPT).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "plank.glb", "--render", "plank.png", "plank.sculta"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("tex: 1 material baked"), "{err}");
+    let j = glb_json(&dir.join("plank.glb"));
+    assert_eq!(j["images"].as_array().map(Vec::len), Some(3), "{j}");
+    let at = &j["meshes"][0]["primitives"][0]["attributes"];
+    assert!(at["TEXCOORD_0"].is_u64() && at["TANGENT"].is_u64(), "{at}");
+    assert!(at.get("_INST").is_none() && !j.to_string().contains("sculta_tex"), "{j}");
+    assert_eq!(j["samplers"][0]["wrapS"].as_u64(), Some(10497), "tileable texture repeats");
+    assert!(j["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"].is_u64());
+    let png = std::fs::read(dir.join("plank.png")).expect("textured render");
+    assert_eq!(&png[1..4], b"PNG");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "tex")]
+#[test]
+fn eval_resolves_ftex_files_and_per_instance_params() {
+    let dir = tmp("files");
+    std::fs::create_dir_all(dir.join("sub")).expect("sub dir");
+    std::fs::write(dir.join("sub/case.ftex"), "size 64\nparam teinte = #888888\nparam label = \"0\"\nbase = mix(teinte, rgb(1), text(label, size=0.5))\n").expect("write ftex");
+    std::fs::write(
+        dir.join("sub/row.sculta"),
+        "units(\"mm\")\n_seg = box(10, 10, 4)\nrow = box(40, 12, 2) | add(_seg, at=[(-12, 0, 3), (0, 0, 3), (12, 0, 3)])\n  | mat(\"case\", tex=\"case.ftex\", teinte=[\"#1a1a1a\", \"#b3121b\"], label=[0, 32, 15])\n",
+    )
+    .expect("write script");
+    // Run from another directory: the .ftex path is relative to the script.
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "row.glb", "sub/row.sculta"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("3 variants"), "one variant per (teinte, label) combination: {err}");
+    let j = glb_json(&dir.join("row.glb"));
+    assert_eq!(j["images"].as_array().map(Vec::len), Some(3));
+    // --no-fs forbids .ftex files, with a clear error and exit code 1.
+    let (ok, _, err) = sculta(&dir, &["eval", "--no-fs", "--out", "row2.glb", "sub/row.sculta"]);
+    assert!(!ok && err.contains("file access is disabled"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "tex")]
+#[test]
+fn tex_subcommand_checks_renders_and_prints_the_spec() {
+    let dir = tmp("sub");
+    std::fs::write(dir.join("a.ftex"), "size 32 tile\nparam usure = 0.5 [0..1]\nbase = rgb(0.5)*(1-usure*fbm(pos*4))\n").expect("write ftex");
+    let (ok, out, err) = sculta(&dir, &["tex", "a.ftex", "--check"]);
+    assert!(ok && out.contains("OK a.ftex") && out.contains("param usure"), "{out}{err}");
+    let (ok, out, err) = sculta(&dir, &["tex", "a.ftex", "--seeds", "1..2", "--out", "o", "--set", "usure=0.9", "--size", "16"]);
+    assert!(ok, "{out}{err}");
+    assert!(dir.join("o/s01/base.png").exists() && dir.join("o/s02/normal.png").exists() && dir.join("o/contact.png").exists());
+    std::fs::write(dir.join("bad.ftex"), "base = fmb(pos)\n").expect("write ftex");
+    let (ok, _, err) = sculta(&dir, &["tex", "bad.ftex", "--check"]);
+    assert!(!ok && err.contains("fbm"), "{err}");
+    let (ok, out, _) = sculta(&dir, &["tex", "--spec"]);
+    assert!(ok && out.contains(".ftex") && out.contains("voronoi"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(feature = "tex"))]
+#[test]
+fn eval_warns_once_without_the_feature() {
+    let dir = tmp("nofeat");
+    std::fs::write(dir.join("plank.sculta"), SCRIPT).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "plank.glb", "plank.sculta"]);
+    assert!(ok, "{err}");
+    assert_eq!(err.matches("tex= ignored: built without feature \"tex\"").count(), 1, "{err}");
+    assert!(dir.join("plank.glb").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

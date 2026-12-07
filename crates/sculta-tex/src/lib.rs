@@ -1,0 +1,387 @@
+//! sculta-tex: procedural textures for Sculta (opt-in crate, see `contribute/sculta-tex.md`).
+//!
+//! - `.ftex` language: a material in a few lines, rendered on CPU ([`build`], [`render`], [`SPEC`]);
+//! - [`bake_glb`]: bakes the `mat(tex=...)` materials of a Sculta GLB into embedded PBR images;
+//! - [`average_color`]: flat colour of a texture for formats without images (STEP, 3MF);
+//! - [`preview`]: textured software renderer (IBL, shadows, ACES);
+//! - [`check`] / [`write_textures`]: authoring helpers (`sculta tex`).
+//!
+//! Ported from the standalone forma-tex crate; the language modules keep their original
+//! (French) comments and error messages.
+pub mod bake;
+#[expect(clippy::unwrap_used, reason = "ported from forma-tex: compiler invariants")]
+pub mod eval;
+pub mod font;
+#[expect(clippy::unwrap_used, reason = "ported from forma-tex: checked invariants")]
+pub mod glb;
+pub mod noise;
+pub mod output;
+pub mod parse;
+#[expect(clippy::unwrap_used, reason = "ported from forma-tex: checked invariants")]
+pub mod preview;
+#[expect(clippy::unwrap_used, reason = "ported from forma-tex: checked invariants")]
+pub mod uvgen;
+
+use eval::{ev, Buf, Compiled, Ctx, Ty, V};
+use output::Images;
+use rayon::prelude::*;
+use std::path::Path;
+
+pub use bake::{bake_glb, BakeOpts, Report};
+pub use eval::{compile, compile_with};
+pub use parse::{parse, Error};
+pub use parse::{Param, Value};
+pub use sculta_core::{TexRef, TexVal};
+
+/// The `.ftex` language reference (compact, for LLM prompts and `sculta tex --spec`).
+pub const SPEC: &str = include_str!("../SPEC.md");
+
+/// Compiles a `.ftex` source for one seed.
+pub fn build(src: &str, seed: u32) -> Result<Compiled, Error> {
+    compile(&parse(src)?, seed)
+}
+
+/// Compiles with overridden `param` values.
+pub fn build_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
+    compile_with(&parse(src)?, seed, set)
+}
+
+fn run(
+    c: &Compiled,
+    upto: usize,
+    slots: &mut [V],
+    uv: [f32; 2],
+    px: [u32; 2],
+    res: u32,
+    blurs: &[Buf],
+) {
+    for (slot, node) in &c.stmts[..upto] {
+        let v = {
+            let cx = Ctx {
+                uv,
+                px,
+                slots,
+                blurs,
+                res,
+                tile: c.tile,
+            };
+            ev(node, &cx)
+        };
+        slots[*slot as usize] = v;
+    }
+}
+
+/// Rendu complet à la résolution `res` (passes de flou, puis passe principale suréchantillonnée).
+pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
+    let r = res as usize;
+    let mut bufs: Vec<Buf> = Vec::new();
+    for bp in &c.blurs {
+        let ch = bp.w as usize;
+        let mut data: Vec<f32> = (0..r)
+            .into_par_iter()
+            .flat_map_iter(|y| {
+                let mut slots = vec![[0.0f32; 8]; c.nslots];
+                let bufs = &bufs;
+                (0..r).flat_map(move |x| {
+                    let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
+                    run(c, bp.stmt, &mut slots, uv, [x as u32, y as u32], res, bufs);
+                    let v = ev(
+                        &bp.node,
+                        &Ctx {
+                            uv,
+                            px: [x as u32, y as u32],
+                            slots: &slots,
+                            blurs: bufs,
+                            res,
+                            tile: c.tile,
+                        },
+                    );
+                    v.into_iter().take(ch).collect::<Vec<f32>>()
+                })
+            })
+            .collect();
+        noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
+        bufs.push(Buf { res: r, ch, data });
+    }
+
+    let aa = aa.max(1);
+    let inv = 1.0 / (aa * aa) as f32;
+    let rows: Vec<Vec<[f32; 7]>> = (0..r)
+        .into_par_iter()
+        .map(|y| {
+            let mut slots = vec![[0.0f32; 8]; c.nslots];
+            let mut out = Vec::with_capacity(r);
+            for x in 0..r {
+                let mut acc = [0.0f32; 7];
+                for sy in 0..aa {
+                    for sx in 0..aa {
+                        let uv = [
+                            (x as f32 + (sx as f32 + 0.5) / aa as f32) / res as f32,
+                            (y as f32 + (sy as f32 + 0.5) / aa as f32) / res as f32,
+                        ];
+                        run(
+                            c,
+                            c.stmts.len(),
+                            &mut slots,
+                            uv,
+                            [x as u32, y as u32],
+                            res,
+                            &bufs,
+                        );
+                        let b = slots[c.base.0 as usize];
+                        let (br, bg, bb) = if c.base.1 == Ty::F {
+                            (b[0], b[0], b[0])
+                        } else {
+                            (b[0], b[1], b[2])
+                        };
+                        let g =
+                            |s: Option<u16>, d: f32| s.map(|s| slots[s as usize][0]).unwrap_or(d);
+                        let vals = [
+                            br,
+                            bg,
+                            bb,
+                            g(c.rough, 0.5),
+                            g(c.metal, 0.0),
+                            g(c.height, 0.5),
+                            g(c.alpha, 1.0),
+                        ];
+                        for k in 0..7 {
+                            acc[k] += vals[k];
+                        }
+                    }
+                }
+                for a in &mut acc {
+                    *a = if a.is_finite() { *a * inv } else { 0.0 };
+                }
+                out.push(acc);
+            }
+            out
+        })
+        .collect();
+    let px: Vec<[f32; 7]> = rows.into_iter().flatten().collect();
+    Images {
+        res,
+        base: px.iter().map(|p| [p[0], p[1], p[2]]).collect(),
+        alpha: c.alpha.map(|_| px.iter().map(|p| p[6]).collect()),
+        rough: px.iter().map(|p| p[3]).collect(),
+        metal: px.iter().map(|p| p[4]).collect(),
+        height: px.iter().map(|p| p[5]).collect(),
+        tile: c.tile,
+        bump: c.bump,
+    }
+}
+
+/// What [`check`] reports about a `.ftex` source.
+#[derive(Clone, Debug)]
+pub struct Info {
+    pub statements: usize,
+    pub size: u32,
+    pub tile: bool,
+    pub aa: u32,
+    /// `(name, kind: "num"|"color"|"str", default as text)` of each `param`.
+    pub params: Vec<(String, &'static str, String)>,
+}
+
+impl std::fmt::Display for Info {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} statements, size {}{}, aa {}", self.statements, self.size, if self.tile { " tile" } else { "" }, self.aa)?;
+        for (n, k, d) in &self.params {
+            write!(f, "\n  param {n} ({k}) = {d}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Compiles without rendering; errors carry the line number and a fix hint.
+pub fn check(src: &str) -> Result<Info, String> {
+    check_with(src, 1, &[])
+}
+
+/// [`check`] for a given seed and param overrides.
+pub fn check_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Info, String> {
+    let prog = parse(src).map_err(|e| e.to_string())?;
+    let c = compile_with(&prog, seed, set).map_err(|e| e.to_string())?;
+    Ok(Info {
+        statements: c.stmts.len(),
+        size: c.size,
+        tile: c.tile,
+        aa: c.aa,
+        params: prog.params.iter().map(|q| (q.name.clone(), q.def.kind(), q.def.text())).collect(),
+    })
+}
+
+/// Renders the seeds of a `.ftex` source to `<out>/sNN/{base,orm,normal}.png` plus a lit
+/// `<out>/contact.png` sheet (`size` 0 = the `.ftex` header). Returns one log line per file set.
+pub fn write_textures(src: &str, seeds: &[u32], set: &[(String, Value)], size: u32, out: &Path) -> Result<Vec<String>, String> {
+    let mut lines = vec![];
+    let mut done = vec![];
+    for &s in seeds {
+        let t = std::time::Instant::now();
+        let c = build_with(src, s, set).map_err(|e| e.to_string())?;
+        let res = if size > 0 { size.clamp(16, 8192) } else { c.size };
+        let img = render(&c, res, c.aa);
+        let nrm = output::normals(&img);
+        let dir = out.join(format!("s{s:02}"));
+        output::write_maps(&img, &nrm, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        lines.push(format!("seed {s}: {res}px in {:.2} s -> {}", t.elapsed().as_secs_f32(), dir.display()));
+        done.push((s, img, nrm));
+    }
+    let items: Vec<(u32, &Images, &[[f32; 3]])> = done.iter().map(|(s, i, n)| (*s, i, n.as_slice())).collect();
+    let cs = out.join("contact.png");
+    output::contact_sheet(&items, &cs).map_err(|e| format!("{}: {e}", cs.display()))?;
+    lines.push(format!("contact sheet: {}", cs.display()));
+    Ok(lines)
+}
+
+/// Mean colour `[r, g, b, 1]` (display sRGB, averaged in linear light) of a texture rendered at
+/// 64 px with its seed, constant params and first per-instance values: the flat colour to use
+/// where images cannot be exported (STEP, 3MF).
+pub fn average_color(tex: &TexRef, base_dir: &Path) -> Result<[f32; 4], String> {
+    let src = bake::load_source(tex, base_dir, true)?;
+    let mut set = bake::tex_set(tex);
+    for (k, l) in &tex.per {
+        if let Some(v) = l.first() {
+            set.push((k.clone(), match v {
+                TexVal::Num(x) => Value::Num(*x as f32),
+                TexVal::Str(s) => Value::Str(s.clone()),
+            }));
+        }
+    }
+    let c = build_with(&src, tex.seed, &set).map_err(|e| e.to_string())?;
+    let img = render(&c, 64, 1);
+    let lin = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let srgb = |v: f32| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let n = img.base.len().max(1) as f32;
+    let mut acc = [0.0f32; 3];
+    for p in &img.base {
+        for k in 0..3 {
+            acc[k] += lin(p[k]);
+        }
+    }
+    Ok([srgb(acc[0] / n), srgb(acc[1] / n), srgb(acc[2] / n), 1.0])
+}
+
+/// Renders a (baked) GLB with the textured software renderer and returns RGB8 pixels
+/// (`w * h * 3`). The GLB is Y-up in metres, as exported by Sculta.
+pub fn preview(glb: &[u8], w: u32, h: u32, view: preview::View, opts: &preview::RenderOpts) -> Result<Vec<u8>, String> {
+    Ok(preview::Scene::from_bytes(glb)?.render_with(w, h, view, opts))
+}
+
+/// [`preview`] written as a PNG file.
+pub fn preview_png(glb: &[u8], out_png: &Path, w: u32, h: u32, view: preview::View, opts: &preview::RenderOpts) -> Result<(), String> {
+    let rgb = preview(glb, w, h, view, opts)?;
+    preview::write_png(out_png, w, h, &rgb)
+}
+
+/// True when the GLB carries at least one unbaked textured material (`extras.sculta_tex`).
+pub fn has_tex(glb: &[u8]) -> bool {
+    let n = (glb.len().min(20 + u32::from_le_bytes([*glb.get(12).unwrap_or(&0), *glb.get(13).unwrap_or(&0), *glb.get(14).unwrap_or(&0), *glb.get(15).unwrap_or(&0)]) as usize)).max(20);
+    glb.get(20..n).is_some_and(|j| j.windows(10).any(|w| w == b"sculta_tex"))
+}
+
+fn png_rgb(w: u32, h: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, w, h);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    let mut wr = e.write_header().map_err(|e| e.to_string())?;
+    wr.write_image_data(rgb).map_err(|e| e.to_string())?;
+    wr.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Textured preview of a (baked, Y-up) GLB as PNG bytes, `size` x `size`, for the Sculta view
+/// names `quad` (2x2: iso, front, right, top), `front`, `back`, `right`, `left`, `top`, `iso`.
+pub fn preview_view_png(glb: &[u8], size: u32, view: &str) -> Result<Vec<u8>, String> {
+    let orbit = |azimuth: f32, elevation: f32| preview::View::Orbit { azimuth, elevation, target: None, dist: None };
+    let named = |v: &str| {
+        Ok(match v {
+            "front" | "f" => orbit(0.0, 0.0),
+            "back" | "b" => orbit(180.0, 0.0),
+            "right" | "r" => orbit(90.0, 0.0),
+            "left" | "l" => orbit(-90.0, 0.0),
+            "top" | "t" => orbit(0.0, 90.0),
+            "iso" | "hero" => orbit(35.0, 28.0),
+            other => return Err(format!("unknown view '{other}' (quad, front, back, right, left, top, iso)")),
+        })
+    };
+    let size = size.clamp(16, 8192);
+    let scene = preview::Scene::from_bytes(glb)?;
+    let opts = preview::RenderOpts::default();
+    if !matches!(view, "quad" | "all") {
+        return png_rgb(size, size, &scene.render_with(size, size, named(view)?, &opts));
+    }
+    let half = (size / 2).max(8);
+    let (w, mut out) = (half as usize * 2, vec![0u8; (half as usize * 2).pow(2) * 3]);
+    for (k, v) in ["iso", "front", "right", "top"].iter().enumerate() {
+        let tile = scene.render_with(half, half, named(v)?, &opts);
+        let (ox, oy) = ((k % 2) * half as usize, (k / 2) * half as usize);
+        for y in 0..half as usize {
+            let (src, dst) = (y * half as usize * 3, ((oy + y) * w + ox) * 3);
+            out[dst..dst + half as usize * 3].copy_from_slice(&tile[src..src + half as usize * 3]);
+        }
+    }
+    png_rgb(half * 2, half * 2, &out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn check_reports_params_and_errors() {
+        let info = check("size 128 tile\nparam usure = 0.5 [0..1]\nbase = rgb(usure)").unwrap();
+        assert_eq!((info.size, info.tile, info.params.len()), (128, true, 1));
+        assert!(info.to_string().contains("param usure (num) = 0.5"), "{info}");
+        let e = check("base = fmb(pos)").unwrap_err();
+        assert!(e.contains("fbm") && e.contains('1'), "{e}");
+    }
+
+    #[test]
+    fn average_color_of_inline_texture() {
+        let t = TexRef { src: "size 64\nbase = rgb(0.2, 0.4, 0.6)".into(), ..TexRef::default() };
+        let c = average_color(&t, Path::new(".")).unwrap();
+        assert!((c[0] - 0.2).abs() < 0.01 && (c[1] - 0.4).abs() < 0.01 && (c[2] - 0.6).abs() < 0.01 && c[3] == 1.0, "{c:?}");
+    }
+
+    #[test]
+    fn spec_is_compact() {
+        assert!(SPEC.len() < 8000 && SPEC.contains("fbm") && SPEC.contains("mat("));
+    }
+
+    #[test]
+    fn bake_then_preview() {
+        let mut m = sculta_core::primitives::make_box(1.0, 0.6, 0.3, 1);
+        m.materials = vec![sculta_core::Material {
+            name: "oak".into(),
+            tex: Some(Box::new(TexRef { src: "size 64 tile\nbase = rgb(0.9,0.1,0.1)".into(), ..TexRef::default() })),
+            ..sculta_core::Material::default()
+        }];
+        m.faces.iter_mut().for_each(|f| f.mat_id = 0);
+        let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+        assert!(has_tex(&glb));
+        let (baked, _) = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap();
+        assert!(!has_tex(&baked));
+        let rgb = preview(&baked, 96, 96, preview::View::Overview, &preview::RenderOpts::default()).unwrap();
+        // the red texture shows at the image centre
+        let c = &rgb[(48 * 96 + 48) * 3..][..3];
+        assert!(c[0] > 100 && c[0] > c[1].saturating_mul(2), "{c:?}");
+        for v in ["quad", "front", "top", "iso"] {
+            let png = preview_view_png(&baked, 64, v).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+        }
+        assert!(preview_view_png(&baked, 64, "nope").is_err());
+    }
+
+    #[test]
+    fn write_textures_writes_maps_and_contact_sheet() {
+        let dir = std::env::temp_dir().join(format!("sculta_tex_test_{}", std::process::id()));
+        let lines = write_textures("size 32\nbase = rgb(rand(0,1))", &[1, 2], &[], 0, &dir).unwrap();
+        assert_eq!(lines.len(), 3);
+        assert!(dir.join("s02/base.png").exists() && dir.join("contact.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
