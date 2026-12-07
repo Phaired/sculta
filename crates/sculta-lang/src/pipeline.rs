@@ -824,6 +824,9 @@ struct Parser<'a> {
     refined_reads: Vec<String>,
     /// Named parts assigned by this script, in order, for the duplicate-part check.
     assigned_parts: Vec<String>,
+    /// Variables bound by the list comprehensions being evaluated, with the value each had before
+    /// the loop (outermost first). Macro bodies must not see them.
+    comp_scopes: Vec<Vec<(String, Option<Val>)>>,
     invariant_err: Option<crate::LangError>,
 }
 
@@ -1817,7 +1820,9 @@ impl<'a> Parser<'a> {
         }
         let saved: Vec<(String, Option<Val>)> = bound.iter().map(|v| (v.clone(), self.vars.get(v).cloned())).collect();
         let mut out = Vec::new();
+        self.comp_scopes.push(saved.clone());
         let res = self.run_comp_clause(&clauses, 0, body_start, for_pos, &ctx, &mut out);
+        self.comp_scopes.pop();
         for (name, prev) in saved {
             match prev {
                 Some(v) => {
@@ -2070,6 +2075,26 @@ impl<'a> Parser<'a> {
         }
 
         let saved_pos = self.pos;
+        // Lexical scope for loops: inside the body, a variable bound by a comprehension of the
+        // caller has the value it had before that loop (or is unbound), not the loop's value.
+        let outer_scopes = std::mem::take(&mut self.comp_scopes);
+        let mut hidden: Vec<(String, Option<Val>)> = Vec::new();
+        for scope in &outer_scopes {
+            for (name, before) in scope {
+                if hidden.iter().any(|(n, _)| n == name) {
+                    continue;
+                }
+                hidden.push((name.clone(), self.vars.get(name).cloned()));
+                match before {
+                    Some(v) => {
+                        self.vars.insert(name.clone(), v.clone());
+                    }
+                    None => {
+                        self.vars.remove(name);
+                    }
+                }
+            }
+        }
         self.macro_depth += 1;
         let mut shadowed: Vec<(String, Option<Val>)> = Vec::with_capacity(mdef.params.len());
 
@@ -2121,6 +2146,17 @@ impl<'a> Parser<'a> {
         }
         self.pos = saved_pos;
         self.macro_depth = self.macro_depth.saturating_sub(1);
+        for (name, cur) in hidden {
+            match cur {
+                Some(v) => {
+                    self.vars.insert(name, v);
+                }
+                None => {
+                    self.vars.remove(&name);
+                }
+            }
+        }
+        self.comp_scopes = outer_scopes;
         result
     }
 
@@ -3673,6 +3709,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
         assigned_parts: Vec::new(),
+        comp_scopes: Vec::new(),
         invariant_err: None,
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))

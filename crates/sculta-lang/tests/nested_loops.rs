@@ -318,3 +318,21 @@ fn duplicate_named_parts_are_reported() {
         assert!(!obs.warnings.iter().any(|w| w.contains("DUPLICATE_PART")), "{script}: {:?}", obs.warnings);
     }
 }
+
+#[test]
+fn loop_variables_do_not_leak_into_macro_bodies() {
+    // the body sees the global `i`, not the caller's loop variable
+    let s = run("i = 100\ndef f(x) = x + i\nxs = [f(0) for i in range(3)]\np = box(xs[0], 1, 1)");
+    assert!(close(size(&s, "p").0, 100.0));
+    // without a global, the name is unknown inside the body
+    assert!(err("def h() = i\nxs = [h() for i in range(3)]").contains("unknown identifier 'i'"));
+    // arguments still see the loop variable; a parameter with the same name works
+    let s = run("def f(i) = i * 2\nxs = [f(i + 1) for i in range(3)]\np = box(xs[2], 1, 1)");
+    assert!(close(size(&s, "p").0, 6.0));
+    // a macro's own loop, called from a loop with the same variable name, and nested calls
+    let s = run("def g(n) = sum([k for k in range(n)])\nxs = [g(k + 2) for k in range(3)]\np = box(xs[2], len(xs), 1)");
+    assert_eq!(size(&s, "p"), (6.0, 3.0, 1.0));
+    // the caller's loop variable is back after the call
+    let s = run("def z() = 1\nxs = [z() + j for j in range(3)]\np = box(xs[2], 1, 1)");
+    assert!(close(size(&s, "p").0, 3.0));
+}
