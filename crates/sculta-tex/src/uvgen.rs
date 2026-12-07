@@ -1,21 +1,21 @@
-//! Découpage en instances, génération d'UV, tangentes, atlas. Port de
-//! texturage/texlib/uv.py et atlas.py (même logique, validée sur l'étagère).
+//! Instance splitting, UV generation, tangents, atlas. Port of
+//! texturage/texlib/uv.py and atlas.py (same logic, validated on the shelf).
 //!
-//! CONTRAT (figé, utilisé par apply.rs) :
-//! Géométrie « en coins » : pc = positions par coin de triangle (3 par triangle, monde,
-//! mètres, Y-up), nc = normales par coin. Après génération d'UV, `compact` re-soude les
-//! sommets identiques (pos+nrm+uv) en un mesh indexé.
+//! CONTRACT (frozen, used by apply.rs):
+//! Per-corner geometry: pc = triangle corner positions (3 per triangle, world,
+//! meters, Y-up), nc = corner normals. After UV generation, `compact` re-welds
+//! identical vertices (pos+nrm+uv) into an indexed mesh.
 
 use std::collections::HashMap;
 
 type V3 = [f64; 3];
-/// Résultat de `uv_box_instance` : (cellule par coin, uv local par coin, tailles par instance).
+/// Result of `uv_box_instance`: (cell per corner, local uv per corner, sizes per instance).
 pub type BoxUv = (Vec<u8>, Vec<[f32; 2]>, Vec<[[f32; 2]; 6]>);
-/// Résultat de `uv_cylinder` : (cellule par coin, uv local par coin, (rayon, hauteur) par instance).
+/// Result of `uv_cylinder`: (cell per corner, local uv per corner, (radius, height) per instance).
 pub type CylinderUv = (Vec<u8>, Vec<[f32; 2]>, Vec<(f32, f32)>);
-/// Résultat de `compact` : (pos, nrm, uv, idx).
+/// Result of `compact`: (pos, nrm, uv, idx).
 pub type CompactMesh = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
-/// Meilleur agencement d'atlas trouvé : ((critère, critère), positions, largeur, hauteur).
+/// Best atlas layout found: ((criterion, criterion), positions, width, height).
 type Packing = ((u64, u64), Vec<(u32, u32)>, u64, u64);
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -38,8 +38,8 @@ fn v64(p: [f32; 3]) -> V3 {
     [p[0] as f64, p[1] as f64, p[2] as f64]
 }
 
-/// Normale géométrique unitaire d'un triangle ; repli sur la moyenne des normales de
-/// coin si le triangle est dégénéré (vecteur nul en dernier recours).
+/// Unit geometric normal of a triangle; falls back to the mean of the corner normals
+/// if the triangle is degenerate (zero vector as a last resort).
 fn tri_normal(tri: &[[f32; 3]], nc: Option<&[[f32; 3]]>) -> V3 {
     let (a, b, c) = (v64(tri[0]), v64(tri[1]), v64(tri[2]));
     let n = cross(sub(b, a), sub(c, a));
@@ -61,7 +61,7 @@ fn tri_normal(tri: &[[f32; 3]], nc: Option<&[[f32; 3]]>) -> V3 {
     }
 }
 
-/// Axe dominant (premier maximum de |n|, comme numpy argmax) et côté positif (n > 0).
+/// Dominant axis (first maximum of |n|, like numpy argmax) and positive side (n > 0).
 fn dominant(n: V3) -> (usize, bool) {
     let mut ax = 0;
     for k in 1..3 {
@@ -72,7 +72,7 @@ fn dominant(n: V3) -> (usize, bool) {
     (ax, n[ax] > 0.0)
 }
 
-/// Boîte englobante (lo, hi) de chaque instance, d'après les étiquettes par coin.
+/// Bounding box (lo, hi) of each instance, from the per-corner labels.
 fn instance_bounds(pc: &[[f32; 3]], labels_c: &[u32], n_inst: usize) -> (Vec<V3>, Vec<V3>) {
     let mut lo = vec![[f64::INFINITY; 3]; n_inst];
     let mut hi = vec![[f64::NEG_INFINITY; 3]; n_inst];
@@ -89,11 +89,11 @@ fn instance_bounds(pc: &[[f32; 3]], labels_c: &[u32], n_inst: usize) -> (Vec<V3>
     (lo, hi)
 }
 
-/// Étiquette d'instance par sommet (composantes connexes par sommets confondus à `tol`
-/// près, union-find) -> (labels par sommet d'origine, nombre d'instances). Ordre des
-/// instances stable (par plus petit indice de sommet).
+/// Instance label per vertex (connected components over vertices coincident within `tol`,
+/// union-find) -> (labels per original vertex, instance count). Instance order is
+/// stable (by smallest vertex index).
 pub fn split_instances(pos: &[[f32; 3]], idx: &[u32], tol: f32) -> (Vec<u32>, usize) {
-    // Soudure par position quantifiée (round(pos / tol)), comme le Python.
+    // Weld by quantized position (round(pos / tol)), like the Python.
     let tol = if tol > 0.0 { tol as f64 } else { 1e-5 };
     let mut weld: HashMap<[i64; 3], u32> = HashMap::with_capacity(pos.len());
     let mut wid = Vec::with_capacity(pos.len());
@@ -131,7 +131,7 @@ pub fn split_instances(pos: &[[f32; 3]], idx: &[u32], tol: f32) -> (Vec<u32>, us
         }
         used[a as usize] = true;
     }
-    // Seules les composantes portant au moins un triangle sont des instances.
+    // Only components with at least one triangle are instances.
     let mut root_used = vec![false; weld.len()];
     for (w, &u) in used.iter().enumerate() {
         if u {
@@ -148,13 +148,13 @@ pub fn split_instances(pos: &[[f32; 3]], idx: &[u32], tol: f32) -> (Vec<u32>, us
             label_of_root[r] = n;
             n += 1;
         }
-        // Sommet orphelin (aucun triangle dans sa composante) : u32::MAX.
+        // Orphan vertex (no triangle in its component): u32::MAX.
         labels.push(label_of_root[r]);
     }
     (labels, n as usize)
 }
 
-/// Normales de face robustes par coin (produit vectoriel, repli sur nc si dégénéré).
+/// Robust per-corner face normals (cross product, falls back to nc if degenerate).
 pub fn face_normals(pc: &[[f32; 3]], nc: &[[f32; 3]]) -> Vec<[f32; 3]> {
     let mut out = Vec::with_capacity(pc.len());
     for (t, tri) in pc.chunks_exact(3).enumerate() {
@@ -165,8 +165,8 @@ pub fn face_normals(pc: &[[f32; 3]], nc: &[[f32; 3]]) -> Vec<[f32; 3]> {
     out
 }
 
-/// UV « box » monde : projection sur le plan de l'axe dominant de la normale de face,
-/// 1 unité UV = tile_m mètres (continu entre pièces, texture tileable attendue).
+/// World box UV: projection onto the plane of the face normal's dominant axis,
+/// 1 UV unit = tile_m meters (continuous across parts, tileable texture expected).
 pub fn uv_box_world(pc: &[[f32; 3]], nc: &[[f32; 3]], tile_m: f32) -> Vec<[f32; 2]> {
     let tile = if tile_m.abs() > 0.0 {
         tile_m as f64
@@ -191,18 +191,18 @@ pub fn uv_box_world(pc: &[[f32; 3]], nc: &[[f32; 3]], tile_m: f32) -> Vec<[f32; 
     out
 }
 
-/// UV par instance de boîte : chaque face de chaque instance remplit [0,1]² d'une
-/// « cellule » nommée (0=+X,1=-X,2=+Y,3=-Y,4=+Z,5=-Z) avec l'orientation lisible (haut de
-/// l'image = +Y monde pour les faces latérales). Renvoie (cellule par coin, uv local par coin,
-/// taille physique (largeur, hauteur) en mètres de chaque cellule pour chaque instance :
-/// sizes[inst][cell]). labels_c = instance par coin.
+/// Per-instance box UV: each face of each instance fills [0,1]² of a named
+/// cell (0=+X,1=-X,2=+Y,3=-Y,4=+Z,5=-Z) in readable orientation (image top
+/// = world +Y for side faces). Returns (cell per corner, local uv per corner,
+/// physical size (width, height) in meters of each cell for each instance:
+/// sizes[inst][cell]). labels_c = instance per corner.
 pub fn uv_box_instance(pc: &[[f32; 3]], nc: &[[f32; 3]], labels_c: &[u32], n_inst: usize) -> BoxUv {
     let nt = pc.len() / 3;
     let (lo, hi) = instance_bounds(pc, labels_c, n_inst);
     let mut sizes = vec![[[0.0f32; 2]; 6]; n_inst];
     for k in 0..n_inst {
         if lo[k][0] > hi[k][0] {
-            continue; // instance vide
+            continue; // empty instance
         }
         let d = [
             hi[k][0] - lo[k][0],
@@ -228,14 +228,14 @@ pub fn uv_box_instance(pc: &[[f32; 3]], nc: &[[f32; 3]], labels_c: &[u32], n_ins
             }
             let (l, h) = (lo[k], hi[k]);
             let fx = (p[0] as f64 - l[0]) / (h[0] - l[0]).max(1e-9); // 0 = -X
-            let fy = (h[1] - p[1] as f64) / (h[1] - l[1]).max(1e-9); // 0 = haut
-            let fz = (p[2] as f64 - l[2]) / (h[2] - l[2]).max(1e-9); // 0 = arrière (-Z)
+            let fy = (h[1] - p[1] as f64) / (h[1] - l[1]).max(1e-9); // 0 = top
+            let fz = (p[2] as f64 - l[2]) / (h[2] - l[2]).max(1e-9); // 0 = back (-Z)
             let (u, v) = match c {
-                0 => (1.0 - fz, fy), // +X (droite)
-                1 => (fz, fy),       // -X (gauche)
-                2 | 3 => (fx, fz),   // dessus / dessous : ligne 0 = arrière
-                4 => (fx, fy),       // +Z (face client)
-                _ => (1.0 - fx, fy), // -Z (arrière)
+                0 => (1.0 - fz, fy), // +X (right)
+                1 => (fz, fy),       // -X (left)
+                2 | 3 => (fx, fz),   // top / bottom: row 0 = back
+                4 => (fx, fy),       // +Z (front)
+                _ => (1.0 - fx, fy), // -Z (back)
             };
             uv.push([u.clamp(0.0, 1.0) as f32, v.clamp(0.0, 1.0) as f32]);
         }
@@ -243,10 +243,10 @@ pub fn uv_box_instance(pc: &[[f32; 3]], nc: &[[f32; 3]], labels_c: &[u32], n_ins
     (cell, uv, sizes)
 }
 
-/// UV de cylindre (axe = Y local de l'instance) : flanc u = angle/2π, v = hauteur 0..1 ;
-/// couvercles (|n·axe| > cap_cos) en projection planaire centrée 0..1. Renvoie
-/// (cellule par coin : 0 = flanc, 1 = couvercle, uv local, (rayon, hauteur) par instance).
-/// Gère la couture du flanc (pas de triangle à cheval : u corrigé par triangle).
+/// Cylinder UV (axis = instance local Y): side u = angle/2π, v = height 0..1;
+/// caps (|n·axis| > cap_cos) use a centered planar projection 0..1. Returns
+/// (cell per corner: 0 = side, 1 = cap, local uv, (radius, height) per instance).
+/// Handles the side seam (no straddling triangle: u fixed per triangle).
 pub fn uv_cylinder(
     pc: &[[f32; 3]],
     nc: &[[f32; 3]],
@@ -259,7 +259,7 @@ pub fn uv_cylinder(
     let (lo, hi) = instance_bounds(pc, labels_c, n_inst);
     let mut cell = vec![0u8; nt * 3];
     let mut uv = vec![[0.0f32; 2]; nt * 3];
-    // Triangles par instance (étiquette du premier coin), normale Y de face.
+    // Triangles per instance (first corner's label), face normal Y.
     let mut tris: Vec<Vec<usize>> = vec![Vec::new(); n_inst];
     let mut ny = vec![0.0f64; nt];
     for t in 0..nt {
@@ -280,9 +280,9 @@ pub fn uv_cylinder(
         let height = h[1] - l[1];
         let d = |c: usize| (pc[c][0] as f64 - cx, pc[c][2] as f64 - cz);
         let mut r = 0.0f64;
-        // Rayon propre à chaque couvercle (haut, bas) : gère le chanfrein.
+        // Per-cap radius (top, bottom): handles chamfers.
         let mut rc = [0.0f64; 2];
-        // Couture : arête de flanc la plus proche de l'arrière (angle π).
+        // Seam: side edge closest to the back (angle π).
         let mut seam = PI;
         let mut best = f64::INFINITY;
         for &t in &tris[k] {
@@ -295,7 +295,7 @@ pub fn uv_cylinder(
                     let w = usize::from(ny[t] <= 0.0);
                     rc[w] = rc[w].max(rad);
                 } else {
-                    let th = dx.atan2(dz); // 0 = face client (+Z), + vers +X
+                    let th = dx.atan2(dz); // 0 = front (+Z), + toward +X
                     let dd = (th - PI).sin().atan2((th - PI).cos()).abs();
                     if dd < best {
                         best = dd;
@@ -310,7 +310,7 @@ pub fn uv_cylinder(
             if ny[t].abs() > cap_cos {
                 let top = ny[t] > 0.0;
                 let rcap = rc[usize::from(!top)].max(1e-9);
-                let s = if top { 1.0 } else { -1.0 }; // dessous : vu d'en bas, non miroir
+                let s = if top { 1.0 } else { -1.0 }; // bottom: seen from below, not mirrored
                 for c in cs {
                     let (dx, dz) = d(c);
                     cell[c] = 1;
@@ -333,7 +333,7 @@ pub fn uv_cylinder(
                     if !(1e-6..=1.0 - 1e-6).contains(&u) {
                         u = 0.0;
                     }
-                    // on ramène chaque coin dans la demi-période du barycentre
+                    // bring each corner within half a period of the centroid
                     if u - uc > 0.5 {
                         u -= 1.0;
                     } else if u - uc < -0.5 {
@@ -349,7 +349,7 @@ pub fn uv_cylinder(
     (cell, uv, infos)
 }
 
-/// Re-soude les coins identiques (pos, nrm, uv à 1e-6 près) -> (pos, nrm, uv, idx).
+/// Re-welds identical corners (pos, nrm, uv within 1e-6) -> (pos, nrm, uv, idx).
 pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMesh {
     let n = pc.len().min(nc.len()).min(uvc.len());
     let q = |v: f32| (v as f64 * 1e6).round() as i64;
@@ -368,7 +368,7 @@ pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMes
             q(t[0]),
             q(t[1]),
         ];
-        // ordre de première apparition (meilleure localité des indices)
+        // first-appearance order (better index locality)
         let next = pos.len() as u32;
         let id = *seen.entry(key).or_insert_with(|| {
             pos.push(p);
@@ -381,7 +381,7 @@ pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMes
     (pos, nrm, uv, idx)
 }
 
-/// Tangentes MikkTSpace-like (par accumulation, orthogonalisées, w = ±1) pour normal maps.
+/// MikkTSpace-like tangents (accumulated, orthogonalized, w = ±1) for normal maps.
 pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]) -> Vec<[f32; 4]> {
     let nv = pos.len();
     let mut ta = vec![[0.0f64; 3]; nv];
@@ -408,12 +408,12 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
         let det = d1[0] * d2[1] - d2[0] * d1[1];
         let r = if det.abs() > 1e-20 { 1.0 / det } else { 0.0 };
         let mut tt = [0.0; 3]; // dP/du
-        let mut bb = [0.0; 3]; // dP/dv (v vers le bas)
+        let mut bb = [0.0; 3]; // dP/dv (v pointing down)
         for a in 0..3 {
             tt[a] = (e1[a] * d2[1] - e2[a] * d1[1]) * r;
             bb[a] = (e2[a] * d1[0] - e1[a] * d2[0]) * r;
         }
-        // pondération par l'aire : les grands triangles dominent
+        // area weighting: large triangles dominate
         let area = norm(cross(e1, e2));
         let (tn, bn) = (norm(tt), norm(bb));
         for &i in t {
@@ -443,7 +443,7 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
         let t = if lt > 1e-12 {
             [t[0] / lt, t[1] / lt, t[2] / lt]
         } else {
-            // repli : n'importe quel vecteur perpendiculaire à la normale
+            // fallback: any vector perpendicular to the normal
             let alt = cross(
                 n,
                 if n[0].abs() < 0.9 {
@@ -455,7 +455,7 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
             let la = norm(alt).max(1e-30);
             [alt[0] / la, alt[1] / la, alt[2] / la]
         };
-        // cross(N, T) * w pointe vers le haut de l'image (-v glTF)
+        // cross(N, T) * w points to the image top (-v glTF)
         let hand = if -dot(cross(n, t), ba[i]) < 0.0 {
             -1.0
         } else {
@@ -466,8 +466,8 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
     out
 }
 
-/// Rangement en étagères (shelf packing) de rectangles (w,h) px avec marge `pad`, largeur
-/// max `max_w`, alignement `align` -> (positions (x,y) par rect, largeur, hauteur de l'atlas).
+/// Shelf packing of (w,h) px rectangles with margin `pad`, max width
+/// `max_w`, alignment `align` -> ((x,y) position per rect, atlas width, height).
 pub fn pack(sizes: &[(u32, u32)], pad: u32, max_w: u32, align: u32) -> (Vec<(u32, u32)>, u32, u32) {
     if sizes.is_empty() {
         return (Vec::new(), 0, 0);
@@ -475,7 +475,7 @@ pub fn pack(sizes: &[(u32, u32)], pad: u32, max_w: u32, align: u32) -> (Vec<(u32
     let align = align.max(1) as u64;
     let pad = pad as u64;
     let up = |v: u64| v.div_ceil(align) * align;
-    // tri : plus hauts d'abord, puis plus larges, puis ordre d'entrée
+    // sort: tallest first, then widest, then input order
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by_key(|&i| {
         (
@@ -519,8 +519,8 @@ pub fn pack(sizes: &[(u32, u32)], pad: u32, max_w: u32, align: u32) -> (Vec<(u32
     (rects, w as u32, h as u32)
 }
 
-/// Attribue une variante à chaque instance (0..n_var) en évitant que des voisines proches
-/// (`neighbors` plus proches centres) aient la même ; déterministe selon seed.
+/// Assigns a variant to each instance (0..n_var), avoiding the same one on close neighbors
+/// (`neighbors` nearest centers); deterministic for a given seed.
 pub fn assign_variants(
     centers: &[[f32; 3]],
     n_var: usize,
@@ -529,7 +529,7 @@ pub fn assign_variants(
 ) -> Vec<usize> {
     let n = centers.len();
     let n_var = n_var.max(1);
-    // Générateur déterministe (splitmix64) semé par (seed, n, n_var).
+    // Deterministic generator (splitmix64) seeded by (seed, n, n_var).
     let mut state =
         (seed as u64) ^ ((n as u64) << 32) ^ (n_var as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut next = move || {
@@ -547,7 +547,7 @@ pub fn assign_variants(
     let mut out: Vec<usize> = Vec::with_capacity(n);
     let mut count = vec![0usize; n_var];
     for i in 0..n {
-        // plus proches voisines déjà servies (tri stable par distance)
+        // nearest already-assigned neighbors (stable sort by distance)
         let mut done: Vec<usize> = (0..i).collect();
         done.sort_by(|&a, &b| dist2(i, a).total_cmp(&dist2(i, b)));
         let mut banned = vec![false; n_var];
@@ -573,7 +573,7 @@ mod tests {
 
     type Mesh = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>);
 
-    /// Pavé à 24 sommets (4 par face, normales plates), enroulement CCW vu de l'extérieur.
+    /// 24-vertex box (4 per face, flat normals), CCW winding seen from outside.
     fn make_box(lo: [f32; 3], d: [f32; 3]) -> Mesh {
         let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
         for a in 0..3 {
@@ -600,7 +600,7 @@ mod tests {
         (pos, nrm, idx)
     }
 
-    /// Cylindre d'axe Y : flanc lissé + deux couvercles en éventail.
+    /// Y-axis cylinder: smooth side + two fan caps.
     fn make_cyl(c: [f32; 3], r: f32, h: f32, seg: usize, phase: f32) -> Mesh {
         let (mut pos, mut nrm, mut idx) = (Vec::new(), Vec::new(), Vec::new());
         let ang = |i: usize| phase + std::f32::consts::TAU * (i % seg) as f32 / seg as f32;
@@ -677,7 +677,7 @@ mod tests {
         let (lab, n) = split_instances(&pos, &idx, 1e-5);
         assert_eq!(n, 2);
         assert!(lab[..24].iter().all(|&l| l == 0) && lab[24..].iter().all(|&l| l == 1));
-        // deux boîtes qui se touchent par une face = une seule instance
+        // two boxes sharing a face = a single instance
         let (pos, _, idx) = merge(&[
             make_box([0.0; 3], [1.0; 3]),
             make_box([1.0, 0.0, 0.0], [1.0; 3]),
@@ -695,7 +695,7 @@ mod tests {
         for (a, b) in fnm.iter().zip(&nc) {
             assert!((0..3).all(|k| close(a[k], b[k])), "{a:?} vs {b:?}");
         }
-        // dégénéré -> repli sur nc
+        // degenerate -> falls back to nc
         let p = [[0.0f32; 3]; 3];
         let n = [[0.0f32, 1.0, 0.0]; 3];
         assert_eq!(face_normals(&p, &n)[0], [0.0, 1.0, 0.0]);
@@ -723,8 +723,8 @@ mod tests {
                 let sel: Vec<usize> = (0..pc.len())
                     .filter(|&i| lc[i] == k && cell[i] == c)
                     .collect();
-                assert_eq!(sel.len(), 6, "une face = 2 triangles");
-                // la cellule correspond à la normale, et la face remplit [0,1]²
+                assert_eq!(sel.len(), 6, "one face = 2 triangles");
+                // the cell matches the normal, and the face fills [0,1]²
                 let n = nc[sel[0]];
                 let ax = (c / 2) as usize;
                 assert_eq!(n[ax], if c % 2 == 0 { 1.0 } else { -1.0 });
@@ -742,12 +742,12 @@ mod tests {
                     ];
                     let (u, v) = (uv[i][0], uv[i][1]);
                     if ax != 1 {
-                        // faces latérales : +Y monde = haut de l'image (v = 0 en haut, glTF)
+                        // side faces: world +Y = image top (v = 0 at top, glTF)
                         assert!(close(v, 1.0 - f[1]));
                     } else {
                         assert!(close(u, f[0]) && close(v, f[2]));
                     }
-                    // non miroir vu de l'extérieur : u croît vers la droite de l'observateur
+                    // not mirrored from outside: u increases toward the viewer's right
                     match c {
                         0 => assert!(close(u, 1.0 - f[2])),
                         1 => assert!(close(u, f[2])),
@@ -783,7 +783,7 @@ mod tests {
 
     #[test]
     fn uvgen_cylinder() {
-        // phases différentes : avec et sans sommet exactement à l'arrière
+        // different phases: with and without a vertex exactly at the back
         let (pos, nrm, idx) = merge(&[
             make_cyl([0.0, 0.0, 0.0], 0.05, 0.11, 32, 0.0),
             make_cyl([1.0, 0.5, -2.0], 0.3, 0.2, 32, 0.07),
@@ -807,19 +807,19 @@ mod tests {
                 n_side += 1;
                 let span = us.iter().cloned().fold(f32::MIN, f32::max)
                     - us.iter().cloned().fold(f32::MAX, f32::min);
-                assert!(span <= 0.5, "triangle à cheval sur la couture : {us:?}");
-                assert!(span < 1.5 / 32.0, "un segment = 1/32 de tour : {us:?}");
+                assert!(span <= 0.5, "triangle straddles the seam: {us:?}");
+                assert!(span < 1.5 / 32.0, "one segment = 1/32 turn: {us:?}");
                 let k = lc[t * 3] as usize;
                 for i in c {
                     u_cover[k][0] = u_cover[k][0].min(uv[i][0]);
                     u_cover[k][1] = u_cover[k][1].max(uv[i][0]);
-                    // v = 0 en haut
+                    // v = 0 at top
                     let (y0, h) = if k == 0 { (0.0, 0.11) } else { (0.5, 0.2) };
                     assert!((uv[i][1] - (1.0 - (pc[i][1] - y0) / h)).abs() < 1e-4);
                 }
             } else {
                 n_cap += 1;
-                // disque inscrit centré : rayon 0.5 autour de (0.5, 0.5)
+                // centered inscribed disk: radius 0.5 around (0.5, 0.5)
                 for i in c {
                     let r = (uv[i][0] - 0.5).hypot(uv[i][1] - 0.5);
                     assert!(r < 1e-5 || (r - 0.5).abs() < 1e-4);
@@ -830,12 +830,12 @@ mod tests {
         for uc in &u_cover[..2] {
             assert!(close(uc[0], 0.0) && close(uc[1], 1.0), "{:?}", uc);
         }
-        // u = 0.5 face au client (+Z) pour le cylindre sans déphasage
+        // u = 0.5 at the front (+Z) for the unphased cylinder
         let front = (0..pc.len())
             .find(|&i| lc[i] == 0 && cell[i] == 0 && pc[i][0].abs() < 1e-6 && pc[i][2] > 0.0)
             .unwrap();
         assert!((uv[front][0] - 0.5).abs() < 1e-5);
-        // u croît vers +X depuis la face client (gauche -> droite vu de l'extérieur)
+        // u increases toward +X from the front (left -> right seen from outside)
         let right = (0..pc.len())
             .find(|&i| lc[i] == 0 && cell[i] == 0 && pc[i][0] > 0.0499)
             .unwrap();
@@ -856,7 +856,7 @@ mod tests {
             assert_eq!((p[i], nn[i]), (pc[c], nc[c]));
             assert!(close(uv[i][0], uvc[c][0]) && close(uv[i][1], uvc[c][1]));
         }
-        // ordre de première apparition
+        // first-appearance order
         assert_eq!(&ix[..6], &[0, 1, 2, 0, 2, 3]);
     }
 
@@ -881,17 +881,17 @@ mod tests {
         for (t, n) in tg.iter().zip(&nn) {
             let d = t[0] * n[0] + t[1] * n[1] + t[2] * n[2];
             let l = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
-            assert!(d.abs() < 1e-4, "tangente non orthogonale : {d}");
+            assert!(d.abs() < 1e-4, "non-orthogonal tangent: {d}");
             assert!((l - 1.0).abs() < 1e-4);
             assert_eq!(t[3].abs(), 1.0);
         }
-        // face +Z de la boîte : T = +X, cross(N, T) * w = +Y (haut de l'image) -> w = +1
+        // box +Z face: T = +X, cross(N, T) * w = +Y (image top) -> w = +1
         for i in 0..p.len() {
             if nn[i] == [0.0, 0.0, 1.0] {
                 assert!(close(tg[i][0], 1.0) && tg[i][3] == 1.0, "{:?}", tg[i]);
             }
         }
-        // seul le dessous de boîte est miroir (comme le Python : u = fx, v = fz vu d'en bas)
+        // only the box bottom is mirrored (like the Python: u = fx, v = fz seen from below)
         for i in 0..p.len() {
             let box_bottom = nn[i] == [0.0, -1.0, 0.0] && p[i][0] < 4.0;
             assert_eq!(
@@ -912,18 +912,18 @@ mod tests {
         for (pad, max_w, align) in [(16, 1024, 8), (4, 600, 4), (0, 4096, 1), (16, 512, 8)] {
             let (rects, w, h) = pack(&sizes, pad, max_w, align);
             assert_eq!(rects.len(), sizes.len());
-            assert!(w <= max_w && w > 0 && h > 0, "largeur {w} > {max_w}");
+            assert!(w <= max_w && w > 0 && h > 0, "width {w} > {max_w}");
             for (i, (&(x, y), &(rw, rh))) in rects.iter().zip(&sizes).enumerate() {
                 assert!(x >= pad && y >= pad && x + rw + pad <= w && y + rh + pad <= h);
                 assert_eq!(((x - pad) % align, (y - pad) % align), (0, 0));
                 for (j, (&(x2, y2), &(w2, h2))) in rects.iter().zip(&sizes).enumerate().skip(i + 1)
                 {
-                    // rectangles gonflés de `pad` disjoints
+                    // `pad`-inflated rectangles are disjoint
                     let sep = x + rw + pad <= x2 - pad
                         || x2 + w2 + pad <= x - pad
                         || y + rh + pad <= y2 - pad
                         || y2 + h2 + pad <= y - pad;
-                    assert!(sep, "chevauchement {i} / {j}");
+                    assert!(sep, "overlap {i} / {j}");
                 }
             }
         }
@@ -933,7 +933,7 @@ mod tests {
 
     #[test]
     fn uvgen_assign_variants() {
-        // grille 11 x 4 (comme les 44 conserves)
+        // 11 x 4 grid (like the 44 cans)
         let centers: Vec<[f32; 3]> = (0..44)
             .map(|i| [(i % 11) as f32 * 0.1, 0.0, (i / 11) as f32 * 0.1])
             .collect();
@@ -941,7 +941,7 @@ mod tests {
         assert_eq!(a, assign_variants(&centers, 6, 3, 2));
         assert_ne!(a, assign_variants(&centers, 6, 4, 2));
         assert!(a.iter().all(|&v| v < 6));
-        // rangée : avec n_var >= 3 et 2 voisines, deux instances adjacentes diffèrent toujours
+        // row: with n_var >= 3 and 2 neighbors, two adjacent instances always differ
         for n_var in 3..6 {
             for seed in 0..20 {
                 let row: Vec<[f32; 3]> = (0..30).map(|i| [i as f32 * 0.1, 0.0, 0.0]).collect();
@@ -957,8 +957,8 @@ mod tests {
         assert!(assign_variants(&[], 4, 0, 6).is_empty());
     }
 
-    /// Écrit géométrie + résultats pour comparaison avec texturage/texlib/uv.py
-    /// (FORMA_UVGEN_DUMP=<fichier> cargo test --release uvgen_dump -- --ignored).
+    /// Writes geometry + results for comparison with texturage/texlib/uv.py
+    /// (FORMA_UVGEN_DUMP=<file> cargo test --release uvgen_dump -- --ignored).
     #[test]
     #[ignore]
     fn uvgen_dump() {

@@ -1,19 +1,19 @@
-//! Lecture / écriture GLB (glTF 2.0 binaire). Port de texturage/texlib/glb.py.
+//! GLB (binary glTF 2.0) reading / writing. Port of texturage/texlib/glb.py.
 //!
-//! CONTRAT (figé, utilisé par apply.rs) :
-//! - load : décode chaque accessor en tableau f32 (N x ncomp, normalisation appliquée si
-//!   `normalized`, indices entiers convertis en f32 exact ≤ 2^24 — les indices passent par
-//!   `indices()` en u32) ; conserve les bufferViews non référencés par un accessor (images…)
-//!   en octets bruts ; tout le reste du JSON est conservé tel quel.
-//! - to_bytes : reconstruit entièrement le buffer binaire : un bufferView par accessor
-//!   utilisé, aligné sur 4 octets, min/max recalculés pour POSITION ; supprime les
-//!   accessors devenus inutilisés et renumérote ; images en bufferViews alignés.
+//! CONTRACT (frozen, used by apply.rs):
+//! - load: decodes each accessor into an f32 array (N x ncomp, normalization applied if
+//!   `normalized`, integer indices converted to exact f32 <= 2^24 — indices go through
+//!   `indices()` as u32); keeps bufferViews not referenced by an accessor (images...)
+//!   as raw bytes; the rest of the JSON is kept as is.
+//! - to_bytes: fully rebuilds the binary buffer: one bufferView per used accessor,
+//!   4-byte aligned, min/max recomputed for POSITION; drops accessors that became
+//!   unused and renumbers; images in aligned bufferViews.
 //!
-//! Limites : un seul buffer intégré, pas de sparse, pas de draco/meshopt (erreur claire sinon).
+//! Limits: a single embedded buffer, no sparse, no draco/meshopt (clear error otherwise).
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Géométrie d'une primitive : (positions, normales si présentes, indices).
+/// Primitive geometry: (positions, normals if present, indices).
 pub type PrimGeom = (Vec<[f32; 3]>, Option<Vec<[f32; 3]>>, Vec<u32>);
 
 pub const REPEAT: u32 = 10497;
@@ -27,7 +27,7 @@ const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 const F32: u32 = 5126;
 
-/// Une primitive de mesh (indices dans le JSON).
+/// A mesh primitive (indices into the JSON).
 #[derive(Clone, Copy, Debug)]
 pub struct PrimRef {
     pub mesh: usize,
@@ -35,22 +35,22 @@ pub struct PrimRef {
     pub material: Option<usize>,
 }
 
-/// Données d'un accessor : composantes d'origine, little-endian, compactes (sans stride).
-/// Conserver le type d'origine rend l'aller-retour exact (u32 > 2^24, entiers normalisés).
+/// Accessor data: original components, little-endian, packed (no stride).
+/// Keeping the original type makes the roundtrip exact (u32 > 2^24, normalized integers).
 #[derive(Clone)]
 struct Acc {
     ctype: u32,
     ncomp: usize,
     data: Vec<u8>,
-    /// POSITION créée par set_geometry : min/max à écrire.
+    /// POSITION created by set_geometry: min/max to write.
     minmax: bool,
 }
 
 pub struct Glb {
     pub json: Value,
-    /// Parallèle à json["accessors"].
+    /// Parallel to json["accessors"].
     accs: Vec<Acc>,
-    /// bufferView (index dans json["bufferViews"]) non référencé par un accessor -> octets.
+    /// bufferView (index into json["bufferViews"]) not referenced by an accessor -> bytes.
     blobs: BTreeMap<usize, Vec<u8>>,
 }
 
@@ -75,7 +75,7 @@ fn type_ncomp(t: &str) -> Option<usize> {
     }
 }
 
-/// Valeur brute d'une composante (b a exactement la taille du type).
+/// Raw value of a component (b is exactly the size of the type).
 fn read_comp(ctype: u32, b: &[u8]) -> f64 {
     match ctype {
         5120 => b[0] as i8 as f64,
@@ -85,6 +85,12 @@ fn read_comp(ctype: u32, b: &[u8]) -> f64 {
         5125 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
         _ => f32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f64,
     }
+}
+
+/// `x` is not a multiple of the power of two `a` (alignment check).
+fn misaligned(x: usize, a: usize) -> bool {
+    debug_assert!(a.is_power_of_two());
+    x & (a - 1) != 0
 }
 
 fn rd32(d: &[u8], o: usize) -> u32 {
@@ -103,7 +109,7 @@ fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
 }
 
 fn arr_mut<'a>(v: &'a mut Value, k: &str) -> &'a mut Vec<Value> {
-    let o = v.as_object_mut().expect("glTF : objet JSON attendu");
+    let o = v.as_object_mut().expect("glTF: JSON object expected");
     let e = o.entry(k.to_string()).or_insert_with(|| json!([]));
     if !e.is_array() {
         *e = json!([]);
@@ -111,8 +117,8 @@ fn arr_mut<'a>(v: &'a mut Value, k: &str) -> &'a mut Vec<Value> {
     e.as_array_mut().unwrap()
 }
 
-/// Visite chaque emplacement JSON qui référence un accessor (source unique pour la
-/// collecte des accessors utilisés et pour leur renumérotation).
+/// Visits every JSON location that references an accessor (single source for
+/// collecting used accessors and renumbering them).
 fn visit_accessor_refs(g: &mut Value, f: &mut dyn FnMut(&mut Value)) {
     fn each(v: Option<&mut Value>, f: &mut dyn FnMut(&mut Value)) {
         if let Some(a) = v.and_then(Value::as_array_mut) {
@@ -159,7 +165,7 @@ const IDENT: [f64; 16] = [
     1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
 ];
 
-/// a * b, colonne-major.
+/// a * b, column-major.
 fn mat_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     let mut c = [0.0; 16];
     for col in 0..4 {
@@ -178,7 +184,7 @@ fn floats(v: Option<&Value>, n: usize) -> Option<Vec<f64>> {
     a.iter().map(Value::as_f64).collect()
 }
 
-/// Matrice locale d'un nœud (matrix, sinon T * R * S), colonne-major.
+/// Local matrix of a node (matrix, else T * R * S), column-major.
 fn node_local(n: &Value) -> [f64; 16] {
     if let Some(m) = floats(n.get("matrix"), 16) {
         let mut o = [0.0; 16];
@@ -218,17 +224,17 @@ fn node_local(n: &Value) -> [f64; 16] {
 
 impl Glb {
     pub fn load(path: &std::path::Path) -> Result<Glb, String> {
-        let data = std::fs::read(path).map_err(|e| format!("{} : {e}", path.display()))?;
+        let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Glb::from_bytes(&data)
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Glb, String> {
         if data.len() < 12 || &data[..4] != b"glTF" {
-            return Err("pas un fichier GLB (magic)".into());
+            return Err("not a GLB file (magic)".into());
         }
         let version = rd32(data, 4);
         if version != 2 {
-            return Err(format!("version GLB {version} non gérée"));
+            return Err(format!("unsupported GLB version {version}"));
         }
         let total = (rd32(data, 8) as usize).min(data.len());
         let (mut off, mut gltf, mut binary): (usize, Option<Value>, Option<&[u8]>) =
@@ -238,30 +244,29 @@ impl Glb {
             let ctype = rd32(data, off + 4);
             let end = off + 8 + clen;
             if end > data.len() {
-                return Err("chunk GLB tronqué".into());
+                return Err("truncated GLB chunk".into());
             }
             let chunk = &data[off + 8..end];
             if ctype == CHUNK_JSON && gltf.is_none() {
                 gltf = Some(
-                    serde_json::from_slice(chunk)
-                        .map_err(|e| format!("JSON glTF invalide : {e}"))?,
+                    serde_json::from_slice(chunk).map_err(|e| format!("invalid glTF JSON: {e}"))?,
                 );
             } else if ctype == CHUNK_BIN && binary.is_none() {
                 binary = Some(chunk);
             }
             off = end + (4 - clen % 4) % 4;
         }
-        let gltf = gltf.ok_or("chunk JSON absent")?;
+        let gltf = gltf.ok_or("missing JSON chunk")?;
         if !gltf.is_object() {
-            return Err("JSON glTF : objet attendu à la racine".into());
+            return Err("glTF JSON: object expected at root".into());
         }
         let binary = binary.unwrap_or(&[]);
         let buffers = arr(&gltf, "buffers");
         if buffers.len() > 1 {
-            return Err("plusieurs buffers non gérés".into());
+            return Err("multiple buffers not supported".into());
         }
         if buffers.iter().any(|b| b.get("uri").is_some()) {
-            return Err("buffer externe non géré (GLB autonome attendu)".into());
+            return Err("external buffer not supported (self-contained GLB expected)".into());
         }
         const COMPRESSED: [&str; 2] = ["KHR_draco_mesh_compression", "EXT_meshopt_compression"];
         for ext in COMPRESSED {
@@ -274,7 +279,7 @@ impl Glb {
                     .iter()
                     .any(|m| arr(m, "primitives").iter().any(on))
             {
-                return Err(format!("géométrie compressée ({ext}) non gérée"));
+                return Err(format!("compressed geometry ({ext}) not supported"));
             }
         }
 
@@ -283,28 +288,28 @@ impl Glb {
         let mut accs = Vec::new();
         for (i, a) in arr(&gltf, "accessors").iter().enumerate() {
             if a.get("sparse").is_some() {
-                return Err(format!("accessor {i} : sparse non géré"));
+                return Err(format!("accessor {i}: sparse not supported"));
             }
             let ctype = gu(a, "componentType").unwrap_or(0) as u32;
             let cs =
-                comp_size(ctype).ok_or(format!("accessor {i} : componentType {ctype} inconnu"))?;
+                comp_size(ctype).ok_or(format!("accessor {i}: unknown componentType {ctype}"))?;
             let ncomp = a
                 .get("type")
                 .and_then(Value::as_str)
                 .and_then(type_ncomp)
-                .ok_or(format!("accessor {i} : type inconnu"))?;
-            let count = gu(a, "count").ok_or(format!("accessor {i} : count absent"))?;
+                .ok_or(format!("accessor {i}: unknown type"))?;
+            let count = gu(a, "count").ok_or(format!("accessor {i}: missing count"))?;
             let item = cs * ncomp;
             let size = count
                 .checked_mul(item)
-                .ok_or(format!("accessor {i} : count démesuré"))?;
+                .ok_or(format!("accessor {i}: count too large"))?;
             let mut out = vec![0u8; 0];
             match gu(a, "bufferView") {
                 None => out = vec![0u8; size],
                 Some(bvi) => {
                     let bv = views
                         .get(bvi)
-                        .ok_or(format!("accessor {i} : bufferView {bvi} inexistant"))?;
+                        .ok_or(format!("accessor {i}: bufferView {bvi} does not exist"))?;
                     used_views.insert(bvi);
                     let start =
                         gu(bv, "byteOffset").unwrap_or(0) + gu(a, "byteOffset").unwrap_or(0);
@@ -314,9 +319,9 @@ impl Glb {
                             .checked_mul(stride)
                             .and_then(|x| x.checked_add(item))
                             .and_then(|x| x.checked_add(start))
-                            .ok_or(format!("accessor {i} : dépassement"))?;
+                            .ok_or(format!("accessor {i}: overflow"))?;
                         if need > binary.len() || stride < item {
-                            return Err(format!("accessor {i} : hors du buffer binaire"));
+                            return Err(format!("accessor {i}: outside the binary buffer"));
                         }
                         if stride == item {
                             out = binary[start..start + size].to_vec();
@@ -344,7 +349,7 @@ impl Glb {
                 let o = gu(bv, "byteOffset").unwrap_or(0);
                 let l = gu(bv, "byteLength").unwrap_or(0);
                 let end = o.checked_add(l).filter(|&e| e <= binary.len());
-                let end = end.ok_or(format!("bufferView {i} : hors du buffer binaire"))?;
+                let end = end.ok_or(format!("bufferView {i}: outside the binary buffer"))?;
                 blobs.insert(i, binary[o..end].to_vec());
             }
         }
@@ -355,7 +360,7 @@ impl Glb {
         })
     }
 
-    /// Accessor décodé en f32 (à plat, `ncomp` valeurs par élément ; normalisation appliquée).
+    /// Accessor decoded as f32 (flat, `ncomp` values per element; normalization applied).
     pub fn accessor_f32(&self, acc: usize) -> Option<(Vec<f32>, usize)> {
         let a = self.accs.get(acc)?;
         let norm = self.json["accessors"][acc]["normalized"]
@@ -376,7 +381,7 @@ impl Glb {
         Some((it.collect(), a.ncomp))
     }
 
-    /// Accessor entier (indices) décodé en u32, sans perte.
+    /// Integer accessor (indices) decoded as u32, lossless.
     pub fn indices(&self, acc: usize) -> Option<Vec<u32>> {
         let a = self.accs.get(acc)?;
         let cs = comp_size(a.ctype)?;
@@ -393,14 +398,14 @@ impl Glb {
         self.blobs.get(&view).map(Vec::as_slice)
     }
 
-    /// Index du matériau portant ce nom.
+    /// Index of the material with this name.
     pub fn material_index(&self, name: &str) -> Option<usize> {
         arr(&self.json, "materials")
             .iter()
             .position(|m| m.get("name").and_then(Value::as_str) == Some(name))
     }
 
-    /// Noms des matériaux (dans l'ordre).
+    /// Material names (in order).
     pub fn material_names(&self) -> Vec<String> {
         let name = |m: &Value| {
             m.get("name")
@@ -411,7 +416,7 @@ impl Glb {
         arr(&self.json, "materials").iter().map(name).collect()
     }
 
-    /// Toutes les primitives de tous les meshes.
+    /// All primitives of all meshes.
     pub fn primitives(&self) -> Vec<PrimRef> {
         let mut out = Vec::new();
         for (mesh, m) in arr(&self.json, "meshes").iter().enumerate() {
@@ -429,26 +434,26 @@ impl Glb {
     fn vec3(&self, acc: usize, what: &str) -> Result<Vec<[f32; 3]>, String> {
         let (v, n) = self
             .accessor_f32(acc)
-            .ok_or(format!("{what} : accessor {acc} inexistant"))?;
+            .ok_or(format!("{what}: accessor {acc} does not exist"))?;
         if n != 3 {
-            return Err(format!("{what} : VEC3 attendu"));
+            return Err(format!("{what}: VEC3 expected"));
         }
         Ok(v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect())
     }
 
-    /// Géométrie d'une primitive : positions, normales (None si absentes), indices
-    /// (générés 0..n si non indexée). Coordonnées locales du mesh.
+    /// Primitive geometry: positions, normals (None if absent), indices
+    /// (generated 0..n if non-indexed). Mesh-local coordinates.
     pub fn read_primitive(&self, p: PrimRef) -> Result<PrimGeom, String> {
         let prim = arr(&self.json, "meshes")
             .get(p.mesh)
             .and_then(|m| arr(m, "primitives").get(p.prim))
-            .ok_or(format!("primitive {}/{} inexistante", p.mesh, p.prim))?;
+            .ok_or(format!("primitive {}/{} does not exist", p.mesh, p.prim))?;
         if gu(prim, "mode").unwrap_or(4) != 4 {
-            return Err("seules les primitives TRIANGLES sont gérées".into());
+            return Err("only TRIANGLES primitives are supported".into());
         }
         let at = &prim["attributes"];
         let pos = self.vec3(
-            gu(at, "POSITION").ok_or("primitive sans POSITION")?,
+            gu(at, "POSITION").ok_or("primitive without POSITION")?,
             "POSITION",
         )?;
         let nrm = match gu(at, "NORMAL") {
@@ -458,27 +463,27 @@ impl Glb {
         let idx = match gu(prim, "indices") {
             Some(i) => self
                 .indices(i)
-                .ok_or(format!("indices : accessor {i} inexistant"))?,
+                .ok_or(format!("indices: accessor {i} does not exist"))?,
             None => (0..pos.len() as u32).collect(),
         };
         if idx.len() % 3 != 0 {
-            return Err("nombre d'indices non multiple de 3".into());
+            return Err("index count not a multiple of 3".into());
         }
         if idx.iter().any(|&i| i as usize >= pos.len()) {
-            return Err("indice hors bornes".into());
+            return Err("index out of bounds".into());
         }
         Ok((pos, nrm, idx))
     }
 
-    /// Matrice monde 4x4 (colonne-major, comme glTF) de chaque mesh, composée depuis les
-    /// scènes/nœuds (TRS ou matrix). Si un mesh est référencé par plusieurs nœuds, le premier.
-    /// Identité si non référencé.
+    /// 4x4 world matrix (column-major, like glTF) of each mesh, composed from the
+    /// scenes/nodes (TRS or matrix). If a mesh is referenced by several nodes, the first one.
+    /// Identity if unreferenced.
     pub fn mesh_world_matrices(&self) -> Vec<[f32; 16]> {
         let nodes = arr(&self.json, "nodes");
         let mut out: Vec<Option<[f64; 16]>> = vec![None; arr(&self.json, "meshes").len()];
         let scenes = arr(&self.json, "scenes");
         let roots: Vec<usize> = if scenes.is_empty() {
-            // sans scène : les nœuds qui ne sont enfants de personne
+            // no scene: nodes that are nobody's children
             let kids: BTreeSet<usize> = nodes
                 .iter()
                 .flat_map(|n| {
@@ -497,7 +502,7 @@ impl Glb {
                 .filter_map(|c| c.as_u64().map(|c| c as usize))
                 .collect()
         };
-        // parcours en profondeur, ordre du document ; `seen` protège des cycles
+        // depth-first traversal, document order; `seen` guards against cycles
         let mut seen = vec![false; nodes.len()];
         let mut stack: Vec<(usize, [f64; 16])> =
             roots.into_iter().rev().map(|r| (r, IDENT)).collect();
@@ -530,7 +535,7 @@ impl Glb {
         data: Vec<u8>,
         minmax: bool,
     ) -> usize {
-        // garde la table privée alignée sur le JSON même s'il a été modifié de l'extérieur
+        // keep the private table aligned with the JSON even if it was modified externally
         let n = arr(&self.json, "accessors").len();
         self.accs.resize(
             n,
@@ -558,12 +563,12 @@ impl Glb {
         self.add_accessor(F32, ty, N, data, minmax)
     }
 
-    /// Remplace la géométrie de la primitive (nouveaux accessors POSITION, NORMAL,
-    /// TEXCOORD_0, TANGENT (vec4), indices u32 ou u16 si possible).
+    /// Replaces the primitive's geometry (new POSITION, NORMAL, TEXCOORD_0,
+    /// TANGENT (vec4) accessors, u32 indices or u16 if possible).
     ///
-    /// Les autres attributs de la primitive (COLOR_n, TEXCOORD_1, JOINTS…) et ses morph
-    /// targets sont retirés : ils portaient l'ancien nombre de sommets. Panique si la
-    /// primitive n'existe pas.
+    /// The primitive's other attributes (COLOR_n, TEXCOORD_1, JOINTS...) and its morph
+    /// targets are removed: they had the old vertex count. Panics if the
+    /// primitive does not exist.
     pub fn set_geometry(
         &mut self,
         p: PrimRef,
@@ -582,8 +587,8 @@ impl Glb {
         if let Some(t) = tangent {
             at.insert("TANGENT".into(), json!(self.add_f32(t, "VEC4", false)));
         }
-        // 65535 est la valeur de « primitive restart » en u16 : indice max autorisé 65534.
-        // Un indice hors bornes reste en u32 (pas de troncature) pour que `validate` le voie.
+        // 65535 is the u16 "primitive restart" value: max allowed index is 65534.
+        // An out-of-bounds index stays u32 (no truncation) so that `validate` sees it.
         let ia = if pos.len() <= 65535 && idx.iter().all(|&i| i < 65535) {
             self.add_accessor(
                 5123,
@@ -609,7 +614,10 @@ impl Glb {
             .and_then(|ps| ps.get_mut(p.prim))
             .and_then(Value::as_object_mut)
             .unwrap_or_else(|| {
-                panic!("set_geometry : primitive {}/{} inexistante", p.mesh, p.prim)
+                panic!(
+                    "set_geometry: primitive {}/{} does not exist",
+                    p.mesh, p.prim
+                )
             });
         prim.insert("attributes".into(), Value::Object(at));
         prim.insert("indices".into(), json!(ia));
@@ -617,7 +625,7 @@ impl Glb {
         prim.remove("targets");
     }
 
-    /// Ajoute une image intégrée (mime "image/png" ou "image/jpeg") -> index d'image.
+    /// Adds an embedded image (mime "image/png" or "image/jpeg") -> image index.
     pub fn add_image(&mut self, data: Vec<u8>, mime: &str, name: &str) -> usize {
         let views = arr_mut(&mut self.json, "bufferViews");
         views.push(json!({"buffer": 0, "byteLength": data.len()}));
@@ -632,8 +640,8 @@ impl Glb {
         imgs.len() - 1
     }
 
-    /// Ajoute un sampler (wrap S/T identiques, mag LINEAR, min LINEAR_MIPMAP_LINEAR) -> index.
-    /// Réutilise un sampler identique déjà présent.
+    /// Adds a sampler (same wrap S/T, mag LINEAR, min LINEAR_MIPMAP_LINEAR) -> index.
+    /// Reuses an identical existing sampler.
     pub fn add_sampler(&mut self, wrap: u32) -> usize {
         let s = json!({"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": wrap, "wrapT": wrap});
         let samplers = arr_mut(&mut self.json, "samplers");
@@ -654,12 +662,12 @@ impl Glb {
         texs.len() - 1
     }
 
-    /// Branche les textures sur le matériau : baseColorTexture, metallicRoughnessTexture
-    /// (ORM : G=rough, B=metal), occlusionTexture (même ORM, R), normalTexture ;
-    /// met baseColorFactor à [1,1,1,a] (garde l'alpha), metallicFactor=1, roughnessFactor=1.
+    /// Wires the textures into the material: baseColorTexture, metallicRoughnessTexture
+    /// (ORM: G=rough, B=metal), occlusionTexture (same ORM, R), normalTexture;
+    /// sets baseColorFactor to [1,1,1,a] (keeps alpha), metallicFactor=1, roughnessFactor=1.
     ///
-    /// Seuls les facteurs portés par une texture effectivement fournie sont remis à 1.
-    /// Panique si le matériau n'existe pas.
+    /// Only the factors covered by an actually provided texture are reset to 1.
+    /// Panics if the material does not exist.
     pub fn set_pbr_textures(
         &mut self,
         mat: usize,
@@ -672,7 +680,7 @@ impl Glb {
             .get_mut("materials")
             .and_then(|m| m.get_mut(mat))
             .and_then(Value::as_object_mut)
-            .unwrap_or_else(|| panic!("set_pbr_textures : matériau {mat} inexistant"));
+            .unwrap_or_else(|| panic!("set_pbr_textures: material {mat} does not exist"));
         let pbr = m.entry("pbrMetallicRoughness").or_insert_with(|| json!({}));
         if !pbr.is_object() {
             *pbr = json!({});
@@ -695,7 +703,7 @@ impl Glb {
 
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let mut g = self.json.clone();
-        // 1) purge / renumérotation des accessors
+        // 1) purge / renumber accessors
         let (mut used, mut bad) = (BTreeSet::new(), false);
         visit_accessor_refs(&mut g, &mut |v| match v.as_u64() {
             Some(i) => {
@@ -704,14 +712,14 @@ impl Glb {
             None => bad = true,
         });
         if bad {
-            return Err("référence d'accessor non entière".into());
+            return Err("non-integer accessor reference".into());
         }
         let old_accs = arr(&self.json, "accessors");
         if let Some(&i) = used
             .iter()
             .find(|&&i| i >= self.accs.len() || i >= old_accs.len())
         {
-            return Err(format!("accessor {i} référencé mais sans données"));
+            return Err(format!("accessor {i} referenced but has no data"));
         }
         let remap: BTreeMap<usize, usize> = used
             .iter()
@@ -734,7 +742,7 @@ impl Glb {
             }
         }
 
-        // 2) reconstruction du buffer : un bufferView par accessor, aligné sur 4 octets
+        // 2) rebuild the buffer: one bufferView per accessor, 4-byte aligned
         let mut binary: Vec<u8> = Vec::new();
         let mut views: Vec<Value> = Vec::new();
         let mut push = |raw: &[u8], target: Option<u32>| -> usize {
@@ -753,17 +761,17 @@ impl Glb {
             let mut a = old_accs[old]
                 .as_object()
                 .cloned()
-                .ok_or(format!("accessor {old} : objet attendu"))?;
+                .ok_or(format!("accessor {old}: object expected"))?;
             let had_minmax = a.contains_key("min") || a.contains_key("max") || acc.minmax;
             for k in ["bufferView", "byteOffset", "min", "max"] {
                 a.remove(k);
             }
             let cs =
-                comp_size(acc.ctype).ok_or(format!("accessor {old} : componentType inconnu"))?;
+                comp_size(acc.ctype).ok_or(format!("accessor {old}: unknown componentType"))?;
             let count = acc.data.len() / (cs * acc.ncomp);
             if count == 0 {
                 return Err(format!(
-                    "accessor {old} : vide (count = 0 interdit en glTF)"
+                    "accessor {old}: empty (count = 0 forbidden in glTF)"
                 ));
             }
             a.insert("count".into(), json!(count));
@@ -782,10 +790,10 @@ impl Glb {
                     .chunks_exact(4)
                     .any(|b| !read_comp(F32, b).is_finite())
             {
-                return Err(format!("accessor {old} : contient NaN/inf"));
+                return Err(format!("accessor {old}: contains NaN/inf"));
             }
             if had_minmax || pos_acc.contains(&new) {
-                // min/max exacts : les f32 passent en f64 sans perte, les entiers restent entiers
+                // exact min/max: f32 converts to f64 losslessly, integers stay integers
                 let (mut lo, mut hi) = (
                     vec![f64::INFINITY; acc.ncomp],
                     vec![f64::NEG_INFINITY; acc.ncomp],
@@ -807,11 +815,11 @@ impl Glb {
             }
             new_accs.push(Value::Object(a));
         }
-        // 3) blobs (images…) : bufferViews alignés, renumérotés
+        // 3) blobs (images...): aligned, renumbered bufferViews
         let mut bv_remap = BTreeMap::new();
         for (&old, blob) in &self.blobs {
             if blob.is_empty() {
-                return Err(format!("bufferView {old} : vide"));
+                return Err(format!("bufferView {old}: empty"));
             }
             bv_remap.insert(old, push(blob, None));
         }
@@ -820,14 +828,14 @@ impl Glb {
             if let Some(bv) = gu(img, "bufferView") {
                 let new = bv_remap
                     .get(&bv)
-                    .ok_or(format!("image {i} : bufferView {bv} sans données"))?;
+                    .ok_or(format!("image {i}: bufferView {bv} has no data"))?;
                 img["bufferView"] = json!(new);
             }
         }
         let root = g
             .as_object_mut()
-            .ok_or("JSON glTF : objet attendu à la racine")?;
-        // glTF interdit les tableaux vides : on retire les clés devenues sans objet
+            .ok_or("glTF JSON: object expected at root")?;
+        // glTF forbids empty arrays: remove keys that became empty
         let mut set = |k: &str, v: Vec<Value>| {
             if v.is_empty() {
                 root.remove(k);
@@ -863,7 +871,7 @@ impl Glb {
             } else {
                 8 + binary.len()
             };
-        let total32 = u32::try_from(total).map_err(|_| "GLB > 4 Gio")?;
+        let total32 = u32::try_from(total).map_err(|_| "GLB > 4 GiB")?;
         let mut out = Vec::with_capacity(total);
         out.extend_from_slice(b"glTF");
         out.extend_from_slice(&2u32.to_le_bytes());
@@ -881,23 +889,23 @@ impl Glb {
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let data = self.to_bytes()?;
-        std::fs::write(path, data).map_err(|e| format!("{} : {e}", path.display()))
+        std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 
-/// Validation structurelle d'un fichier GLB écrit : en-têtes, longueurs de chunks,
-/// alignements (4 o), bufferViews dans le buffer, accessors dans leur bufferView, count
-/// cohérent, min/max présents pour POSITION et exacts, indices < nombre de sommets,
-/// TEXCOORD/NORMAL/TANGENT de même count que POSITION, textures/images/samplers référencés
-/// existants. Renvoie la liste des problèmes (vide = OK).
+/// Structural validation of a written GLB file: headers, chunk lengths,
+/// alignment (4 bytes), bufferViews inside the buffer, accessors inside their bufferView,
+/// consistent count, exact min/max present for POSITION, indices < vertex count,
+/// TEXCOORD/NORMAL/TANGENT with the same count as POSITION, referenced
+/// textures/images/samplers exist. Returns the list of problems (empty = OK).
 pub fn validate(path: &std::path::Path) -> Vec<String> {
     match std::fs::read(path) {
         Ok(d) => validate_bytes(&d),
-        Err(e) => vec![format!("lecture impossible : {e}")],
+        Err(e) => vec![format!("cannot read: {e}")],
     }
 }
 
-/// Accessor vu par le validateur (relu depuis le fichier, indépendamment de `Glb`).
+/// Accessor as seen by the validator (re-read from the file, independently of `Glb`).
 struct VAcc {
     ctype: u32,
     ty: String,
@@ -906,7 +914,7 @@ struct VAcc {
     normalized: bool,
     view: Option<usize>,
     has_min: bool,
-    /// valeurs brutes à plat ; None si illisible
+    /// flat raw values; None if unreadable
     vals: Option<Vec<f64>>,
 }
 
@@ -915,73 +923,70 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     macro_rules! e {
         ($($t:tt)*) => { errs.push(format!($($t)*)) };
     }
-    // ---- conteneur
+    // ---- container
     if data.len() < 12 || &data[..4] != b"glTF" {
-        return vec!["magic : pas un fichier GLB".into()];
+        return vec!["magic: not a GLB file".into()];
     }
     if rd32(data, 4) != 2 {
         e!("version GLB {} != 2", rd32(data, 4));
     }
     let total = rd32(data, 8) as usize;
     if total != data.len() {
-        e!(
-            "longueur d'en-tête {total} != taille du fichier {}",
-            data.len()
-        );
+        e!("header length {total} != file size {}", data.len());
     }
-    if !total.is_multiple_of(4) {
-        e!("longueur totale non multiple de 4");
+    if misaligned(total, 4) {
+        e!("total length not a multiple of 4");
     }
     let (mut off, mut n, mut jchunk, mut bin): (usize, usize, Option<&[u8]>, Option<&[u8]>) =
         (12, 0, None, None);
     while off < data.len() {
         if off + 8 > data.len() {
-            e!("en-tête de chunk tronqué à l'octet {off}");
+            e!("chunk header truncated at byte {off}");
             break;
         }
         let (clen, ctype) = (rd32(data, off) as usize, rd32(data, off + 4));
         let end = off + 8 + clen;
         if clen % 4 != 0 {
-            e!("chunk {n} : longueur {clen} non multiple de 4");
+            e!("chunk {n}: length {clen} not a multiple of 4");
         }
         if end > data.len() {
-            e!("chunk {n} : dépasse la fin du fichier");
+            e!("chunk {n}: past the end of the file");
             break;
         }
         let body = &data[off + 8..end];
         match (n, ctype) {
             (0, CHUNK_JSON) => jchunk = Some(body),
-            (0, _) => e!("le premier chunk n'est pas JSON"),
+            (0, _) => e!("first chunk is not JSON"),
             (1, CHUNK_BIN) => bin = Some(body),
-            (_, CHUNK_JSON) | (_, CHUNK_BIN) => e!("chunk {n} : JSON/BIN dupliqué ou mal placé"),
+            (_, CHUNK_JSON) | (_, CHUNK_BIN) => e!("chunk {n}: duplicate or misplaced JSON/BIN"),
             _ => {}
         }
         n += 1;
         off = end + (4 - clen % 4) % 4;
     }
     let Some(jchunk) = jchunk else {
-        e!("chunk JSON absent");
+        e!("missing JSON chunk");
         return errs;
     };
     if jchunk.is_empty() {
-        e!("chunk JSON vide");
+        e!("empty JSON chunk");
     }
     let trimmed = jchunk.iter().rposition(|&b| b != b' ').map_or(0, |p| p + 1);
     if jchunk[..trimmed]
         .last()
         .is_some_and(|b| b.is_ascii_whitespace() || *b == 0)
     {
-        e!("chunk JSON : bourrage autre que des espaces");
+        e!("JSON chunk: padding other than spaces");
     }
     let g: Value = match serde_json::from_slice(jchunk) {
         Ok(v) => v,
         Err(err) => {
-            e!("JSON invalide : {err}");
+            e!("invalid JSON: {err}");
             return errs;
         }
     };
     if !g.is_object() {
-        e!("JSON : objet attendu à la racine");
+        e!("JSON: object expected at root");
         return errs;
     }
     if g["asset"]["version"].as_str() != Some("2.0") {
@@ -1001,9 +1006,9 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     ] {
         if let Some(v) = g.get(k) {
             match v.as_array() {
-                None => e!("{k} : tableau attendu"),
-                Some(a) if a.is_empty() => e!("{k} : tableau vide interdit"),
-                Some(a) if a.iter().any(|x| !x.is_object()) => e!("{k} : élément non objet"),
+                None => e!("{k}: array expected"),
+                Some(a) if a.is_empty() => e!("{k}: empty array forbidden"),
+                Some(a) if a.iter().any(|x| !x.is_object()) => e!("{k}: non-object element"),
                 _ => {}
             }
         }
@@ -1018,7 +1023,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
         .filter_map(Value::as_str)
     {
         if !ext_used.contains(x) {
-            e!("extension requise {x} absente de extensionsUsed");
+            e!("required extension {x} missing from extensionsUsed");
         }
     }
     let mut found = BTreeSet::new();
@@ -1043,47 +1048,47 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     scan(&g, &mut found);
     for x in found {
         if !ext_used.contains(x) {
-            e!("extension {x} utilisée mais absente de extensionsUsed");
+            e!("extension {x} used but missing from extensionsUsed");
         }
         if x == "KHR_draco_mesh_compression" || x == "EXT_meshopt_compression" {
-            e!("extension {x} : géométrie compressée non vérifiable");
+            e!("extension {x}: compressed geometry cannot be checked");
         }
     }
     // ---- buffer
     let buffers = arr(&g, "buffers");
     if buffers.len() > 1 {
-        e!("plusieurs buffers (un seul buffer intégré attendu)");
+        e!("multiple buffers (a single embedded buffer expected)");
     }
     let blen = bin.map_or(0, |b| b.len());
     let mut buf_len = 0usize;
     if let Some(b) = buffers.first() {
         if b.get("uri").is_some() {
-            e!("buffers[0] : uri externe (GLB autonome attendu)");
+            e!("buffers[0]: external uri (self-contained GLB expected)");
         }
         match gu(b, "byteLength") {
-            None | Some(0) => e!("buffers[0].byteLength absent ou nul"),
+            None | Some(0) => e!("buffers[0].byteLength missing or zero"),
             Some(l) => {
                 buf_len = l;
                 if bin.is_none() {
-                    e!("buffers[0] sans chunk BIN");
+                    e!("buffers[0] without BIN chunk");
                 } else if l > blen || blen - l > 3 {
-                    e!("buffers[0].byteLength {l} incohérent avec le chunk BIN ({blen})");
+                    e!("buffers[0].byteLength {l} inconsistent with the BIN chunk ({blen})");
                 }
             }
         }
     } else if bin.is_some() {
-        e!("chunk BIN sans buffers[0]");
+        e!("BIN chunk without buffers[0]");
     }
     let binary = &bin.unwrap_or(&[])[..buf_len.min(blen)];
     if bin.is_some_and(|b| b[binary.len()..].iter().any(|&x| x != 0)) {
-        e!("chunk BIN : bourrage non nul");
+        e!("BIN chunk: non-zero padding");
     }
     // ---- bufferViews
     let views = arr(&g, "bufferViews");
     let mut view_ok = vec![true; views.len()];
     for (i, v) in views.iter().enumerate() {
         if gu(v, "buffer") != Some(0) || buffers.is_empty() {
-            e!("bufferView {i} : buffer inexistant");
+            e!("bufferView {i}: buffer does not exist");
             view_ok[i] = false;
         }
         let (o, l) = (
@@ -1091,24 +1096,23 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
             gu(v, "byteLength").unwrap_or(0),
         );
         if l == 0 {
-            e!("bufferView {i} : byteLength absent ou nul");
+            e!("bufferView {i}: byteLength missing or zero");
             view_ok[i] = false;
         }
         if o.checked_add(l).is_none_or(|end| end > binary.len()) {
-            e!("bufferView {i} dépasse le buffer");
+            e!("bufferView {i} exceeds the buffer");
             view_ok[i] = false;
         }
-        if let Some(s) = v.get("byteStride")
-            && !s
-                .as_u64()
+        if v.get("byteStride").is_some_and(|s| {
+            !s.as_u64()
                 .is_some_and(|s| (4..=252).contains(&s) && s % 4 == 0)
-        {
-            e!("bufferView {i} : byteStride invalide");
+        }) {
+            e!("bufferView {i}: invalid byteStride");
         }
-        if let Some(t) = v.get("target")
-            && !matches!(t.as_u64(), Some(34962 | 34963))
+        if v.get("target")
+            .is_some_and(|t| !matches!(t.as_u64(), Some(34962 | 34963)))
         {
-            e!("bufferView {i} : target invalide");
+            e!("bufferView {i}: invalid target");
         }
     }
     // ---- accessors
@@ -1132,19 +1136,19 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
         };
         let (cs, nc) = (comp_size(ctype), type_ncomp(&va.ty));
         if cs.is_none() {
-            e!("accessor {i} : componentType {ctype} invalide");
+            e!("accessor {i}: invalid componentType {ctype}");
         }
         if nc.is_none() {
-            e!("accessor {i} : type {:?} invalide", va.ty);
+            e!("accessor {i}: invalid type {:?}", va.ty);
         }
         if count == 0 {
-            e!("accessor {i} : count absent ou nul");
+            e!("accessor {i}: count missing or zero");
         }
         if normalized && matches!(ctype, 5125 | 5126) {
-            e!("accessor {i} : normalized sur un type non normalisable");
+            e!("accessor {i}: normalized on a non-normalizable type");
         }
         if a.get("sparse").is_some() {
-            e!("accessor {i} : sparse non vérifié par ce validateur");
+            e!("accessor {i}: sparse not checked by this validator");
         }
         let (Some(cs), Some(nc)) = (cs, nc) else {
             accs.push(va);
@@ -1156,30 +1160,30 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
         match view {
             None => {
                 if a.get("byteOffset").is_some() {
-                    e!("accessor {i} : byteOffset sans bufferView");
+                    e!("accessor {i}: byteOffset without bufferView");
                 }
                 if a.get("sparse").is_none() {
                     va.vals = Some(vec![0.0; count.saturating_mul(nc).min(1 << 28)]);
                 }
             }
             Some(bvi) => match views.get(bvi) {
-                None => e!("accessor {i} : bufferView {bvi} inexistant"),
-                Some(_) if !view_ok[bvi] => e!("accessor {i} : bufferView {bvi} invalide"),
+                None => e!("accessor {i}: bufferView {bvi} does not exist"),
+                Some(_) if !view_ok[bvi] => e!("accessor {i}: invalid bufferView {bvi}"),
                 Some(v) => {
                     let (voff, vlen) = (
                         gu(v, "byteOffset").unwrap_or(0),
                         gu(v, "byteLength").unwrap_or(0),
                     );
                     let stride = gu(v, "byteStride").unwrap_or(item);
-                    if !aoff.is_multiple_of(cs) || !(voff + aoff).is_multiple_of(cs) {
-                        e!("accessor {i} non aligné sur {cs} octets");
+                    if misaligned(aoff, cs) || misaligned(voff + aoff, cs) {
+                        e!("accessor {i} not aligned to {cs} bytes");
                     }
                     if voff % 4 != 0 {
-                        e!("accessor {i} : bufferView {bvi} non aligné sur 4 octets");
+                        e!("accessor {i}: bufferView {bvi} not aligned to 4 bytes");
                     }
-                    if stride < item || !stride.is_multiple_of(cs) {
+                    if stride < item || misaligned(stride, cs) {
                         e!(
-                            "accessor {i} : byteStride {stride} incompatible avec l'élément ({item} o)"
+                            "accessor {i}: byteStride {stride} incompatible with the element ({item} bytes)"
                         );
                     } else if count > 0 {
                         let need = (count - 1)
@@ -1187,7 +1191,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                             .and_then(|x| x.checked_add(item))
                             .and_then(|x| x.checked_add(aoff));
                         if need.is_none_or(|n| n > vlen) {
-                            e!("accessor {i} dépasse son bufferView");
+                            e!("accessor {i} exceeds its bufferView");
                         } else {
                             let start = voff + aoff;
                             let mut vals = Vec::with_capacity(count * nc);
@@ -1201,21 +1205,23 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 }
             },
         }
-        if let Some(vals) = &va.vals
-            && vals.iter().any(|v| !v.is_finite())
+        if va
+            .vals
+            .as_ref()
+            .is_some_and(|vals| vals.iter().any(|v| !v.is_finite()))
         {
-            e!("accessor {i} contient NaN/inf");
+            e!("accessor {i} contains NaN/inf");
         }
-        // min/max : par paire, de longueur ncomp, exacts
+        // min/max: paired, of length ncomp, exact
         let (mn, mx) = (a.get("min"), a.get("max"));
         va.has_min = mn.is_some() && mx.is_some();
         if mn.is_some() != mx.is_some() {
-            e!("accessor {i} : min et max doivent aller ensemble");
+            e!("accessor {i}: min and max must go together");
         }
         for (name, bound, is_min) in [("min", mn, true), ("max", mx, false)] {
             let Some(bound) = bound else { continue };
             let Some(b) = floats(Some(bound), nc) else {
-                e!("accessor {i} : {name} n'a pas {nc} nombres");
+                e!("accessor {i}: {name} does not have {nc} numbers");
                 continue;
             };
             let Some(vals) = va.vals.as_ref().filter(|v| !v.is_empty()) else {
@@ -1234,20 +1240,20 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                     declared
                 };
                 if declared != real {
-                    e!("accessor {i} : {name}[{c}] faux (déclaré {declared}, réel {real})");
+                    e!("accessor {i}: {name}[{c}] wrong (declared {declared}, actual {real})");
                 }
             }
         }
         accs.push(va);
     }
-    // ---- matériaux / textures / images / samplers
+    // ---- materials / textures / images / samplers
     let (mats, texs, imgs, samps) = (
         arr(&g, "materials"),
         arr(&g, "textures"),
         arr(&g, "images"),
         arr(&g, "samplers"),
     );
-    // (matériau, jeu de coordonnées UV requis)
+    // (material, required UV sets)
     let mut mat_texcoords: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); mats.len()];
     for (i, m) in mats.iter().enumerate() {
         let name = m["name"].as_str().unwrap_or("?");
@@ -1266,44 +1272,43 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
             let Some(info) = info else { continue };
             match gu(info, "index") {
                 Some(t) if t < texs.len() => {}
-                _ => e!("matériau {i} ({name}) : {k} -> texture inexistante"),
+                _ => e!("material {i} ({name}): {k} -> texture does not exist"),
             }
             mat_texcoords[i].insert(gu(info, "texCoord").unwrap_or(0));
         }
         let unit = |v: f64| (0.0..=1.0).contains(&v);
-        if let Some(f) = pbr.get("baseColorFactor")
-            && !floats(Some(f), 4).is_some_and(|f| f.iter().all(|&x| unit(x)))
+        if pbr
+            .get("baseColorFactor")
+            .is_some_and(|f| !floats(Some(f), 4).is_some_and(|f| f.iter().all(|&x| unit(x))))
         {
-            e!("matériau {i} ({name}) : baseColorFactor invalide");
+            e!("material {i} ({name}): invalid baseColorFactor");
         }
         for k in ["metallicFactor", "roughnessFactor"] {
-            if let Some(f) = pbr.get(k)
-                && !f.as_f64().is_some_and(unit)
-            {
-                e!("matériau {i} ({name}) : {k} hors [0,1]");
+            if pbr.get(k).is_some_and(|f| !f.as_f64().is_some_and(unit)) {
+                e!("material {i} ({name}): {k} outside [0,1]");
             }
         }
-        if let Some(f) = m.get("emissiveFactor")
-            && !floats(Some(f), 3).is_some_and(|f| f.iter().all(|&x| unit(x)))
+        if m.get("emissiveFactor")
+            .is_some_and(|f| !floats(Some(f), 3).is_some_and(|f| f.iter().all(|&x| unit(x))))
         {
-            e!("matériau {i} ({name}) : emissiveFactor invalide");
+            e!("material {i} ({name}): invalid emissiveFactor");
         }
-        if let Some(a) = m.get("alphaMode")
-            && !matches!(a.as_str(), Some("OPAQUE" | "MASK" | "BLEND"))
+        if m.get("alphaMode")
+            .is_some_and(|a| !matches!(a.as_str(), Some("OPAQUE" | "MASK" | "BLEND")))
         {
-            e!("matériau {i} ({name}) : alphaMode invalide");
+            e!("material {i} ({name}): invalid alphaMode");
         }
     }
     for (i, t) in texs.iter().enumerate() {
-        if let Some(s) = t.get("source")
-            && s.as_u64().is_none_or(|s| (s as usize) >= imgs.len())
+        if t.get("source")
+            .is_some_and(|s| s.as_u64().is_none_or(|s| (s as usize) >= imgs.len()))
         {
-            e!("texture {i} : image source inexistante");
+            e!("texture {i}: source image does not exist");
         }
-        if let Some(s) = t.get("sampler")
-            && s.as_u64().is_none_or(|s| (s as usize) >= samps.len())
+        if t.get("sampler")
+            .is_some_and(|s| s.as_u64().is_none_or(|s| (s as usize) >= samps.len()))
         {
-            e!("texture {i} : sampler inexistant");
+            e!("texture {i}: sampler does not exist");
         }
     }
     for (i, s) in samps.iter().enumerate() {
@@ -1314,68 +1319,68 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
         if bad("magFilter", &[9728, 9729])
             || bad("minFilter", &[9728, 9729, 9984, 9985, 9986, 9987])
         {
-            e!("sampler {i} : filtre invalide");
+            e!("sampler {i}: invalid filter");
         }
         if bad("wrapS", &[33071, 33648, 10497]) || bad("wrapT", &[33071, 33648, 10497]) {
-            e!("sampler {i} : wrap invalide");
+            e!("sampler {i}: invalid wrap");
         }
     }
     let mut image_views = BTreeSet::new();
     for (i, img) in imgs.iter().enumerate() {
         match (img.get("uri"), gu(img, "bufferView")) {
-            (Some(_), Some(_)) => e!("image {i} : uri et bufferView à la fois"),
-            (None, None) => e!("image {i} : ni uri ni bufferView"),
+            (Some(_), Some(_)) => e!("image {i}: both uri and bufferView"),
+            (None, None) => e!("image {i}: neither uri nor bufferView"),
             (Some(_), None) => {}
             (None, Some(bv)) => {
                 let Some(v) = views.get(bv).filter(|_| view_ok[bv]) else {
-                    e!("image {i} : bufferView {bv} inexistant ou invalide");
+                    e!("image {i}: bufferView {bv} missing or invalid");
                     continue;
                 };
                 image_views.insert(bv);
                 if v.get("target").is_some() || v.get("byteStride").is_some() {
-                    e!("image {i} : bufferView avec target/byteStride");
+                    e!("image {i}: bufferView with target/byteStride");
                 }
                 let o = gu(v, "byteOffset").unwrap_or(0);
                 let bytes = &binary[o..o + gu(v, "byteLength").unwrap_or(0)];
                 match img["mimeType"].as_str() {
                     Some("image/png") => {
                         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                            e!("image {i} : signature != image/png");
+                            e!("image {i}: signature != image/png");
                         } else if let Err(err) =
                             png::Decoder::new(std::io::Cursor::new(bytes)).read_info()
                         {
-                            e!("image {i} : PNG illisible ({err})");
+                            e!("image {i}: unreadable PNG ({err})");
                         }
                     }
                     Some("image/jpeg") => {
                         if !bytes.starts_with(b"\xff\xd8\xff") {
-                            e!("image {i} : signature != image/jpeg");
+                            e!("image {i}: signature != image/jpeg");
                         } else if !bytes.ends_with(b"\xff\xd9") {
-                            e!("image {i} : JPEG sans marqueur de fin");
+                            e!("image {i}: JPEG without end marker");
                         }
                     }
-                    Some(other) => e!("image {i} : mimeType {other} non géré"),
-                    None => e!("image {i} : mimeType absent (requis avec bufferView)"),
+                    Some(other) => e!("image {i}: unsupported mimeType {other}"),
+                    None => e!("image {i}: missing mimeType (required with bufferView)"),
                 }
             }
         }
     }
     // ---- meshes
     let meshes = arr(&g, "meshes");
-    // usage de chaque bufferView : (indices, accessors d'attributs)
+    // usage of each bufferView: (indices, attribute accessors)
     let mut view_idx = vec![false; views.len()];
     let mut view_vtx: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); views.len()];
     for (mi, m) in meshes.iter().enumerate() {
         let prims = arr(m, "primitives");
         if prims.is_empty() {
-            e!("mesh {mi} : sans primitive");
+            e!("mesh {mi}: no primitive");
         }
         for (pi, p) in prims.iter().enumerate() {
             let w = format!("mesh {mi} prim {pi}");
             let mode = match p.get("mode") {
                 None => 4,
                 Some(v) => v.as_u64().filter(|&x| x <= 6).unwrap_or_else(|| {
-                    e!("{w} : mode invalide");
+                    e!("{w}: invalid mode");
                     4
                 }),
             };
@@ -1384,13 +1389,13 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 .and_then(Value::as_object)
                 .filter(|o| !o.is_empty())
             else {
-                e!("{w} : attributes absent ou vide");
+                e!("{w}: attributes missing or empty");
                 continue;
             };
             let mut nvert: Option<usize> = None;
             for (sem, v) in at {
                 let Some(a) = v.as_u64().and_then(|x| accs.get(x as usize)) else {
-                    e!("{w} : {sem} -> accessor inexistant");
+                    e!("{w}: {sem} -> accessor does not exist");
                     continue;
                 };
                 let ai = v.as_u64().unwrap() as usize;
@@ -1403,7 +1408,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 match nvert {
                     None => nvert = Some(a.count),
                     Some(n) if n != a.count => {
-                        e!("{w} : {sem} a {} éléments, attendu {n}", a.count)
+                        e!("{w}: {sem} has {} elements, expected {n}", a.count)
                     }
                     _ => {}
                 }
@@ -1424,33 +1429,34 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                     (_, "WEIGHTS") if indexed => a.ty == "VEC4" && (f || un),
                     _ if sem.starts_with('_') => true,
                     _ => {
-                        e!("{w} : sémantique d'attribut {sem} inconnue");
+                        e!("{w}: unknown attribute semantic {sem}");
                         true
                     }
                 };
                 if !ok {
-                    e!("{w} : {sem} de type invalide ({} / {})", a.ty, a.ctype);
+                    e!("{w}: {sem} has invalid type ({} / {})", a.ty, a.ctype);
                 }
                 if sem == "POSITION" && !a.has_min {
-                    e!("{w} : POSITION sans min/max");
+                    e!("{w}: POSITION without min/max");
                 }
-                if (sem == "NORMAL" || sem == "TANGENT")
-                    && ok
-                    && let Some(vals) = &a.vals
+                if let Some(vals) = a
+                    .vals
+                    .as_ref()
+                    .filter(|_| ok && (sem == "NORMAL" || sem == "TANGENT"))
                 {
                     let mut worst = 0.0f64;
                     let mut bad_w = false;
                     for r in vals.chunks_exact(a.ncomp) {
                         let d = ((r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt() - 1.0).abs();
-                        // d NaN (déjà signalé) : max() l'ignore
+                        // d NaN (already reported): max() ignores it
                         worst = worst.max(d);
                         bad_w |= sem == "TANGENT" && r[3] != 1.0 && r[3] != -1.0;
                     }
                     if worst > 5e-3 {
-                        e!("{w} : {sem} non unitaire (écart {worst:.4})");
+                        e!("{w}: {sem} not unit length (deviation {worst:.4})");
                     }
                     if bad_w {
-                        e!("{w} : TANGENT.w != ±1");
+                        e!("{w}: TANGENT.w != +-1");
                     }
                 }
             }
@@ -1460,34 +1466,34 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 .and_then(|x| accs.get(x as usize))
                 .map(|a| a.count)
             else {
-                e!("{w} : POSITION absente");
+                e!("{w}: missing POSITION");
                 continue;
             };
             let mut nelem = nvert;
             if let Some(iv) = p.get("indices") {
                 match iv.as_u64().and_then(|x| accs.get(x as usize)) {
-                    None => e!("{w} : indices -> accessor inexistant"),
+                    None => e!("{w}: indices -> accessor does not exist"),
                     Some(ia) => {
                         nelem = ia.count;
                         match ia.view {
                             Some(bv) if bv < views.len() => {
                                 view_idx[bv] = true;
                                 if views[bv].get("byteStride").is_some() {
-                                    e!("{w} : bufferView d'indices avec byteStride");
+                                    e!("{w}: index bufferView with byteStride");
                                 }
                             }
                             Some(_) => {}
-                            None => e!("{w} : indices sans bufferView"),
+                            None => e!("{w}: indices without bufferView"),
                         }
                         if ia.ty != "SCALAR"
                             || !matches!(ia.ctype, 5121 | 5123 | 5125)
                             || ia.normalized
                         {
-                            e!("{w} : indices de type invalide ({} / {})", ia.ty, ia.ctype);
+                            e!("{w}: indices have invalid type ({} / {})", ia.ty, ia.ctype);
                         } else if let Some(vals) = &ia.vals {
                             let mx = vals.iter().copied().fold(0.0, f64::max);
                             if mx >= nvert as f64 {
-                                e!("{w} : indice hors bornes ({mx} >= {nvert})");
+                                e!("{w}: index out of bounds ({mx} >= {nvert})");
                             }
                             let restart = match ia.ctype {
                                 5121 => 255.0,
@@ -1495,7 +1501,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                                 _ => 4294967295.0,
                             };
                             if vals.contains(&restart) {
-                                e!("{w} : indice = valeur de restart");
+                                e!("{w}: index = restart value");
                             }
                         }
                     }
@@ -1509,14 +1515,14 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 _ => true,
             };
             if !count_ok || nelem == 0 {
-                e!("{w} : nombre d'éléments {nelem} incompatible avec le mode {mode}");
+                e!("{w}: element count {nelem} incompatible with mode {mode}");
             }
             for (ti, t) in arr(p, "targets").iter().enumerate() {
                 for (sem, v) in t.as_object().into_iter().flatten() {
                     match v.as_u64().and_then(|x| accs.get(x as usize)) {
-                        None => e!("{w} : target {ti} {sem} -> accessor inexistant"),
+                        None => e!("{w}: target {ti} {sem} -> accessor does not exist"),
                         Some(a) if a.count != nvert => {
-                            e!("{w} : target {ti} {sem} de taille différente")
+                            e!("{w}: target {ti} {sem} has a different size")
                         }
                         _ => {}
                     }
@@ -1524,18 +1530,18 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
             }
             if let Some(mv) = p.get("material") {
                 match mv.as_u64().map(|x| x as usize).filter(|&x| x < mats.len()) {
-                    None => e!("{w} : matériau inexistant"),
+                    None => e!("{w}: material does not exist"),
                     Some(mat) => {
                         for tc in &mat_texcoords[mat] {
                             if !at.contains_key(&format!("TEXCOORD_{tc}")) {
                                 e!(
-                                    "{w} : matériau texturé ({}) sans TEXCOORD_{tc}",
+                                    "{w}: textured material ({}) without TEXCOORD_{tc}",
                                     mats[mat]["name"].as_str().unwrap_or("?")
                                 );
                             }
                         }
                         if mats[mat].get("normalTexture").is_some() && !at.contains_key("NORMAL") {
-                            e!("{w} : normalTexture sans NORMAL");
+                            e!("{w}: normalTexture without NORMAL");
                         }
                     }
                 }
@@ -1545,23 +1551,23 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     for (bv, v) in views.iter().enumerate() {
         let (is_idx, nvtx) = (view_idx[bv], view_vtx[bv].len());
         if is_idx && nvtx > 0 {
-            e!("bufferView {bv} : utilisé à la fois pour des indices et des attributs");
+            e!("bufferView {bv}: used for both indices and attributes");
         }
         if image_views.contains(&bv) && (is_idx || nvtx > 0) {
-            e!("bufferView {bv} : partagé entre une image et de la géométrie");
+            e!("bufferView {bv}: shared between an image and geometry");
         }
         match gu(v, "target") {
             Some(34963) if nvtx > 0 => {
-                e!("bufferView {bv} : target ELEMENT_ARRAY_BUFFER sur des attributs")
+                e!("bufferView {bv}: target ELEMENT_ARRAY_BUFFER on attributes")
             }
-            Some(34962) if is_idx => e!("bufferView {bv} : target ARRAY_BUFFER sur des indices"),
+            Some(34962) if is_idx => e!("bufferView {bv}: target ARRAY_BUFFER on indices"),
             _ => {}
         }
         if nvtx > 1 && v.get("byteStride").is_none() {
-            e!("bufferView {bv} : byteStride requis (plusieurs accessors d'attributs)");
+            e!("bufferView {bv}: byteStride required (several attribute accessors)");
         }
     }
-    // ---- nœuds / scènes / skins / animations
+    // ---- nodes / scenes / skins / animations
     let nodes = arr(&g, "nodes");
     let mut parent: Vec<Option<usize>> = vec![None; nodes.len()];
     for (i, nd) in nodes.iter().enumerate() {
@@ -1574,7 +1580,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 .get(k)
                 .is_some_and(|v| v.as_u64().is_none_or(|v| (v as usize) >= len))
             {
-                e!("nœud {i} : {k} inexistant");
+                e!("node {i}: {k} does not exist");
             }
         }
         for c in arr(nd, "children") {
@@ -1583,31 +1589,31 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 .map(|c| c as usize)
                 .filter(|&c| c < nodes.len() && c != i)
             {
-                None => e!("nœud {i} : enfant invalide"),
-                Some(c) if parent[c].is_some() => e!("nœud {c} : plusieurs parents"),
+                None => e!("node {i}: invalid child"),
+                Some(c) if parent[c].is_some() => e!("node {c}: multiple parents"),
                 Some(c) => parent[c] = Some(i),
             }
         }
         if let Some(m) = nd.get("matrix") {
             if floats(Some(m), 16).is_none() {
-                e!("nœud {i} : matrix invalide");
+                e!("node {i}: invalid matrix");
             }
             if ["translation", "rotation", "scale"]
                 .iter()
                 .any(|k| nd.get(*k).is_some())
             {
-                e!("nœud {i} : matrix et TRS à la fois");
+                e!("node {i}: both matrix and TRS");
             }
         }
         for (k, len) in [("translation", 3), ("scale", 3), ("rotation", 4)] {
             if let Some(v) = nd.get(k) {
                 match floats(Some(v), len) {
-                    None => e!("nœud {i} : {k} invalide"),
+                    None => e!("node {i}: invalid {k}"),
                     Some(q)
                         if k == "rotation"
                             && (q.iter().map(|x| x * x).sum::<f64>().sqrt() - 1.0).abs() > 5e-3 =>
                     {
-                        e!("nœud {i} : rotation non unitaire")
+                        e!("node {i}: rotation not unit length")
                     }
                     _ => {}
                 }
@@ -1619,7 +1625,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
         while let Some(pn) = cur {
             steps += 1;
             if steps > nodes.len() {
-                e!("nœud {i} : cycle dans la hiérarchie");
+                e!("node {i}: cycle in the hierarchy");
                 break;
             }
             cur = parent[pn];
@@ -1629,8 +1635,8 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     for (i, s) in scenes.iter().enumerate() {
         for r in arr(s, "nodes") {
             match r.as_u64().map(|r| r as usize).filter(|&r| r < nodes.len()) {
-                None => e!("scène {i} : nœud inexistant"),
-                Some(r) if parent[r].is_some() => e!("scène {i} : nœud {r} n'est pas une racine"),
+                None => e!("scene {i}: node does not exist"),
+                Some(r) if parent[r].is_some() => e!("scene {i}: node {r} is not a root"),
                 _ => {}
             }
         }
@@ -1638,19 +1644,19 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
     if g.get("scene")
         .is_some_and(|s| s.as_u64().is_none_or(|s| (s as usize) >= scenes.len()))
     {
-        e!("scene : scène inexistante");
+        e!("scene: scene does not exist");
     }
     let acc_ok =
         |v: Option<&Value>| v.is_none_or(|v| v.as_u64().is_some_and(|x| (x as usize) < accs.len()));
     for (i, s) in arr(&g, "skins").iter().enumerate() {
         if !acc_ok(s.get("inverseBindMatrices")) {
-            e!("skin {i} : inverseBindMatrices inexistant");
+            e!("skin {i}: inverseBindMatrices does not exist");
         }
         if arr(s, "joints")
             .iter()
             .any(|j| j.as_u64().is_none_or(|j| (j as usize) >= nodes.len()))
         {
-            e!("skin {i} : joint inexistant");
+            e!("skin {i}: joint does not exist");
         }
     }
     for (i, an) in arr(&g, "animations").iter().enumerate() {
@@ -1660,7 +1666,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                 || !acc_ok(s.get("input"))
                 || !acc_ok(s.get("output"))
             {
-                e!("animation {i} : accessor de sampler inexistant");
+                e!("animation {i}: sampler accessor does not exist");
             }
         }
     }
@@ -1698,14 +1704,14 @@ mod tests {
         assert_eq!(names.len(), 11);
         assert_eq!(names[0], "acier_laque");
         assert_eq!(g.material_index("bouteille"), Some(1));
-        assert_eq!(g.material_index("inexistant"), None);
+        assert_eq!(g.material_index("missing"), None);
         let prims = g.primitives();
         assert_eq!(prims.len(), 14);
         assert_eq!(prims[2].material, Some(1));
         let (pos, nrm, idx) = g.read_primitive(prims[0]).unwrap();
         assert_eq!((pos.len(), idx.len()), (21144, 52836));
         assert_eq!(nrm.unwrap().len(), pos.len());
-        // le fichier d'origine passe le validateur tel quel
+        // the original file passes the validator as is
         assert_eq!(validate(Path::new(SRC)), Vec::<String>::new());
     }
 
@@ -1714,9 +1720,9 @@ mod tests {
         let g = Glb::load(Path::new(SRC)).unwrap();
         let m = g.mesh_world_matrices();
         assert_eq!(m.len(), 14);
-        // mesh 1 : instancié (base_shelf sans transformation, puis shelf_n translatés) -> le premier
+        // mesh 1: instanced (base_shelf untransformed, then translated shelf_n) -> the first
         assert_eq!(m[1], IDENT.map(|x| x as f32));
-        // TRS : translation en 12..14, rotation de 90° autour de Z envoie X sur Y
+        // TRS: translation in 12..14, 90 deg rotation about Z maps X to Y
         let h = (0.5f64).sqrt();
         let l = node_local(
             &json!({"translation": [1.0, 2.0, 3.0], "rotation": [0.0, 0.0, h, h], "scale": [2.0, 1.0, 1.0]}),
@@ -1744,7 +1750,7 @@ mod tests {
         }
         assert_eq!(g.json["nodes"], g2.json["nodes"]);
         assert_eq!(g.json["materials"], g2.json["materials"]);
-        // idempotence : un second aller-retour donne les mêmes octets
+        // idempotence: a second roundtrip gives the same bytes
         assert_eq!(g2.to_bytes().unwrap(), bytes);
         let path = out("roundtrip.glb");
         g2.save(&path).unwrap();
@@ -1766,7 +1772,7 @@ mod tests {
     fn textured() -> Glb {
         let mut g = Glb::load(Path::new(SRC)).unwrap();
         let p = g.primitives()[0];
-        // le matériau est partagé : toutes ses primitives reçoivent UV + tangentes
+        // the material is shared: all its primitives get UVs + tangents
         for q in g
             .primitives()
             .into_iter()
@@ -1774,7 +1780,7 @@ mod tests {
         {
             let (pos, nrm, idx) = g.read_primitive(q).unwrap();
             let uv: Vec<[f32; 2]> = pos.iter().map(|v| [v[0], v[1]]).collect();
-            // tangente factice mais unitaire, w = +1
+            // dummy but unit tangent, w = +1
             let tan = vec![[1.0f32, 0.0, 0.0, 1.0]; pos.len()];
             g.set_geometry(q, &pos, nrm.as_ref().unwrap(), &idx, Some(&uv), Some(&tan));
         }
@@ -1803,7 +1809,7 @@ mod tests {
         g.save(&path).unwrap();
         assert_eq!(validate(&path), Vec::<String>::new());
         let g2 = Glb::load(&path).unwrap();
-        // par primitive retouchée : 3 anciens accessors purgés, 5 nouveaux
+        // per edited primitive: 3 old accessors purged, 5 new ones
         let k = g
             .primitives()
             .iter()
@@ -1833,11 +1839,11 @@ mod tests {
             5123
         );
         assert_eq!(vertex_counts(&g), vertex_counts(&g2));
-        // idempotence après modification
+        // idempotence after modification
         assert_eq!(g2.to_bytes().unwrap(), std::fs::read(&path).unwrap());
     }
 
-    /// Le validateur doit réellement détecter les fichiers cassés.
+    /// The validator must actually detect broken files.
     #[test]
     fn glb_validate_detects() {
         let good = textured().to_bytes().unwrap();
@@ -1846,7 +1852,7 @@ mod tests {
             let errs = validate_bytes(d);
             assert!(
                 errs.iter().any(|x| x.contains(what)),
-                "attendu {what:?}, obtenu {errs:?}"
+                "expected {what:?}, got {errs:?}"
             );
         };
         let bin0 = 20 + rd32(&good, 12) as usize + 8;
@@ -1857,41 +1863,41 @@ mod tests {
         };
         let prim = &g.json["meshes"][0]["primitives"][0];
         let at = |k: &str| prim["attributes"][k].as_u64().unwrap() as usize;
-        // position modifiée -> max faux
+        // modified position -> wrong max
         let mut d = good.clone();
         let o = view_off(at("POSITION"));
         d[o..o + 4].copy_from_slice(&1000f32.to_le_bytes());
-        has(&d, "max[0] faux");
+        has(&d, "max[0] wrong");
         // NaN
         d[o..o + 4].copy_from_slice(&f32::NAN.to_le_bytes());
         has(&d, "NaN/inf");
-        // indice hors bornes, puis valeur de restart
+        // out-of-bounds index, then restart value
         let mut d = good.clone();
         let o = view_off(prim["indices"].as_u64().unwrap() as usize);
         d[o..o + 2].copy_from_slice(&60000u16.to_le_bytes());
-        has(&d, "indice hors bornes");
+        has(&d, "index out of bounds");
         d[o..o + 2].copy_from_slice(&65535u16.to_le_bytes());
         has(&d, "restart");
-        // normale non unitaire, tangente w = 0
+        // non-unit normal, tangent w = 0
         let mut d = good.clone();
         let o = view_off(at("NORMAL"));
         d[o..o + 12].copy_from_slice(&[0u8; 12]);
-        has(&d, "NORMAL non unitaire");
+        has(&d, "NORMAL not unit length");
         let o = view_off(at("TANGENT"));
         d[o + 12..o + 16].copy_from_slice(&0f32.to_le_bytes());
         has(&d, "TANGENT.w");
-        // image corrompue
+        // corrupted image
         let mut d = good.clone();
         let bv = g.json["images"][0]["bufferView"].as_u64().unwrap() as usize;
         let o = bin0 + g.json["bufferViews"][bv]["byteOffset"].as_u64().unwrap() as usize;
         d[o] = 0;
         has(&d, "signature != image/png");
-        // conteneur : fichier tronqué, longueur d'en-tête fausse
-        has(&good[..good.len() - 4], "taille du fichier");
+        // container: truncated file, wrong header length
+        has(&good[..good.len() - 4], "file size");
         let mut d = good.clone();
         d[8..12].copy_from_slice(&((good.len() + 4) as u32).to_le_bytes());
-        has(&d, "longueur d'en-tête");
-        // JSON altéré : références cassées, attributs incohérents
+        has(&d, "header length");
+        // altered JSON: broken references, inconsistent attributes
         let rebuild = |edit: &dyn Fn(&mut Value)| {
             let mut j = g.json.clone();
             edit(&mut j);
@@ -1910,19 +1916,19 @@ mod tests {
         assert!(validate_bytes(&rebuild(&|_| {})).is_empty());
         has(
             &rebuild(&|j| j["textures"][0]["source"] = json!(9)),
-            "image source inexistante",
+            "source image does not exist",
         );
         has(
             &rebuild(&|j| j["textures"][0]["sampler"] = json!(9)),
-            "sampler inexistant",
+            "sampler does not exist",
         );
         has(
             &rebuild(&|j| j["materials"][0]["normalTexture"]["index"] = json!(9)),
-            "texture inexistante",
+            "texture does not exist",
         );
         has(
             &rebuild(&|j| j["meshes"][0]["primitives"][0]["material"] = json!(99)),
-            "matériau inexistant",
+            "material does not exist",
         );
         has(
             &rebuild(&|j| {
@@ -1933,11 +1939,11 @@ mod tests {
                         .remove("TEXCOORD_0"),
                 )
             }),
-            "sans TEXCOORD_0",
+            "without TEXCOORD_0",
         );
         has(
             &rebuild(&|j| j["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = json!(3)),
-            "éléments, attendu",
+            "elements, expected",
         );
         has(
             &rebuild(&|j| {
@@ -1948,36 +1954,36 @@ mod tests {
                         .remove("min"),
                 )
             }),
-            "POSITION sans min/max",
+            "POSITION without min/max",
         );
         has(
             &rebuild(&|j| j["accessors"][0]["count"] = json!(100_000_000)),
-            "dépasse son bufferView",
+            "exceeds its bufferView",
         );
         has(
             &rebuild(&|j| j["bufferViews"][0]["byteLength"] = json!(1_000_000_000)),
-            "dépasse le buffer",
+            "exceeds the buffer",
         );
         has(
             &rebuild(&|j| {
                 j["bufferViews"][3]["byteOffset"] =
                     json!(j["bufferViews"][3]["byteOffset"].as_u64().unwrap() + 1)
             }),
-            "non aligné",
+            "not aligned",
         );
         has(
             &rebuild(&|j| j["samplers"][0]["wrapS"] = json!(1)),
-            "wrap invalide",
+            "invalid wrap",
         );
         has(
             &rebuild(&|j| j["nodes"][0]["mesh"] = json!(99)),
-            "mesh inexistant",
+            "mesh does not exist",
         );
         has(
             &rebuild(&|j| j["buffers"][0]["byteLength"] = json!(8)),
-            "incohérent avec le chunk BIN",
+            "inconsistent with the BIN chunk",
         );
-        // chargement : erreurs propres, pas de panique
+        // loading: clean errors, no panic
         assert!(Glb::from_bytes(b"nope").is_err());
         assert!(Glb::from_bytes(&good[..good.len() / 2]).is_err());
         assert!(

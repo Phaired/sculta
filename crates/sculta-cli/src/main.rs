@@ -65,11 +65,6 @@ fn print_help() {
 #[cfg(feature = "tex")]
 mod tex;
 
-/// True when a part of the scene has a `mat(tex=...)` material.
-fn scene_has_tex(scene: &Scene) -> bool {
-    scene.part_names().iter().any(|n| scene.get_part(n).is_ok_and(|m| m.materials.iter().any(|m| m.tex.is_some())))
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
@@ -479,7 +474,7 @@ fn main() {
 
     match eval_script_typed(&mut scene, dialect, &src) {
         Ok(obs) => {
-            let textured = scene_has_tex(&scene);
+            let textured = scene.has_tex_materials();
             if textured && !cfg!(feature = "tex") {
                 eprintln!("tex= ignored: built without feature \"tex\"");
             }
@@ -509,17 +504,34 @@ fn main() {
                 }
                 process::exit(1);
             };
+            #[cfg(feature = "tex")]
+            let tex_root = scene.fs_import_root.clone();
+            #[cfg(feature = "tex")]
+            let tex_fs = tex::Fs { allow: allow_fs_import, root: tex_root.as_deref() };
             if let Some(ref out) = out_path {
+                #[cfg(feature = "tex")]
+                let is_glb = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+                // Formats without images get the average colour of each texture (feature `tex`).
+                #[cfg(feature = "tex")]
+                let flat = if textured && !is_glb {
+                    Some(tex::flat_scene(&scene, &tex_dir, tex_fs).unwrap_or_else(|e| fail_output(format!("tex: {e}"))))
+                } else {
+                    None
+                };
+                #[cfg(feature = "tex")]
+                let src_scene = flat.as_ref().unwrap_or(&scene);
+                #[cfg(not(feature = "tex"))]
+                let src_scene = &scene;
                 if export_scene {
-                    if let Err(e) = scene.export_scene_path(out) {
+                    if let Err(e) = src_scene.export_scene_path(out) {
                         fail_output(format!("scene export failed: {e}"));
                     }
-                } else if let Err(e) = scene.export(out, None) {
+                } else if let Err(e) = src_scene.export(out, None) {
                     fail_output(format!("export failed: {e}"));
                 }
                 #[cfg(feature = "tex")]
-                if textured && out.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb")) {
-                    match tex::bake_file(out, &tex_dir, allow_fs_import) {
+                if textured && is_glb {
+                    match tex::bake_file(out, &tex_dir, tex_fs) {
                         Ok(Some(line)) => eprintln!("{line}"),
                         Ok(None) => {}
                         Err(e) => fail_output(format!("tex: {e}")),
@@ -528,7 +540,7 @@ fn main() {
             }
             #[cfg(feature = "tex")]
             if let Some(png) = render_path.take_if(|_| textured) {
-                if let Err(e) = tex::render(&scene, export_scene, &png, render_size, &render_view, &tex_dir, allow_fs_import) {
+                if let Err(e) = tex::render(&scene, export_scene, &png, render_size, &render_view, &tex_dir, tex_fs) {
                     fail_output(format!("render failed: tex: {e}"));
                 }
             }

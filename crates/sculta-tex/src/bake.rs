@@ -10,12 +10,12 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
-/// Ordre des instances d'un matériau (GLB Y-up) :
-/// - défaut : tri par x, puis z, puis y (à une tolérance près) ;
-/// - `"x"`, `"-z"`, `"xz"`… : axes avec signe ; le DERNIER axe est le critère principal
-///   (`"xz"` = rangées selon z croissant, puis x croissant dans chaque rangée) ;
-/// - `"angle"` : θ = atan2(-(z - cz), x - cx) ramené dans [0, 2π), (cx, cz) = moyenne des
-///   centres ; 0 sur +X, croissant dans le sens antihoraire vu de dessus. `"-angle"` : horaire.
+/// Instance order of a material (GLB Y-up):
+/// - default: sort by x, then z, then y (within a tolerance);
+/// - `"x"`, `"-z"`, `"xz"`...: signed axes; the LAST axis is the primary key
+///   (`"xz"` = rows by increasing z, then increasing x within each row);
+/// - `"angle"`: θ = atan2(-(z - cz), x - cx) wrapped to [0, 2π), (cx, cz) = mean of the
+///   centres; 0 on +X, increasing counter-clockwise seen from above. `"-angle"`: clockwise.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Order {
     pub text: String,
@@ -25,7 +25,7 @@ pub struct Order {
 impl Default for Order {
     fn default() -> Order {
         Order {
-            text: "x,z,y (défaut)".into(),
+            text: "x,z,y (default)".into(),
             kind: OrderKind::Default,
         }
     }
@@ -42,7 +42,7 @@ enum OrderKind {
 pub fn parse_order(s: &str) -> Result<Order, String> {
     let t = s.trim();
     let kind = match t {
-        "" | "default" | "defaut" | "défaut" => OrderKind::Default,
+        "" | "default" => OrderKind::Default,
         "angle" => OrderKind::Angle(false),
         "-angle" => OrderKind::Angle(true),
         _ => {
@@ -58,20 +58,20 @@ pub fn parse_order(s: &str) -> Result<Order, String> {
                     }
                     _ => {
                         return Err(format!(
-                            "order '{s}' inconnu (angle, -angle, x, -x, y, z, xz, x-z…)"
+                            "unknown order '{s}' (angle, -angle, x, -x, y, z, xz, x-z...)"
                         ));
                     }
                 }
             }
             if axes.is_empty() {
-                return Err(format!("order '{s}' : aucun axe"));
+                return Err(format!("order '{s}': no axis"));
             }
             OrderKind::Axes(axes)
         }
     };
     Ok(Order {
         text: if kind == OrderKind::Default {
-            "x,z,y (défaut)".into()
+            "x,z,y (default)".into()
         } else {
             t.to_string()
         },
@@ -79,8 +79,8 @@ pub fn parse_order(s: &str) -> Result<Order, String> {
     })
 }
 
-/// Rang entier de chaque valeur : les valeurs triées séparées de moins de `tol` partagent
-/// le même rang (clé de tri stable, insensible au bruit numérique).
+/// Integer rank of each value: sorted values closer than `tol` share the same rank
+/// (stable sort key, robust to numerical noise).
 fn axis_ranks(vals: &[f64], tol: f64) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..vals.len()).collect();
     idx.sort_by(|&a, &b| vals[a].total_cmp(&vals[b]));
@@ -95,12 +95,12 @@ fn axis_ranks(vals: &[f64], tol: f64) -> Vec<f64> {
     out
 }
 
-/// Indice de chaque instance selon `order`, après regroupement des instances dont les centres
-/// sont à moins de `group` mètres en XZ (liaison simple). Renvoie (indice par instance,
-/// nombre de groupes) ; sans regroupement, chaque instance est son propre groupe.
+/// Index of each instance by `order`, after grouping instances whose centres are closer than
+/// `group` metres in XZ (single linkage). Returns (index per instance, number of groups);
+/// without grouping, each instance is its own group.
 pub fn instance_indices(centers: &[[f32; 3]], order: &Order, group: f32) -> (Vec<usize>, usize) {
     let n = centers.len();
-    // --- groupes (union-find)
+    // --- groups (union-find)
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(p: &mut [usize], mut a: usize) -> usize {
         while p[a] != a {
@@ -145,7 +145,7 @@ pub fn instance_indices(centers: &[[f32; 3]], order: &Order, group: f32) -> (Vec
         .map(|(s, c)| [s[0] / c, s[1] / c, s[2] / c])
         .collect();
     let ng = gc.len();
-    // --- clés de tri
+    // --- sort keys
     let mut diag = 0.0f64;
     for d in 0..3 {
         let (lo, hi) = gc
@@ -168,7 +168,7 @@ pub fn instance_indices(centers: &[[f32; 3]], order: &Order, group: f32) -> (Vec
             });
             for (k, c) in keys.iter_mut().zip(&gc) {
                 let dz = if *cw { c[2] - cz } else { cz - c[2] };
-                // petite marge : une instance exactement sur +X garde l'indice 0
+                // small margin: an instance exactly on +X keeps index 0
                 k.push((dz.atan2(c[0] - cx) + 1e-4).rem_euclid(std::f64::consts::TAU));
             }
         }
@@ -243,7 +243,7 @@ fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Cartes 8 bits d'un matériau (atlas ou tuile).
+/// 8-bit maps of a material (atlas or single tile).
 struct Maps {
     w: u32,
     h: u32,
@@ -267,7 +267,7 @@ impl Maps {
             nrm,
         }
     }
-    /// Colle une texture rendue en (x, y) avec une marge `pad` répliquant les bords.
+    /// Pastes a rendered texture at (x, y) with a `pad` margin replicating its edges.
     fn paste(&mut self, img: &Images, nrm: &[[f32; 3]], x: u32, y: u32, pad: u32) {
         let r = img.res as i64;
         for yy in -(pad as i64)..(r + pad as i64) {
@@ -305,11 +305,14 @@ pub struct BakeOpts {
     pub allow_fs: bool,
     /// Upper bound of the per-variant texture size in pixels (previews, tests).
     pub max_size: u32,
+    /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
+    /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
+    pub fs_root: Option<std::path::PathBuf>,
 }
 
 impl Default for BakeOpts {
     fn default() -> Self {
-        BakeOpts { jpeg_quality: 90, yup: true, allow_fs: true, max_size: 4096 }
+        BakeOpts { jpeg_quality: 90, yup: true, allow_fs: true, max_size: 4096, fs_root: None }
     }
 }
 
@@ -341,18 +344,25 @@ impl Report {
 }
 
 /// `.ftex` source of a [`TexRef`]: inline when `src` contains `=`, else a `.ftex` file
-/// resolved against `base_dir`.
-pub fn load_source(tex: &TexRef, base_dir: &Path, allow_fs: bool) -> Result<String, String> {
+/// resolved against `base_dir`, subject to `opts.allow_fs` and `opts.fs_root`.
+pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<String, String> {
     if tex.src.contains('=') {
         return Ok(tex.src.clone());
     }
-    if !allow_fs {
+    if !opts.allow_fs {
         return Err(format!("tex=\"{}\": file access is disabled, use an inline source", tex.src));
     }
     if !tex.src.to_ascii_lowercase().ends_with(".ftex") {
         return Err(format!("tex=\"{}\": expected a .ftex path or an inline source (containing '=')", tex.src));
     }
-    let path = base_dir.join(&tex.src);
+    let mut path = base_dir.join(&tex.src);
+    if let Some(root) = &opts.fs_root {
+        let root_c = std::fs::canonicalize(root).map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
+        path = std::fs::canonicalize(&path).map_err(|e| format!("tex=\"{}\": cannot resolve '{}': {e}", tex.src, path.display()))?;
+        if !path.starts_with(&root_c) {
+            return Err(format!("tex=\"{}\": path escapes allowed directory '{}'", tex.src, root.display()));
+        }
+    }
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -557,7 +567,7 @@ fn bake_material(
     opts: &BakeOpts,
     image_bytes: &mut usize,
 ) -> Result<String, String> {
-    let src = load_source(tex, base_dir, opts.allow_fs)?;
+    let src = load_source(tex, base_dir, opts)?;
     let order = script_order(&tex.order)?;
     let set = tex_set(tex);
     let per: Vec<(String, Vec<Value>)> = tex.per.iter().map(|(k, l)| (k.clone(), l.iter().map(tex_value).collect())).collect();
@@ -743,9 +753,9 @@ fn bake_material(
     Ok(format!("{name}: {info}, verts {nv0}->{nv1}, {} KB", bytes / 1024))
 }
 
-/// Répartit les instances entre variantes. Sans `per_instance` : une variante par graine
-/// (comportement historique). Avec : une variante par combinaison distincte de valeurs
-/// (× graine si `variants` > 1). Renvoie (variante par instance, liste des variantes).
+/// Assigns instances to variants. Without `per_instance`: one variant per seed. With it: one
+/// variant per distinct combination of values (× seed when `variants` > 1). Returns (variant
+/// per instance, list of variants).
 type VariantPlan = (Vec<usize>, Vec<(Vec<(String, Value)>, u32)>);
 fn plan_variants(
     per: &[(String, Vec<Value>)],
@@ -783,7 +793,7 @@ mod tests {
     use super::*;
 
     fn ring(n: usize, r: f32, phase: f32) -> Vec<[f32; 3]> {
-        // centres sur un cercle, rangés dans un ordre arbitraire (pas angulaire)
+        // centres on a circle, stored in an arbitrary (non-angular) order
         (0..n)
             .map(|i| {
                 let k = (i * 7) % n;
@@ -795,14 +805,14 @@ mod tests {
 
     #[test]
     fn apply_order_angle() {
-        // 37 cases autour de (3, -2) : l'indice suit l'angle antihoraire vu de dessus, 0 sur +X
+        // 37 slots around (3, -2): the index follows the counter-clockwise angle seen from above, 0 on +X
         let c = ring(37, 0.4, 0.0);
         let (idx, ng) = instance_indices(&c, &parse_order("angle").unwrap(), 0.0);
         assert_eq!(ng, 37);
         for (i, &k) in idx.iter().enumerate() {
             assert_eq!(k, (i * 7) % 37);
         }
-        // -Z (fond de la scène) est à 90°, +Z à 270°
+        // -Z (back of the scene) is at 90°, +Z at 270°
         let c = vec![
             [1.0, 0.0, 0.0],
             [0.0, 0.0, -1.0],
@@ -821,7 +831,7 @@ mod tests {
 
     #[test]
     fn apply_order_axes_and_default() {
-        // grille 3 colonnes (x) × 2 rangées (z), avec du bruit numérique
+        // grid of 3 columns (x) × 2 rows (z), with numerical noise
         let mut c = vec![];
         for (z, x) in [
             (1.0, 2.0),
@@ -834,16 +844,16 @@ mod tests {
             c.push([x + 1e-6 * z, 0.5, z - 1e-6 * x]);
         }
         let o = |s: &str| instance_indices(&c, &parse_order(s).unwrap(), 0.0).0;
-        assert_eq!(o("xz"), [5, 0, 3, 2, 1, 4]); // rangées z, puis x
-        assert_eq!(o(""), [5, 0, 1, 4, 2, 3]); // x, puis z
-        assert_eq!(o("-x"), [1, 4, 5, 0, 2, 3]); // x décroissant, égalités par z
-        assert_eq!(o("x-z"), [2, 3, 0, 5, 4, 1]); // rangées z décroissant
+        assert_eq!(o("xz"), [5, 0, 3, 2, 1, 4]); // rows by z, then x
+        assert_eq!(o(""), [5, 0, 1, 4, 2, 3]); // x, then z
+        assert_eq!(o("-x"), [1, 4, 5, 0, 2, 3]); // decreasing x, ties by z
+        assert_eq!(o("x-z"), [2, 3, 0, 5, 4, 1]); // rows by decreasing z
         assert!(parse_order("w").is_err());
     }
 
     #[test]
     fn apply_group_clustering() {
-        // 3 piles de jetons (même XZ à 5 mm près, hauteurs différentes) + 1 jeton isolé
+        // 3 stacks of tokens (same XZ within 5 mm, different heights) + 1 lone token
         let mut c = vec![];
         for (px, n) in [(0.30f32, 4usize), (0.10, 3), (0.20, 5)] {
             for k in 0..n {
@@ -857,7 +867,7 @@ mod tests {
         assert_eq!(&idx[4..7], [1; 3]);
         assert_eq!(&idx[7..12], [2; 5]);
         assert_eq!(idx[12], 0);
-        // sans regroupement : autant de groupes que d'instances
+        // no grouping: as many groups as instances
         assert_eq!(instance_indices(&c, &parse_order("x").unwrap(), 0.0).1, 13);
     }
 
@@ -868,20 +878,20 @@ mod tests {
             ("teinte".to_string(), vec![s("#111"), s("#b00")]),
             ("label".to_string(), vec![s("0"), s("32"), s("0"), s("32")]),
         ];
-        // 6 instances d'indices 0..5 : combinaisons (#111,0) et (#b00,32) seulement
+        // 6 instances with indices 0..5: only combinations (#111,0) and (#b00,32)
         let idx = [3, 0, 1, 2, 5, 4];
         let (var, vs) = plan_variants(&per, &idx, &[0; 6], 1);
         assert_eq!(vs.len(), 2);
         assert_eq!(var, [1, 0, 1, 0, 1, 0]);
         assert_eq!(vs[0].0[0], ("teinte".to_string(), s("#111")));
-        // avec 2 graines : les combinaisons se multiplient par les graines utilisées
+        // with 2 seeds: combinations multiply by the seeds in use
         let (var, vs) = plan_variants(&per, &idx, &[0, 0, 1, 1, 0, 0], 2);
         assert_eq!(vs.len(), 4);
         assert_eq!(
             var.iter().collect::<std::collections::HashSet<_>>().len(),
             4
         );
-        // sans per_instance : comportement historique (variante = graine)
+        // without per_instance: one variant per seed
         let (var, vs) = plan_variants(&[], &idx, &[0, 1, 2, 0, 1, 2], 3);
         assert_eq!((var, vs.len()), (vec![0, 1, 2, 0, 1, 2], 3));
     }
@@ -1068,6 +1078,22 @@ mod tests {
         let e = bake_glb(&glb, Path::new("."), &BakeOpts { allow_fs: false, ..BakeOpts::default() }).unwrap_err();
         assert!(e.contains("file access is disabled"), "{e}");
         assert!(bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap_err().contains("missing.ftex"));
+    }
+
+    #[test]
+    fn ftex_files_honour_the_fs_root() {
+        let dir = std::env::temp_dir().join(format!("sculta_tex_root_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        std::fs::write(dir.join("a.ftex"), "size 16\nbase = rgb(0.5)").unwrap();
+        let t = TexRef { src: "../a.ftex".into(), ..TexRef::default() };
+        let opts = |root: &str| BakeOpts { fs_root: Some(dir.join(root)), ..BakeOpts::default() };
+        let e = load_source(&t, &dir.join("proj"), &opts("proj")).unwrap_err();
+        assert!(e.contains("escapes allowed directory"), "{e}");
+        assert!(load_source(&t, &dir.join("proj"), &opts("")).is_ok());
+        // Inline sources need no file access.
+        let inline = TexRef { src: "base = rgb(1)".into(), ..TexRef::default() };
+        assert!(load_source(&inline, &dir, &BakeOpts { allow_fs: false, ..opts("proj") }).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

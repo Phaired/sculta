@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SCRIPT: &str = r#"plank = box(2, 0.2, 0.02) | mat("bois", tex="size 64 tile\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(pos*4))")"#;
+const SCRIPT: &str = r#"plank = box(2, 0.2, 0.02) | mat("wood", tex="size 64 tile\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(pos*4))")"#;
 
 fn tmp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sculta_tex_cli_{}_{name}", std::process::id()));
@@ -93,5 +93,42 @@ fn eval_warns_once_without_the_feature() {
     assert!(ok, "{err}");
     assert_eq!(err.matches("tex= ignored: built without feature \"tex\"").count(), 1, "{err}");
     assert!(dir.join("plank.glb").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "tex")]
+#[test]
+fn image_less_exports_use_the_average_texture_colour() {
+    let dir = tmp("flat");
+    let colour = |script: &str, name: &str| {
+        std::fs::write(dir.join(format!("{name}.sculta")), script).expect("write script");
+        let (ok, _, err) = sculta(&dir, &["eval", "--out", &format!("{name}.step"), &format!("{name}.sculta")]);
+        assert!(ok, "{err}");
+        let step = std::fs::read_to_string(dir.join(format!("{name}.step"))).expect("read step");
+        step.lines().find(|l| l.contains("COLOUR_RGB")).map(|l| l.split_once('=').map_or("", |(_, r)| r).to_string()).expect("COLOUR_RGB")
+    };
+    let tex = colour(r#"p = box(2, 0.2, 0.02) | mat("wood", color=(1,0,0), tex="size 16\nbase = rgb(0.2,0.4,0.6)")"#, "tex");
+    let flat = colour(r#"p = box(2, 0.2, 0.02) | mat("wood", color=(0.2,0.4,0.6))"#, "flat");
+    let rgb = |s: &str| s.trim_end_matches(");").split(',').skip(1).map(|v| v.parse::<f64>().expect("float")).collect::<Vec<_>>();
+    assert!(rgb(&tex).iter().zip(rgb(&flat)).all(|(a, b)| (a - b).abs() < 0.01), "{tex} vs {flat}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "tex")]
+#[test]
+fn ftex_files_honour_allow_import_dir() {
+    let dir = tmp("root");
+    std::fs::create_dir_all(dir.join("proj")).expect("proj dir");
+    std::fs::write(dir.join("shared.ftex"), "size 16\nbase = rgb(0.5)\n").expect("write ftex");
+    std::fs::write(dir.join("proj/p.sculta"), r#"p = box(1, 1, 1) | mat("m", tex="../shared.ftex")"#).expect("write script");
+    let proj = dir.join("proj");
+    let (ok, _, err) = sculta(&dir, &["eval", "--allow-import-dir", proj.to_str().expect("utf8"), "--out", "a.glb", "proj/p.sculta"]);
+    assert!(!ok && err.contains("escapes allowed directory"), "{err}");
+    let (ok, _, err) = sculta(&dir, &["eval", "--allow-import-dir", dir.to_str().expect("utf8"), "--out", "b.glb", "proj/p.sculta"]);
+    assert!(ok, "{err}");
+    // Inline sources need no file access.
+    std::fs::write(dir.join("inline.sculta"), SCRIPT).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--no-fs", "--out", "c.step", "inline.sculta"]);
+    assert!(ok, "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }

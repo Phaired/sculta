@@ -71,7 +71,7 @@ fn run(
     }
 }
 
-/// Rendu complet à la résolution `res` (passes de flou, puis passe principale suréchantillonnée).
+/// Full render at resolution `res` (blur passes, then the supersampled main pass).
 pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
@@ -235,9 +235,10 @@ pub fn write_textures(src: &str, seeds: &[u32], set: &[(String, Value)], size: u
 
 /// Mean colour `[r, g, b, 1]` (display sRGB, averaged in linear light) of a texture rendered at
 /// 64 px with its seed, constant params and first per-instance values: the flat colour to use
-/// where images cannot be exported (STEP, 3MF).
-pub fn average_color(tex: &TexRef, base_dir: &Path) -> Result<[f32; 4], String> {
-    let src = bake::load_source(tex, base_dir, true)?;
+/// where images cannot be exported (STEP, 3MF, OBJ...). `.ftex` files are read under the same
+/// policy as [`bake_glb`] (`opts.allow_fs`, `opts.fs_root`).
+pub fn average_color(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<[f32; 4], String> {
+    let src = bake::load_source(tex, base_dir, opts)?;
     let mut set = bake::tex_set(tex);
     for (k, l) in &tex.per {
         if let Some(v) = l.first() {
@@ -262,6 +263,22 @@ pub fn average_color(tex: &TexRef, base_dir: &Path) -> Result<[f32; 4], String> 
         }
     }
     Ok([srgb(acc[0] / n), srgb(acc[1] / n), srgb(acc[2] / n), 1.0])
+}
+
+/// Gives every textured material of `scene` the [`average_color`] of its texture (alpha kept):
+/// the flat colour for image-less exports (STEP, 3MF, OBJ, STL...). Call it on a copy of the
+/// scene; the first `.ftex` error aborts.
+pub fn flatten_colors(scene: &mut sculta_core::Scene, base_dir: &Path, opts: &BakeOpts) -> Result<(), String> {
+    let mut err = None;
+    scene.map_materials(|m| {
+        if let (Some(t), None) = (m.tex.as_deref(), &err) {
+            match average_color(t, base_dir, opts) {
+                Ok(c) => m.color = [c[0], c[1], c[2], m.color[3]],
+                Err(e) => err = Some(format!("material '{}': {e}", m.name)),
+            }
+        }
+    });
+    err.map_or(Ok(()), Err)
 }
 
 /// Renders a (baked) GLB with the textured software renderer and returns RGB8 pixels
@@ -343,7 +360,7 @@ mod tests {
     #[test]
     fn average_color_of_inline_texture() {
         let t = TexRef { src: "size 64\nbase = rgb(0.2, 0.4, 0.6)".into(), ..TexRef::default() };
-        let c = average_color(&t, Path::new(".")).unwrap();
+        let c = average_color(&t, Path::new("."), &BakeOpts::default()).unwrap();
         assert!((c[0] - 0.2).abs() < 0.01 && (c[1] - 0.4).abs() < 0.01 && (c[2] - 0.6).abs() < 0.01 && c[3] == 1.0, "{c:?}");
     }
 

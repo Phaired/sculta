@@ -973,6 +973,43 @@ impl Scene {
         Ok(inv)
     }
 
+    /// True when a part or instance has a procedural-texture material (`mat(tex=...)`).
+    pub fn has_tex_materials(&self) -> bool {
+        let tex = |m: &PolyMesh| m.materials.iter().any(|m| m.tex.is_some());
+        self.parts.values().any(|p| tex(&p.mesh)) || self.instances.values().flatten().any(|i| tex(&i.mesh))
+    }
+
+    /// Rewrite the materials of every part and instance prototype in place (export-time overrides,
+    /// e.g. the flat colour of procedural textures). Geometry, caches and history are untouched.
+    pub fn map_materials(&mut self, mut f: impl FnMut(&mut crate::mesh::Material)) {
+        let mut remap = |mesh: &Arc<PolyMesh>| {
+            let mut mats = mesh.materials.clone();
+            mats.iter_mut().for_each(&mut f);
+            (mats != mesh.materials).then(|| {
+                let mut m = (**mesh).clone();
+                m.materials = mats;
+                Arc::new(m)
+            })
+        };
+        for part in self.parts.values_mut() {
+            if let Some(mesh) = remap(&part.mesh) {
+                let (ov, ix) = (part.overlap.get().copied(), part.self_ix.get().copied());
+                *part = Arc::new(CachedPart::new(mesh, part.inv.clone(), ov, ix));
+            }
+        }
+        // Instances share prototypes: rewrite each distinct prototype once.
+        let mut done: Vec<(*const PolyMesh, Arc<PolyMesh>)> = Vec::new();
+        for inst in self.instances.values_mut().flatten() {
+            let key = Arc::as_ptr(&inst.mesh);
+            if let Some((_, m)) = done.iter().find(|(k, _)| *k == key) {
+                inst.mesh = Arc::clone(m);
+            } else if let Some(m) = remap(&inst.mesh) {
+                done.push((key, Arc::clone(&m)));
+                inst.mesh = m;
+            }
+        }
+    }
+
     /// Record that `name` was consumed as a boolean or in-place refinement operand of another part.
     /// Consumed helper parts are skipped by default in `Scene::lint` unless `include_consumed_helpers` is set.
     pub fn mark_consumed_operand(&mut self, name: &str) {

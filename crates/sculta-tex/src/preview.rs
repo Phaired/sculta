@@ -1,51 +1,51 @@
-//! Aperçu 3D « headless » d'un GLB : rasteriseur logiciel (CPU, rayon) -> PNG.
+//! Headless 3D preview of a GLB: software rasterizer (CPU, rayon) -> PNG.
 //!
-//! But : contrôler visuellement le texturage (orientation, échelle, raccords) sans moteur 3D.
+//! Purpose: visually check texturing (orientation, scale, seams) without a 3D engine.
 //!
-//! - caméra perspective (fov vertical 35°, ou libre avec `View::LookAt`), z-buffer plein
-//!   cadre, suréchantillonnage `ss`×`ss` (2 par défaut) réduit par un filtre de Mitchell ;
-//! - UV interpolés en perspective correcte, textures trilinéaires (mips en boîte) avec
-//!   REPEAT / CLAMP_TO_EDGE / MIRRORED_REPEAT lus dans le sampler ;
-//! - baseColorFactor × baseColorTexture (sRGB -> linéaire), ORM (G = rugosité, B = métal,
-//!   R = occlusion sur l'ambiante), normal map en espace tangent (TANGENT.w = signe),
-//!   rugosité élargie (Toksvig + courbure) contre le scintillement spéculaire ;
-//! - éclairage PBR : lumière clé directionnelle (Lambert + GGX) avec carte d'ombre PCF,
-//!   environnement « studio » procédural préfiltré (split-sum : radiance GGX par niveaux
-//!   de rugosité, irradiance convoluée, env BRDF de Karis), AO écran + AO de texture ;
-//! - sol attrape-ombres fondu dans le fond (sombre, clair ou environnement) ;
-//! - tone mapping ACES (Hill) par échantillon, exposition en EV, sortie sRGB tramée ;
-//! - matériaux BLEND : une seule couche transparente (la plus proche) fondue sur l'opaque ;
-//! - toutes les instances de nœuds sont dessinées (un mesh référencé par N nœuds = N copies).
+//! - perspective camera (35° vertical fov, or free with `View::LookAt`), full-frame
+//!   z-buffer, `ss`×`ss` supersampling (2 by default) resolved with a Mitchell filter;
+//! - perspective-correct UVs, trilinear textures (box-filtered mips) with
+//!   REPEAT / CLAMP_TO_EDGE / MIRRORED_REPEAT read from the sampler;
+//! - baseColorFactor × baseColorTexture (sRGB -> linear), ORM (G = roughness, B = metal,
+//!   R = occlusion on ambient), tangent-space normal map (TANGENT.w = sign),
+//!   widened roughness (Toksvig + curvature) against specular shimmer;
+//! - PBR lighting: directional key light (Lambert + GGX) with a PCF shadow map,
+//!   prefiltered procedural "studio" environment (split-sum: GGX radiance per roughness
+//!   level, convolved irradiance, Karis env BRDF), screen AO + texture AO;
+//! - shadow-catcher floor blended into the background (dark, light or environment);
+//! - per-sample ACES (Hill) tone mapping, exposure in EV, dithered sRGB output;
+//! - BLEND materials: a single transparent layer (the nearest) blended over the opaque one;
+//! - every node instance is drawn (a mesh referenced by N nodes = N copies).
 //!
-//! Diagnostic : `FORMA_PREVIEW_TIMING=1` affiche la durée des passes, `FORMA_PREVIEW_DEBUG=shadow`
-//! ou `=ao` remplace l'ombrage par la visibilité de la lumière clé ou par l'AO écran.
+//! Diagnostics: `FORMA_PREVIEW_TIMING=1` prints pass durations, `FORMA_PREVIEW_DEBUG=shadow`
+//! or `=ao` replaces shading with key-light visibility or screen AO.
 //!
-//! Limites : TEXCOORD_0 seulement, pas de KHR_texture_transform, alphaMode MASK traité
-//! comme OPAQUE, triangles uniquement, pas de réflexions entre objets (IBL seulement).
+//! Limitations: TEXCOORD_0 only, no KHR_texture_transform, alphaMode MASK treated
+//! as OPAQUE, triangles only, no inter-object reflections (IBL only).
 use crate::glb::{CLAMP_TO_EDGE, Glb, REPEAT};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::path::Path;
 
-/// Point de vue. Le GLB est Y-haut, en mètres ; l'« avant » de la scène est +Z.
+/// Viewpoint. The GLB is Y-up, in metres; the scene's "front" is +Z.
 #[derive(Clone, Copy, Debug)]
 pub enum View {
-    /// Toute la scène cadrée (bbox) en 3/4 avant-droit : azimut +28°, élévation 12°.
+    /// Whole scene framed (bbox) in front-right 3/4: azimuth +28°, elevation 12°.
     Overview,
-    /// Gros plan : la caméra regarde `target` depuis `dist` mètres, légèrement de 3/4
-    /// (azimut +18°, élévation 8°).
+    /// Close-up: the camera looks at `target` from `dist` metres, slightly 3/4
+    /// (azimuth +18°, elevation 8°).
     Closeup { target: [f32; 3], dist: f32 },
-    /// Toute la scène en 3/4 avant-gauche, plus plongeant : azimut −35°, élévation 25°.
+    /// Whole scene in front-left 3/4, looking further down: azimuth −35°, elevation 25°.
     Auto34,
-    /// Vue libre : angles en degrés (azimut 0 = face avant, positif = vers +X), `target`
-    /// et `dist` facultatifs (None = centre de la bbox / cadrage automatique).
+    /// Free view: angles in degrees (azimuth 0 = front, positive = towards +X), `target`
+    /// and `dist` optional (None = bbox centre / automatic framing).
     Orbit {
         azimuth: f32,
         elevation: f32,
         target: Option<[f32; 3]>,
         dist: Option<f32>,
     },
-    /// Caméra placée : œil et cible en mètres (monde Y-haut), fov vertical en degrés.
+    /// Placed camera: eye and target in metres (Y-up world), vertical fov in degrees.
     LookAt { eye: [f32; 3], target: [f32; 3], fov: f32 },
 }
 
@@ -108,7 +108,7 @@ fn lin_to_srgb(c: f32) -> f32 {
 // ---------------------------------------------------------------- textures
 
 struct Tex {
-    /// Chaîne de mips : (largeur, hauteur, texels RGBA f32).
+    /// Mip chain: (width, height, RGBA f32 texels).
     mips: Vec<(usize, usize, Vec<[f32; 4]>)>,
     wrap: [u32; 2],
 }
@@ -154,7 +154,7 @@ impl Tex {
         o
     }
 
-    /// Trilinéaire. `du`, `dv` : dérivées d'UV par sous-pixel écran, en x et en y.
+    /// Trilinear. `du`, `dv`: UV derivatives per screen subpixel, in x and y.
     fn sample(&self, uv: [f32; 2], dx: [f32; 2], dy: [f32; 2]) -> [f32; 4] {
         if !(uv[0].is_finite() && uv[1].is_finite()) {
             return [1.0, 0.0, 1.0, 1.0];
@@ -163,7 +163,7 @@ impl Tex {
         let lx = (dx[0] * w).hypot(dx[1] * h);
         let ly = (dy[0] * w).hypot(dy[1] * h);
         let (hi, lo) = (lx.max(ly).max(1e-8), lx.min(ly).max(1e-8));
-        // anisotropie tolérée jusqu'à 4x (le suréchantillonnage 3x3 absorbe le reste)
+        // anisotropy tolerated up to 4x (3x3 supersampling absorbs the rest)
         let lod = hi
             .min(lo * 4.0)
             .log2()
@@ -184,21 +184,21 @@ impl Tex {
     }
 }
 
-/// Décode PNG ou JPEG en RGBA8.
+/// Decodes PNG or JPEG to RGBA8.
 fn decode_image(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
         d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut r = d.read_info().map_err(|e| format!("png : {e}"))?;
-        let mut buf = vec![0u8; r.output_buffer_size().ok_or("png : image trop grande")?];
-        let info = r.next_frame(&mut buf).map_err(|e| format!("png : {e}"))?;
+        let mut r = d.read_info().map_err(|e| format!("png: {e}"))?;
+        let mut buf = vec![0u8; r.output_buffer_size().ok_or("png: image too large")?];
+        let info = r.next_frame(&mut buf).map_err(|e| format!("png: {e}"))?;
         let (w, h) = (info.width as usize, info.height as usize);
         let nc = match info.color_type {
             png::ColorType::Grayscale => 1,
             png::ColorType::GrayscaleAlpha => 2,
             png::ColorType::Rgb => 3,
             png::ColorType::Rgba => 4,
-            c => return Err(format!("png : type de couleur {c:?} non géré")),
+            c => return Err(format!("png: unsupported color type {c:?}")),
         };
         let px = buf[..w * h * nc]
             .chunks_exact(nc)
@@ -212,8 +212,8 @@ fn decode_image(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
         Ok((w, h, px))
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
         let mut d = jpeg_decoder::Decoder::new(bytes);
-        let buf = d.decode().map_err(|e| format!("jpeg : {e}"))?;
-        let info = d.info().ok_or("jpeg : pas d'en-tête")?;
+        let buf = d.decode().map_err(|e| format!("jpeg: {e}"))?;
+        let info = d.info().ok_or("jpeg: no header")?;
         let (w, h) = (info.width as usize, info.height as usize);
         use jpeg_decoder::PixelFormat as P;
         let px: Vec<[u8; 4]> = match info.pixel_format {
@@ -241,7 +241,7 @@ fn decode_image(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
         };
         Ok((w, h, px))
     } else {
-        Err("image ni PNG ni JPEG".into())
+        Err("image is neither PNG nor JPEG".into())
     }
 }
 
@@ -293,7 +293,7 @@ fn build_tex(w: usize, h: usize, px: &[[u8; 4]], srgb: bool, wrap: [u32; 2]) -> 
     Tex { mips, wrap }
 }
 
-// ---------------------------------------------------------------- scène
+// ---------------------------------------------------------------- scene
 
 struct Mat {
     name: String,
@@ -324,14 +324,14 @@ struct WTri {
     has_t: bool,
 }
 
-/// Scène chargée, prête à être rendue sous plusieurs vues.
+/// Loaded scene, ready to be rendered from several views.
 pub struct Scene {
     tris: Vec<WTri>,
     mats: Vec<Mat>,
     texs: Vec<Tex>,
-    /// Matériau interne du sol attrape-ombres.
+    /// Internal material of the shadow-catcher floor.
     floor_mat: u32,
-    /// Boîte englobante monde (min, max).
+    /// World bounding box (min, max).
     pub bbox: (V3, V3),
 }
 
@@ -398,7 +398,7 @@ fn node_local(n: &Value) -> M4 {
     ]
 }
 
-/// Toutes les instances (matrice monde, index de mesh) de la scène par défaut.
+/// All instances (world matrix, mesh index) of the default scene.
 fn instances(json: &Value) -> Vec<(M4, usize)> {
     let empty = Vec::new();
     let nodes = json["nodes"].as_array().unwrap_or(&empty);
@@ -438,7 +438,7 @@ fn instances(json: &Value) -> Vec<(M4, usize)> {
     out
 }
 
-/// Chunk BIN brut du fichier (les images intégrées ne sont pas exposées par `Glb`).
+/// Raw BIN chunk of the file (embedded images are not exposed by `Glb`).
 fn bin_chunk(data: &[u8]) -> Option<&[u8]> {
     let mut o = 12;
     while o + 8 <= data.len() {
@@ -455,7 +455,7 @@ fn bin_chunk(data: &[u8]) -> Option<&[u8]> {
 
 impl Scene {
     pub fn load(glb_path: &Path) -> Result<Scene, String> {
-        let raw = std::fs::read(glb_path).map_err(|e| format!("{} : {e}", glb_path.display()))?;
+        let raw = std::fs::read(glb_path).map_err(|e| format!("{}: {e}", glb_path.display()))?;
         Scene::from_bytes(&raw)
     }
 
@@ -467,7 +467,7 @@ impl Scene {
         let empty = Vec::new();
         let arr = |k: &str| j[k].as_array().unwrap_or(&empty);
 
-        // --- matériaux ; rôle (sRGB ou non) de chaque texture
+        // --- materials; role (sRGB or not) of each texture
         let mut tex_srgb: Vec<Option<bool>> = vec![None; arr("textures").len()];
         let mut mats = Vec::new();
         for m in arr("materials") {
@@ -521,7 +521,7 @@ impl Scene {
         });
         let floor_mat = mats.len() as u32;
         mats.push(Mat {
-            name: "\u{0}sol".into(),
+            name: "\u{0}floor".into(),
             base: [0.5, 0.5, 0.5, 1.0],
             metal: 0.0,
             rough: 1.0,
@@ -535,24 +535,24 @@ impl Scene {
             transmission: 0.0,
         });
 
-        // --- textures (décodage en parallèle)
+        // --- textures (decoded in parallel)
         let texs: Vec<Tex> = arr("textures")
             .par_iter()
             .enumerate()
             .map(|(i, t)| -> Result<Tex, String> {
                 let Some(srgb) = tex_srgb[i] else {
-                    return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2])); // inutilisée
+                    return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2])); // unused
                 };
                 let img = &j["images"][t["source"].as_u64().unwrap_or(u64::MAX) as usize];
                 let bv = &j["bufferViews"][img["bufferView"].as_u64().ok_or(format!(
-                    "texture {i} : image sans bufferView (URI externe non gérée)"
+                    "texture {i}: image without bufferView (external URI not supported)"
                 ))? as usize];
                 let o = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
                 let l = bv["byteLength"].as_u64().unwrap_or(0) as usize;
                 let bytes = bin
                     .get(o..o + l)
-                    .ok_or(format!("texture {i} : bufferView hors du buffer"))?;
-                let (w, h, px) = decode_image(bytes).map_err(|e| format!("texture {i} : {e}"))?;
+                    .ok_or(format!("texture {i}: bufferView out of buffer bounds"))?;
+                let (w, h, px) = decode_image(bytes).map_err(|e| format!("texture {i}: {e}"))?;
                 let s = &j["samplers"][t["sampler"].as_u64().unwrap_or(u64::MAX) as usize];
                 let wrap = [
                     s["wrapS"].as_u64().unwrap_or(REPEAT as u64) as u32,
@@ -562,7 +562,7 @@ impl Scene {
             })
             .collect::<Result<_, _>>()?;
 
-        // --- géométrie, par instance de nœud
+        // --- geometry, per node instance
         let prims = glb.primitives();
         let mut tris = Vec::new();
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -575,7 +575,7 @@ impl Scene {
                     l[2] * p[0] + l[5] * p[1] + l[8] * p[2],
                 ]
             };
-            // normales : cofacteurs (= inverse transposée à un facteur près)
+            // normals: cofactors (= inverse transpose up to a scale factor)
             let (c0, c1, c2) = ([l[0], l[1], l[2]], [l[3], l[4], l[5]], [l[6], l[7], l[8]]);
             let (k0, k1, k2) = (cross(c1, c2), cross(c2, c0), cross(c0, c1));
             let det = dot(c0, k0);
@@ -643,7 +643,7 @@ impl Scene {
             }
         }
         if tris.is_empty() {
-            return Err("aucun triangle à dessiner".into());
+            return Err("no triangles to draw".into());
         }
         Ok(Scene {
             tris,
@@ -654,7 +654,7 @@ impl Scene {
         })
     }
 
-    /// Boîte englobante monde (min, max) des triangles portant le matériau `name`.
+    /// World bounding box (min, max) of the triangles using material `name`.
     pub fn material_bbox(&self, name: &str) -> Option<(V3, V3)> {
         let (mut lo, mut hi, mut any) = ([f32::MAX; 3], [f32::MIN; 3], false);
         for t in self
@@ -677,16 +677,16 @@ impl Scene {
         self.tris.len()
     }
 
-    /// Rend la vue en RGB8 (w*h*3 octets, lignes de haut en bas), options par défaut.
+    /// Renders the view to RGB8 (w*h*3 bytes, rows top to bottom), default options.
     pub fn render(&self, w: u32, h: u32, view: View) -> Vec<u8> {
         self.render_with(w, h, view, &RenderOpts::default())
     }
 
-    /// Rend la vue en RGB8 avec les options données. Étapes (toutes plein cadre, en parallèle) :
-    /// 1. visibilité à la résolution suréchantillonnée (id de triangle + 1/z, couche opaque et
-    ///    couche BLEND) ; 2. carte d'ombre de la lumière clé, cadrée sur les points visibles ;
-    /// 3. occlusion ambiante en espace écran ; 4. ombrage + tone mapping par échantillon ;
-    /// 5. réduction (filtre de Mitchell) puis sRGB tramé.
+    /// Renders the view to RGB8 with the given options. Steps (all full-frame, in parallel):
+    /// 1. visibility at the supersampled resolution (triangle id + 1/z, opaque layer and
+    ///    BLEND layer); 2. key-light shadow map, framed on the visible points;
+    /// 3. screen-space ambient occlusion; 4. per-sample shading + tone mapping;
+    /// 5. downsampling (Mitchell filter) then dithered sRGB.
     pub fn render_with(&self, w: u32, h: u32, view: View, o: &RenderOpts) -> Vec<u8> {
         let timing = std::env::var_os("FORMA_PREVIEW_TIMING").is_some();
         let t0 = std::time::Instant::now();
@@ -700,11 +700,11 @@ impl Scene {
         let (ws, hs) = (w * ss, h * ss);
         let cam = Camera::new(self.bbox, view, w as f32 / h as f32);
         let env = Env::new(cam.hr, cam.hb);
-        lap("environnement");
+        lap("environment");
         let (lo, hi) = self.bbox;
         let diag = dot(sub(hi, lo), sub(hi, lo)).sqrt().max(1e-3);
 
-        // --- sol « attrape-ombres » : grand carré sous la scène, fondu dans le fond
+        // --- "shadow-catcher" floor: large square under the scene, blended into the background
         let floor: Vec<WTri> = if o.floor {
             let c = mul(add(lo, hi), 0.5);
             let e = (hi[0] - lo[0]).max(hi[2] - lo[2]).max(diag * 0.5) * 4.0;
@@ -737,7 +737,7 @@ impl Scene {
             Vec::new()
         };
 
-        // --- projection + découpe au plan proche
+        // --- projection + near-plane clipping
         let (sw, sh) = (ws as f64, hs as f64);
         let projected: Vec<(RTri, STri)> = self
             .tris
@@ -783,7 +783,7 @@ impl Scene {
                     let Some(r) = RTri::new(s, c.map(|(p, _)| 1.0 / p[2])) else {
                         continue;
                     };
-                    // normale de face en repère caméra, tournée vers l'observateur (pour l'AO)
+                    // face normal in camera space, facing the viewer (for AO)
                     let mut nc = norm(cross(sub(c[1].0, c[0].0), sub(c[2].0, c[0].0)));
                     if dot(nc, c[0].0) > 0.0 {
                         nc = mul(nc, -1.0);
@@ -804,7 +804,7 @@ impl Scene {
         let (rtris, stris): (Vec<RTri>, Vec<STri>) = projected.into_iter().unzip();
         lap("projection");
 
-        // --- visibilité : couche opaque + couche transparente la plus proche
+        // --- visibility: opaque layer + nearest transparent layer
         let n = ws * hs;
         let mut zo = vec![0.0f32; n];
         let mut to = vec![NONE; n];
@@ -819,18 +819,18 @@ impl Scene {
         if any_blend {
             raster(&rtris, &is_blend, ws, hs, &mut zt, &mut tt);
         }
-        lap("visibilité");
+        lap("visibility");
 
-        // --- carte d'ombre de la lumière clé, cadrée sur ce qui est visible
-        let pen = (0.0025 * diag).max(1e-4); // rayon de pénombre (m)
+        // --- key-light shadow map, framed on what is visible
+        let pen = (0.0025 * diag).max(1e-4); // penumbra radius (m)
         let shadow = Shadow::build(&self.tris, self.bbox, cam.key, &cam, &zo, ws, hs, pen);
-        lap("ombre");
+        lap("shadow");
 
-        // --- occlusion ambiante écran
+        // --- screen ambient occlusion
         let ao = ssao(&zo, &to, &stris, &cam, ws, hs, (0.05 * diag).min(cam.dist * 0.2));
         lap("ao");
 
-        // --- ombrage par échantillon (couleur après tone mapping, espace linéaire affichage)
+        // --- per-sample shading (colour after tone mapping, linear display space)
         let expo = BASE_EXPOSURE * 2f32.powf(o.exposure);
         let ctx = Ctx {
             cam: &cam,
@@ -856,7 +856,7 @@ impl Scene {
                 if ti == NONE {
                     c = bgc();
                 } else if stris[ti as usize].mat == self.floor_mat {
-                    // sol : le fond assombri par l'ombre portée et l'occlusion
+                    // floor: the background darkened by cast shadow and occlusion
                     let p = cam.unproject(px / sw, py / sh, 1.0 / zo[k]);
                     let up = [0.0, 1.0, 0.0];
                     let vis = shadow.as_ref().map_or(1.0, |s| s.lit(p, up, noise));
@@ -885,7 +885,7 @@ impl Scene {
                     }
                 }
                 if any_blend && tt[k] != NONE && zt[k] > zo[k] {
-                    // couche transparente fondue après tone mapping (approx.)
+                    // transparent layer blended after tone mapping (approx.)
                     let t = tt[k] as usize;
                     let (hc, a) = self.shade(&stris[t], &rtris[t], px, py, &ctx, 1.0, noise);
                     c = add(mul(c, 1.0 - a), aces(mul(hc, expo)));
@@ -894,15 +894,15 @@ impl Scene {
             }
         });
         drop((zo, to, zt, tt, ao));
-        lap("ombrage");
+        lap("shading");
 
-        // --- réduction : filtre de Mitchell séparable (rayon 2 pixels de sortie), sRGB tramé
+        // --- downsampling: separable Mitchell filter (radius 2 output pixels), dithered sRGB
         let out = resolve(&col, ws, hs, w, h, ss);
-        lap("réduction");
+        lap("downsample");
         out
     }
 
-    /// Couleur linéaire HDR (pré-multipliée par alpha pour BLEND) et alpha.
+    /// Linear HDR colour (premultiplied by alpha for BLEND) and alpha.
     #[expect(clippy::too_many_arguments, reason = "ported from forma-tex")]
     fn shade(
         &self,
@@ -916,7 +916,7 @@ impl Scene {
     ) -> (V3, f32) {
         let m = &self.mats[t.mat as usize];
         let cam = ctx.cam;
-        // poids perspective-corrects en (px,py) ; aussi en (px+1,py) et (px,py+1) pour le LOD
+        // perspective-correct weights at (px,py); also at (px+1,py) and (px,py+1) for LOD
         let weights = |x: f64, y: f64| -> [f32; 3] {
             let b0 = rt.e[0][0] * x + rt.e[0][1] * y + rt.e[0][2];
             let b1 = rt.e[1][0] * x + rt.e[1][1] * y + rt.e[1][2];
@@ -953,7 +953,7 @@ impl Scene {
         let pos = i3(q, &|v| v.p);
         let mut ng = norm(i3(q, &|v| v.n));
         let vdir = norm(sub(cam.eye, pos));
-        // anti-crénelage spéculaire : variation de la normale interpolée d'un échantillon au voisin
+        // specular anti-aliasing: change of the interpolated normal from one sample to its neighbour
         let (nx, ny) = (norm(i3(qx, &|v| v.n)), norm(i3(qy, &|v| v.n)));
         let curv = dot(sub(nx, ng), sub(nx, ng)) + dot(sub(ny, ng), sub(ny, ng));
 
@@ -973,7 +973,7 @@ impl Scene {
                 ao = c[0];
             }
         }
-        // double face : normale vers l'observateur
+        // double-sided: normal towards the viewer
         if dot(ng, vdir) < 0.0 {
             ng = mul(ng, -1.0);
         }
@@ -982,8 +982,8 @@ impl Scene {
         if let (Some(i), true) = (m.normal_tex, t.has_t) {
             let c = self.texs[i].sample(uv, dx, dy);
             let raw = [c[0] * 2.0 - 1.0, c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0];
-            // Toksvig : une normale moyennée (mip) raccourcie = relief non résolu -> plus rugueux
-            // (tolérance : une normale plate stockée en 8 bits ne fait que ~0,992 de long)
+            // Toksvig: a shortened averaged (mip) normal = unresolved relief -> rougher
+            // (tolerance: a flat normal stored in 8 bits is only ~0.992 long)
             let len = dot(raw, raw).sqrt().clamp(1e-3, 1.0);
             var += ((1.0 - len) / len - 0.012).clamp(0.0, 0.25);
             let tn = [raw[0] * m.normal_scale, raw[1] * m.normal_scale, raw[2]];
@@ -992,20 +992,20 @@ impl Scene {
             let bt = mul(cross(ng, tg), t.v[0].t[3]);
             n = norm(add(add(mul(tg, tn[0]), mul(bt, tn[1])), mul(ng, tn[2])));
             if dot(n, vdir) < 0.0 {
-                // normale perturbée dos à l'œil : on la ramène vers le plan tangent visible
+                // perturbed normal facing away from the eye: pull it back towards the visible tangent plane
                 n = norm(add(n, mul(vdir, -dot(n, vdir) + 0.01)));
             }
         }
         let rough = rough.clamp(0.03, 1.0);
         let metal = metal.clamp(0.0, 1.0);
         let a2 = (rough.powi(4) + var).min(1.0);
-        let rough = a2.sqrt().sqrt(); // rugosité « perceptuelle » élargie
+        let rough = a2.sqrt().sqrt(); // widened "perceptual" roughness
         let nv = dot(n, vdir).clamp(1e-3, 1.0);
         let f0 = mix([0.04; 3], base, metal);
         let diff = mul(base, 1.0 - metal);
 
         let mut col = m.emissive;
-        // lumière clé directionnelle : Lambert + GGX, ombre portée
+        // directional key light: Lambert + GGX, cast shadow
         let l = cam.key;
         let nl = dot(n, l);
         if nl > 0.0 && dot(ng, l) > -0.05 {
@@ -1022,7 +1022,7 @@ impl Scene {
                 col = add(col, mul(vmul(brdf, KEY_COL), nl * vis));
             }
         }
-        // éclairage d'environnement (split-sum) : irradiance + radiance préfiltrée × env BRDF
+        // environment lighting (split-sum): irradiance + prefiltered radiance × env BRDF
         let ao_t = (ao * ssao).clamp(0.0, 1.0);
         let r = sub(mul(n, 2.0 * dot(n, vdir)), vdir);
         let rr = [
@@ -1033,7 +1033,7 @@ impl Scene {
         ];
         let a004 = (rr[0] * rr[0]).min((2.0f32).powf(-9.28 * nv)) * rr[0] + rr[1];
         let (ea, eb) = (-1.04 * a004 + rr[2], 1.04 * a004 + rr[3]);
-        // occlusion spéculaire (Lagarde) et horizon (reflet sous la surface géométrique)
+        // specular occlusion (Lagarde) and horizon (reflection below the geometric surface)
         let so = ((nv + ao_t).powf((-16.0 * a2.sqrt() - 1.0).exp2()) - 1.0 + ao_t).clamp(0.0, 1.0);
         let hz = (1.0 + 1.3 * dot(r, ng)).clamp(0.0, 1.0);
         let spec = mul(
@@ -1045,22 +1045,22 @@ impl Scene {
 
         if m.blend {
             let a = (alpha * (1.0 - 0.5 * m.transmission)).clamp(0.0, 1.0);
-            // diffus atténué par alpha, spéculaire conservé (reflets du verre)
+            // diffuse attenuated by alpha, specular kept (glass reflections)
             return (mul(col, a.max(0.35)), a);
         }
         (col, 1.0)
     }
 }
 
-/// Options de rendu de l'aperçu.
+/// Preview render options.
 #[derive(Clone, Copy, Debug)]
 pub struct RenderOpts {
-    /// Suréchantillonnage par axe (1 à 4).
+    /// Supersampling per axis (1 to 4).
     pub ss: usize,
-    /// Exposition en EV (0 = neutre).
+    /// Exposure in EV (0 = neutral).
     pub exposure: f32,
     pub bg: Background,
-    /// Sol attrape-ombres sous la scène.
+    /// Shadow-catcher floor under the scene.
     pub floor: bool,
 }
 
@@ -1075,14 +1075,14 @@ impl Default for RenderOpts {
     }
 }
 
-/// Fond de l'image.
+/// Image background.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Background {
-    /// Dégradé sombre doux (salle de casino).
+    /// Soft dark gradient (casino room).
     Dark,
-    /// Gris chaud clair (studio).
+    /// Light warm grey (studio).
     Light,
-    /// L'environnement d'éclairage lui-même, légèrement flou.
+    /// The lighting environment itself, slightly blurred.
     Env,
 }
 
@@ -1099,12 +1099,12 @@ impl Background {
 
 const NONE: u32 = u32::MAX;
 const BASE_EXPOSURE: f32 = 1.35;
-/// Lumière clé (radiance × π, linéaire) et poids de son spéculaire analytique
-/// (le reflet net de la boîte à lumière vient déjà de l'environnement).
+/// Key light (radiance × π, linear) and weight of its analytic specular
+/// (the sharp softbox reflection already comes from the environment).
 const KEY_COL: V3 = [3.1, 2.92, 2.62];
 const KEY_SPEC: f32 = 0.6;
-/// Directions des sources dans le repère « studio » (x = droite caméra, y = haut,
-/// z = vers la caméra), tourné avec l'azimut de la vue.
+/// Light directions in the "studio" frame (x = camera right, y = up,
+/// z = towards the camera), rotated with the view azimuth.
 const KEY_L: V3 = [-0.8, 0.72, 0.32];
 const FILL_L: V3 = [0.85, 0.65, 0.45];
 const RIM_L: V3 = [0.35, 1.1, -0.85];
@@ -1119,12 +1119,12 @@ struct STri {
     v: [Vert; 3],
     mat: u32,
     has_t: bool,
-    /// Normale de face en repère caméra (vers l'observateur).
+    /// Face normal in camera space (towards the viewer).
     nc: V3,
 }
 
-/// Triangle prêt à rasteriser : plans barycentriques écran `b_i = e[i]·(x, y, 1)` et
-/// clé de profondeur `k` interpolée linéairement à l'écran (la plus grande l'emporte).
+/// Triangle ready to rasterize: screen barycentric planes `b_i = e[i]·(x, y, 1)` and
+/// depth key `k` interpolated linearly in screen space (largest wins).
 #[derive(Clone, Copy)]
 struct RTri {
     e: [[f64; 3]; 3],
@@ -1164,8 +1164,8 @@ impl RTri {
 
 const BAND_ROWS: usize = 16;
 
-/// Z-buffer plein cadre `w`×`h` (clé max), en parallèle par bandes de lignes.
-/// `sel` choisit les triangles à dessiner.
+/// Full-frame `w`×`h` z-buffer (max key), in parallel over row bands.
+/// `sel` selects the triangles to draw.
 fn raster(
     tris: &[RTri],
     sel: &(dyn Fn(usize) -> bool + Sync),
@@ -1202,7 +1202,7 @@ fn raster(
                 for y in ya..=yb {
                     let py = y as f64 + 0.5;
                     let row = (y - ybase) * w;
-                    // bornes en x de la ligne : intersection des trois demi-plans
+                    // x bounds of the row: intersection of the three half-planes
                     let (mut lo, mut hi) = (xa as f64, xb as f64 + 1.0);
                     for e in &t.e {
                         let (a, c) = (e[0], e[1] * py + e[2]);
@@ -1211,7 +1211,7 @@ fn raster(
                                 hi = lo - 1.0;
                             }
                         } else {
-                            let x = (-1e-9 - c) / a - 0.5; // b >= -1e-9 au centre x+0.5
+                            let x = (-1e-9 - c) / a - 0.5; // b >= -1e-9 at centre x+0.5
                             if a > 0.0 {
                                 lo = lo.max(x.floor());
                             } else {
@@ -1244,7 +1244,7 @@ fn raster(
         });
 }
 
-/// Bruit à gradient entrelacé (Jimenez) : rotation par échantillon, effacée par la réduction.
+/// Interleaved gradient noise (Jimenez): per-sample rotation, erased by downsampling.
 fn ign(x: f32, y: f32) -> f32 {
     let f = 0.067_110_56 * x + 0.005_837_15 * y;
     let f = 52.982_918 * (f - f.floor());
@@ -1256,10 +1256,10 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-// ---------------------------------------------------------------- occlusion ambiante
+// ---------------------------------------------------------------- ambient occlusion
 
-/// AO en espace écran (type SAO) : spirale d'échantillons dans un disque de rayon `radius`
-/// (mètres) autour de chaque échantillon, puis flou bilatéral 4×4 qui efface le motif.
+/// Screen-space AO (SAO-style): spiral of samples in a disc of radius `radius`
+/// (metres) around each sample, then a 4×4 bilateral blur that erases the pattern.
 fn ssao(
     zo: &[f32],
     to: &[u32],
@@ -1273,7 +1273,7 @@ fn ssao(
     const BAYER: [f32; 16] = [
         0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0,
     ];
-    let fpx = h as f32 / (2.0 * cam.tan); // focale en pixels
+    let fpx = h as f32 / (2.0 * cam.tan); // focal length in pixels
     let r2 = radius * radius;
     let cpos = |x: f32, y: f32, z: f32| {
         [
@@ -1301,8 +1301,8 @@ fn ssao(
             let mut occ = 0.0;
             for i in 0..NS {
                 let a = (i as f32 + 0.5 + j * 0.5) / NS as f32;
-                let ang = phi + i as f32 * 2.4; // angle d'or
-                let rr = a * a * rpx; // plus dense près du centre : contacts fins + grands creux
+                let ang = phi + i as f32 * 2.4; // golden angle
+                let rr = a * a * rpx; // denser near the centre: fine contacts + large cavities
                 let sx = x as f32 + 0.5 + ang.cos() * rr;
                 let sy = y as f32 + 0.5 + ang.sin() * rr;
                 if sx < 0.0 || sy < 0.0 || sx >= w as f32 || sy >= h as f32 {
@@ -1323,7 +1323,7 @@ fn ssao(
             *o = (1.0 - 4.5 * occ / NS as f32).clamp(0.0, 1.0);
         }
     });
-    // flou bilatéral 4×4 (poids selon l'écart de profondeur relatif)
+    // 4×4 bilateral blur (weights by relative depth difference)
     let mut out = vec![1.0f32; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         for (x, o) in row.iter_mut().enumerate() {
@@ -1359,23 +1359,23 @@ fn ssao(
     out
 }
 
-// ---------------------------------------------------------------- ombres
+// ---------------------------------------------------------------- shadows
 
-/// Carte d'ombre orthographique de la lumière clé, PCF à disque de Poisson tourné.
+/// Orthographic key-light shadow map, PCF with a rotated Poisson disc.
 struct Shadow {
-    /// Vers la lumière ; axes du plan de projection.
+    /// Towards the light; projection plane axes.
     l: V3,
     ax: V3,
     ay: V3,
     u0: f32,
     v0: f32,
-    /// Texels par mètre.
+    /// Texels per metre.
     scale: f32,
     w: usize,
     h: usize,
     dmin: f32,
     z: Vec<f32>,
-    /// Rayon du noyau PCF en texels.
+    /// PCF kernel radius in texels.
     rad: f32,
 }
 
@@ -1414,7 +1414,7 @@ impl Shadow {
         };
         let ax = norm(cross(up, l));
         let ay = cross(l, ax);
-        // fenêtre des projetants (bbox de la scène)
+        // casters window (scene bbox)
         let (mut cu0, mut cu1, mut cv0, mut cv1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
         let mut dmin = f32::MAX;
         for i in 0..8 {
@@ -1427,7 +1427,7 @@ impl Shadow {
             (cu0, cu1, cv0, cv1) = (cu0.min(u), cu1.max(u), cv0.min(v), cv1.max(v));
             dmin = dmin.min(d);
         }
-        // fenêtre des points visibles (un échantillon sur 4 par axe suffit)
+        // visible points window (one sample in 4 per axis is enough)
         let step = 4;
         let vis = (0..hs.div_ceil(step))
             .into_par_iter()
@@ -1497,10 +1497,10 @@ impl Shadow {
         })
     }
 
-    /// Fraction éclairée (0..1) au point `p` de normale géométrique `n`.
+    /// Lit fraction (0..1) at point `p` with geometric normal `n`.
     fn lit(&self, p: V3, n: V3, noise: f32) -> f32 {
         let texel = 1.0 / self.scale;
-        // biais : décalage selon la normale (proportionnel à la pente) + vers la lumière
+        // bias: offset along the normal (proportional to slope) + towards the light
         let nl = dot(n, self.l).clamp(0.0, 1.0);
         let off = texel * (0.6 + self.rad * 0.5) * (1.0 - nl * nl).sqrt().max(0.25);
         let q = add(add(p, mul(n, off)), mul(self.l, texel * 1.0));
@@ -1528,9 +1528,9 @@ impl Shadow {
     }
 }
 
-// ---------------------------------------------------------------- environnement
+// ---------------------------------------------------------------- environment
 
-/// Carte latitude-longitude (repère studio) : u = azimut, v = angle depuis le zénith.
+/// Latitude-longitude map (studio frame): u = azimuth, v = angle from the zenith.
 struct LatLong {
     w: usize,
     h: usize,
@@ -1550,7 +1550,7 @@ fn uv_dir(u: f32, v: f32) -> V3 {
 }
 
 impl LatLong {
-    /// Évalue `f` au centre des texels, suréchantillonné `s`×`s`.
+    /// Evaluates `f` at texel centres, supersampled `s`×`s`.
     fn new(w: usize, h: usize, s: usize, f: &(dyn Fn(V3) -> V3 + Sync)) -> LatLong {
         let px = (0..w * h)
             .into_par_iter()
@@ -1606,7 +1606,7 @@ impl LatLong {
     }
 }
 
-/// Panneau lumineux rectangulaire centré sur la direction `c` (demi-tailles en tangente).
+/// Rectangular light panel centred on direction `c` (half-sizes as tangents).
 fn panel(l: V3, c: V3, hu: f32, hv: f32, soft: f32) -> f32 {
     let c = norm(c);
     let cd = dot(l, c);
@@ -1622,13 +1622,13 @@ fn panel(l: V3, c: V3, hu: f32, hv: f32, soft: f32) -> f32 {
     let cv = cross(c, cu);
     let (u, v) = (dot(l, cu) / cd, dot(l, cv) / cd);
     let m = (1.0 - smooth(hu - soft, hu + soft, u.abs())) * (1.0 - smooth(hv - soft, hv + soft, v.abs()));
-    // léger dégradé vers les bords, comme une vraie boîte à lumière
+    // slight falloff towards the edges, like a real softbox
     m * (1.0 - 0.3 * (u / hu).powi(2) - 0.15 * (v / hv).powi(2)).max(0.3)
 }
 
-/// Studio procédural (radiance linéaire HDR) dans le repère studio. `key` = false : version
-/// pour l'irradiance diffuse, sans la boîte principale (la lumière clé analytique, ombrée,
-/// s'en charge) et avec des panneaux d'appoint atténués, pour garder des ombres lisibles.
+/// Procedural studio (linear HDR radiance) in the studio frame. `key` = false: version
+/// for diffuse irradiance, without the main softbox (the shadowed analytic key light
+/// handles it) and with dimmed fill panels, to keep shadows readable.
 fn sky(l: V3, key: bool) -> V3 {
     let y = l[1];
     let zen = [0.022, 0.023, 0.028];
@@ -1649,24 +1649,24 @@ fn sky(l: V3, key: bool) -> V3 {
     }
     add_p(panel(l, FILL_L, 0.45, 0.30, 0.06), [1.3, 1.5, 1.9]);
     add_p(panel(l, RIM_L, 0.30, 0.22, 0.03), [2.0, 2.1, 2.3]);
-    // bande zénithale longue et fine (reflet filant sur le chrome)
+    // long thin zenith strip (streak reflection on chrome)
     add_p(panel(l, [0.0, 1.0, -0.12], 0.06, 0.9, 0.012), [7.0, 7.0, 7.3]);
-    // deux tubes verticaux sur les côtés, au-dessus de l'horizon
+    // two vertical tubes on the sides, above the horizon
     add_p(panel(l, [-0.95, 0.45, -0.3], 0.035, 0.3, 0.01), [4.0, 3.8, 3.5]);
     add_p(panel(l, [0.9, 0.45, -0.45], 0.035, 0.3, 0.01), [3.2, 3.4, 3.8]);
     c
 }
 
-/// Rugosités des niveaux préfiltrés.
+/// Roughness of the prefiltered levels.
 const ENV_RS: [f32; 7] = [0.0, 0.1, 0.2, 0.35, 0.5, 0.7, 1.0];
 
-/// Éclairage d'environnement préfiltré (split-sum).
+/// Prefiltered environment lighting (split-sum).
 struct Env {
-    /// Repère studio horizontal : droite caméra, vers la caméra.
+    /// Horizontal studio frame: camera right, towards the camera.
     hr: V3,
     hb: V3,
     spec: Vec<LatLong>,
-    /// Irradiance / π (multiplier par l'albédo).
+    /// Irradiance / π (multiply by albedo).
     irr: LatLong,
 }
 
@@ -1696,7 +1696,7 @@ impl Env {
             let a2 = (r * r) * (r * r);
             const NS: u32 = 128;
             let lvl = LatLong::new(w, h, 1, &|nrm| {
-                // échantillonnage d'importance GGX, N = V = R, mips filtrés selon la pdf
+                // GGX importance sampling, N = V = R, mips filtered by pdf
                 let up = if nrm[1].abs() > 0.99 {
                     [1.0, 0.0, 0.0]
                 } else {
@@ -1734,7 +1734,7 @@ impl Env {
             spec.push(lvl);
         }
         spec.insert(0, mips.swap_remove(0));
-        // irradiance : intégration directe d'une petite carte sans la boîte principale
+        // irradiance: direct integration of a small map without the main softbox
         let src = LatLong::new(64, 32, 4, &|d| sky(d, false));
         let dirs: Vec<(V3, f32)> = (0..src.w * src.h)
             .map(|i| {
@@ -1764,7 +1764,7 @@ impl Env {
         [dot(d, self.hr), d[1], dot(d, self.hb)]
     }
 
-    /// Radiance préfiltrée dans la direction `d` (monde) pour la rugosité `r`.
+    /// Prefiltered radiance in direction `d` (world) for roughness `r`.
     fn spec(&self, d: V3, r: f32) -> V3 {
         let l = self.local(d);
         let r = r.clamp(0.0, 1.0);
@@ -1782,12 +1782,12 @@ impl Env {
     }
 }
 
-/// Couleur de fond (linéaire, après tone mapping) en (x, y) normalisés.
+/// Background colour (linear, after tone mapping) at normalized (x, y).
 fn background(bg: Background, cam: &Camera, env: &Env, expo: f32, x: f64, y: f64) -> V3 {
     let (x, y) = (x as f32, y as f32);
     match bg {
         Background::Dark => {
-            // dégradé vertical sombre + vignette douce
+            // dark vertical gradient + soft vignette
             let top = [0.016, 0.018, 0.026];
             let bot = [0.004, 0.0042, 0.0055];
             let c = mix(top, bot, smooth(0.0, 1.0, y));
@@ -1806,7 +1806,7 @@ fn background(bg: Background, cam: &Camera, env: &Env, expo: f32, x: f64, y: f64
     }
 }
 
-/// Filtre de Mitchell-Netravali (B = C = 1/3), support [-2, 2].
+/// Mitchell-Netravali filter (B = C = 1/3), support [-2, 2].
 fn mitchell(x: f32) -> f32 {
     let x = x.abs();
     let (b, c) = (1.0 / 3.0, 1.0 / 3.0);
@@ -1825,9 +1825,9 @@ fn mitchell(x: f32) -> f32 {
     }
 }
 
-/// Réduit l'image suréchantillonnée (linéaire) en RGB8 sRGB, tramage triangulaire.
+/// Downsamples the supersampled (linear) image to sRGB RGB8, triangular dithering.
 fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize) -> Vec<u8> {
-    // poids : (décalage en échantillons depuis o*ss, poids), normalisés
+    // weights: (offset in samples from o*ss, weight), normalized
     let taps: Vec<(i64, f32)> = if ss == 1 {
         vec![(0, 1.0)]
     } else {
@@ -1839,7 +1839,7 @@ fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize
         let s: f32 = t.iter().map(|t| t.1).sum();
         t.into_iter().map(|(k, w)| (k, w / s)).collect()
     };
-    // passe horizontale : ws×hs -> w×hs
+    // horizontal pass: ws×hs -> w×hs
     let mut tmp = vec![[0.0f32; 3]; w * hs];
     tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let src = &col[y * ws..(y + 1) * ws];
@@ -1852,7 +1852,7 @@ fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize
             *o = a;
         }
     });
-    // passe verticale + encodage
+    // vertical pass + encoding
     let mut out = vec![0u8; w * h * 3];
     out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
         for x in 0..w {
@@ -1861,7 +1861,7 @@ fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize
                 let sy = (y as i64 * ss as i64 + k).clamp(0, hs as i64 - 1) as usize;
                 a = add(a, mul(tmp[sy * w + x], wt));
             }
-            // tramage triangulaire ±1 LSB contre les bandes du dégradé sombre
+            // triangular ±1 LSB dithering against banding in the dark gradient
             let n = ign(x as f32, y as f32) + ign(x as f32 + 37.0, y as f32 + 11.0) - 1.0;
             for k in 0..3 {
                 row[x * 3 + k] = (lin_to_srgb(a[k]) * 255.0 + 0.5 + n).clamp(0.0, 255.0) as u8;
@@ -1880,9 +1880,9 @@ struct Camera {
     aspect: f32,
     near: f32,
     dist: f32,
-    /// Direction vers la lumière clé (monde).
+    /// Direction towards the key light (world).
     key: V3,
-    /// Repère studio horizontal (droite, vers la caméra).
+    /// Horizontal studio frame (right, towards the camera).
     hr: V3,
     hb: V3,
 }
@@ -1910,7 +1910,7 @@ impl Camera {
                     View::LookAt { .. } => unreachable!(),
                 };
                 let (az, el) = (f32::to_radians(az), f32::to_radians(el));
-                let back = [az.sin() * el.cos(), el.sin(), az.cos() * el.cos()]; // cible -> caméra
+                let back = [az.sin() * el.cos(), el.sin(), az.cos() * el.cos()]; // target -> camera
                 (back, target.unwrap_or(center), dist, FOV_DEG)
             }
         };
@@ -1923,7 +1923,7 @@ impl Camera {
         };
         let u = cross(r, f);
         let dist = dist.unwrap_or_else(|| {
-            // plus petite distance qui garde les 8 coins de la bbox dans le champ (+6 % de marge)
+            // smallest distance keeping the 8 bbox corners in view (+6% margin)
             let mut d = 0.0f32;
             for i in 0..8 {
                 let c = [
@@ -1941,8 +1941,8 @@ impl Camera {
         });
         let dist = dist.max(1e-3);
         let eye = add(target, mul(back, dist));
-        // repère studio : tourne avec l'azimut de la vue, pour garder la lumière
-        // « haut-gauche-avant » quelle que soit la vue
+        // studio frame: rotates with the view azimuth, to keep the light
+        // "top-left-front" whatever the view
         let hb = {
             let b = [back[0], 0.0, back[2]];
             if dot(b, b) > 1e-6 { norm(b) } else { norm(cross([0.0, 1.0, 0.0], r)) }
@@ -1971,7 +1971,7 @@ impl Camera {
         let d = sub(p, self.eye);
         [dot(d, self.r), dot(d, self.u), dot(d, self.f)]
     }
-    /// Point monde à la position écran normalisée (x, y) et profondeur caméra `z`.
+    /// World point at normalized screen position (x, y) and camera depth `z`.
     fn unproject(&self, x: f64, y: f64, z: f32) -> V3 {
         let cx = (x as f32 * 2.0 - 1.0) * self.tan * self.aspect * z;
         let cy = (1.0 - y as f32 * 2.0) * self.tan * z;
@@ -1980,13 +1980,13 @@ impl Camera {
             add(mul(self.u, cy), mul(self.f, z)),
         )
     }
-    /// Direction du rayon de vue en (x, y) normalisés.
+    /// View ray direction at normalized (x, y).
     fn ray(&self, x: f64, y: f64) -> V3 {
         norm(sub(self.unproject(x, y, 1.0), self.eye))
     }
 }
 
-/// Tone mapping ACES (ajustement de S. Hill : RRT + ODT, matrices d'entrée/sortie).
+/// ACES tone mapping (S. Hill's fit: RRT + ODT, input/output matrices).
 fn aces(c: V3) -> V3 {
     let i = [
         0.59719 * c[0] + 0.35458 * c[1] + 0.04823 * c[2],
@@ -2005,22 +2005,22 @@ fn aces(c: V3) -> V3 {
     .map(|v| v.clamp(0.0, 1.0))
 }
 
-/// Écrit un PNG RGB8.
+/// Writes an RGB8 PNG.
 pub fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> {
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-        std::fs::create_dir_all(d).map_err(|e| format!("{} : {e}", d.display()))?;
+        std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let f = std::fs::File::create(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
     enc.set_color(png::ColorType::Rgb);
     enc.set_depth(png::BitDepth::Eight);
-    let mut wr = enc.write_header().map_err(|e| format!("png : {e}"))?;
-    wr.write_image_data(rgb).map_err(|e| format!("png : {e}"))?;
-    wr.finish().map_err(|e| format!("png : {e}"))
+    let mut wr = enc.write_header().map_err(|e| format!("png: {e}"))?;
+    wr.write_image_data(rgb).map_err(|e| format!("png: {e}"))?;
+    wr.finish().map_err(|e| format!("png: {e}"))
 }
 
-/// Syntaxe de `forma-tex preview` (options après les deux chemins).
-pub const CLI_USAGE: &str = "forma-tex preview <scene.glb> <rendu.png> [--size 1200x900] [--view overview|34] [--mat nom [--dist m]] [--cam ex,ey,ez:tx,ty,tz[:fov]] [--ss 1|2|3] [--exposure EV] [--bg dark|light|env] [--floor on|off]";
+/// Syntax of `forma-tex preview` (options after the two paths).
+pub const CLI_USAGE: &str = "forma-tex preview <scene.glb> <out.png> [--size 1200x900] [--view overview|34] [--mat name [--dist m]] [--cam ex,ey,ez:tx,ty,tz[:fov]] [--ss 1|2|3] [--exposure EV] [--bg dark|light|env] [--floor on|off]";
 
 fn parse_v3(s: &str) -> Option<V3> {
     let v: Vec<f32> = s
@@ -2030,9 +2030,9 @@ fn parse_v3(s: &str) -> Option<V3> {
     (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| [v[0], v[1], v[2]])
 }
 
-/// `--cam ex,ey,ez:tx,ty,tz[:fov]` -> `View::LookAt` (fov 40° par défaut).
+/// `--cam ex,ey,ez:tx,ty,tz[:fov]` -> `View::LookAt` (fov 40° by default).
 pub fn parse_cam(s: &str) -> Result<View, String> {
-    let err = || format!("--cam {s} : attendu ex,ey,ez:tx,ty,tz[:fov] (mètres, degrés)");
+    let err = || format!("--cam {s}: expected ex,ey,ez:tx,ty,tz[:fov] (metres, degrees)");
     let p: Vec<&str> = s.split(':').collect();
     if !(2..=3).contains(&p.len()) {
         return Err(err());
@@ -2054,8 +2054,8 @@ pub fn parse_cam(s: &str) -> Result<View, String> {
     Ok(View::LookAt { eye, target, fov })
 }
 
-/// Sous-commande `preview` : `args` = arguments après « preview ».
-/// Priorité des vues : `--cam` > `--mat` > `--view`.
+/// `preview` subcommand: `args` = arguments after "preview".
+/// View priority: `--cam` > `--mat` > `--view`.
 pub fn cli(args: &[String]) -> Result<(), String> {
     let flag = |name: &str| -> Option<&str> {
         args.iter()
@@ -2073,14 +2073,14 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             i += 1;
         }
     }
-    let usage = || format!("usage : {CLI_USAGE}");
+    let usage = || format!("usage: {CLI_USAGE}");
     let (inp, outp) = (*pos.first().ok_or_else(usage)?, *pos.get(1).ok_or_else(usage)?);
     let (w, h) = match flag("--size") {
         Some(s) => s
             .split_once('x')
             .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
             .filter(|&(a, b)| a > 0 && b > 0 && a <= 16384 && b <= 16384)
-            .ok_or(format!("--size {s} : attendu LxH, ex. 1600x1000"))?,
+            .ok_or(format!("--size {s}: expected WxH, e.g. 1600x1000"))?,
         None => (1200, 900),
     };
     let mut o = RenderOpts::default();
@@ -2089,23 +2089,23 @@ pub fn cli(args: &[String]) -> Result<(), String> {
             .parse()
             .ok()
             .filter(|n| (1..=4).contains(n))
-            .ok_or(format!("--ss {s} : 1, 2, 3 ou 4"))?;
+            .ok_or(format!("--ss {s}: 1, 2, 3 or 4"))?;
     }
     if let Some(s) = flag("--exposure") {
         o.exposure = s
             .parse()
             .ok()
             .filter(|x: &f32| x.is_finite())
-            .ok_or(format!("--exposure {s} : nombre (EV) attendu"))?;
+            .ok_or(format!("--exposure {s}: expected a number (EV)"))?;
     }
     if let Some(s) = flag("--bg") {
-        o.bg = Background::parse(s).ok_or(format!("--bg {s} : dark, light ou env"))?;
+        o.bg = Background::parse(s).ok_or(format!("--bg {s}: dark, light or env"))?;
     }
     if let Some(s) = flag("--floor") {
         o.floor = match s {
             "on" | "1" | "oui" => true,
             "off" | "0" | "non" => false,
-            _ => return Err(format!("--floor {s} : on ou off")),
+            _ => return Err(format!("--floor {s}: on or off")),
         };
     }
     let t = std::time::Instant::now();
@@ -2116,14 +2116,14 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     } else if let Some(m) = flag("--mat") {
         let (a, b) = sc
             .material_bbox(m)
-            .ok_or(format!("preview : matériau '{m}' absent"))?;
+            .ok_or(format!("preview: material '{m}' not found"))?;
         let c = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0, b[2]];
         let d: f32 = match flag("--dist") {
             Some(x) => x
                 .parse()
                 .ok()
                 .filter(|d: &f32| *d > 0.0)
-                .ok_or(format!("--dist {x} : distance en mètres attendue"))?,
+                .ok_or(format!("--dist {x}: expected a distance in metres"))?,
             None => 0.45,
         };
         View::Closeup { target: c, dist: d }
@@ -2131,7 +2131,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         match flag("--view") {
             Some("34") | Some("auto34") => View::Auto34,
             Some("overview") | None => View::Overview,
-            Some(v) => return Err(format!("--view {v} : overview ou 34")),
+            Some(v) => return Err(format!("--view {v}: overview or 34")),
         }
     };
     let t = std::time::Instant::now();
@@ -2139,7 +2139,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     let t_render = t.elapsed();
     write_png(Path::new(outp), w, h, &img)?;
     println!(
-        "{outp} : {w}x{h} ss{} ({} triangles) chargement {:.2} s, rendu {:.2} s",
+        "{outp}: {w}x{h} ss{} ({} triangles) load {:.2} s, render {:.2} s",
         o.ss,
         sc.triangle_count(),
         t_load.as_secs_f32(),
@@ -2148,9 +2148,9 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Charge `glb_path`, rend la vue `view` en `w`×`h` et l'écrit en PNG dans `out_png`
-/// (le dossier parent est créé). Pour plusieurs vues du même fichier, préférer
-/// `Scene::load` puis `Scene::render` (les textures ne sont décodées qu'une fois).
+/// Loads `glb_path`, renders `view` at `w`×`h` and writes it as PNG to `out_png`
+/// (the parent directory is created). For several views of the same file, prefer
+/// `Scene::load` then `Scene::render` (textures are decoded only once).
 pub fn render_glb(
     glb_path: &Path,
     out_png: &Path,
@@ -2168,7 +2168,7 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
-    /// Rendus de contrôle de l'étagère : `cargo test --release rendu_etagere -- --ignored --nocapture`
+    /// Shelf check renders: `cargo test --release rendu_etagere -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn rendu_etagere() {
@@ -2177,7 +2177,7 @@ mod tests {
         let t = Instant::now();
         let sc = Scene::load(&root.join("out/etagere_ftex.glb")).unwrap();
         println!(
-            "chargement texturé : {:?} ({} triangles), bbox {:?}",
+            "textured load: {:?} ({} triangles), bbox {:?}",
             t.elapsed(),
             sc.triangle_count(),
             sc.bbox
@@ -2187,7 +2187,7 @@ mod tests {
             let rgb = sc.render(w, h, v);
             let dt = t.elapsed();
             write_png(&out.join(name), w, h, &rgb).unwrap();
-            println!("{name} : {w}x{h} rendu en {dt:?}");
+            println!("{name}: {w}x{h} rendered in {dt:?}");
         };
         shot(&sc, "overview.png", 1000, 1500, View::Overview);
         for (mat, name) in [
@@ -2195,7 +2195,7 @@ mod tests {
             ("conserve", "gros_plan_conserves.png"),
         ] {
             let (lo, hi) = sc.material_bbox(mat).unwrap();
-            println!("{mat} : bbox {lo:?} .. {hi:?}");
+            println!("{mat}: bbox {lo:?} .. {hi:?}");
             let target = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, hi[2]];
             shot(&sc, name, 1200, 900, View::Closeup { target, dist: 0.75 });
         }
@@ -2285,7 +2285,7 @@ mod tests {
         )
         .unwrap();
         println!(
-            "avant_overview.png : chargement + rendu + écriture en {:?}",
+            "avant_overview.png: load + render + write in {:?}",
             t.elapsed()
         );
     }

@@ -2,33 +2,55 @@
 use sculta_core::Scene;
 use std::path::{Path, PathBuf};
 
-fn opts(allow_fs: bool) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs, ..sculta_tex::BakeOpts::default() }
+/// File policy of `.ftex` sources: `--no-fs` / `--allow-import-dir`, as for `load()`.
+#[derive(Clone, Copy)]
+pub struct Fs<'a> {
+    pub allow: bool,
+    pub root: Option<&'a Path>,
+}
+
+fn opts(fs: Fs) -> sculta_tex::BakeOpts {
+    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default() }
 }
 
 /// Bakes the textured materials of the GLB at `path` in place. `Ok(None)` when it has none.
-pub fn bake_file(path: &Path, base_dir: &Path, allow_fs: bool) -> Result<Option<String>, String> {
+pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>, String> {
     let glb = std::fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
     if !sculta_tex::has_tex(&glb) {
         return Ok(None);
     }
-    let (baked, report) = sculta_tex::bake_glb(&glb, base_dir, &opts(allow_fs))?;
+    let (baked, report) = sculta_tex::bake_glb(&glb, base_dir, &opts(fs))?;
     std::fs::write(path, baked).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
     Ok(Some(report.summary()))
 }
 
 /// Textured preview of the scene (or its last part) written to `png`.
-pub fn render(scene: &Scene, whole_scene: bool, png: &Path, size: usize, view: &str, base_dir: &Path, allow_fs: bool) -> Result<(), String> {
+pub fn render(scene: &Scene, whole_scene: bool, png: &Path, size: usize, view: &str, base_dir: &Path, fs: Fs) -> Result<(), String> {
     let glb = if whole_scene { scene.export_scene_glb_bytes(true) } else { scene.export_part_glb_bytes(None) }.map_err(|e| e.to_string())?;
-    let mut o = opts(allow_fs);
+    let mut o = opts(fs);
     o.max_size = 1024;
     let (baked, _) = sculta_tex::bake_glb(&glb, base_dir, &o)?;
+    // `--view cam:ex,ey,ez:tx,ty,tz[:fov]` (glTF Y-up metres): free camera of the textured preview.
+    if let Some(c) = view.strip_prefix("cam:") {
+        let v = sculta_tex::preview::parse_cam(c)?;
+        let s = size as u32;
+        return sculta_tex::preview_png(&baked, png, s, s, v, &sculta_tex::preview::RenderOpts::default());
+    }
     let bytes = sculta_tex::preview_view_png(&baked, size as u32, view)?;
     std::fs::write(png, bytes).map_err(|e| format!("cannot write '{}': {e}", png.display()))
 }
 
+/// Copy of the scene for image-less formats (STEP, 3MF, OBJ, STL...): every textured material
+/// takes the average base colour of its texture instead of its `color=` placeholder.
+pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, String> {
+    let mut flat = scene.clone();
+    sculta_tex::flatten_colors(&mut flat, base_dir, &opts(fs))?;
+    Ok(flat)
+}
+
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
                      sculta tex --spec          print the .ftex language reference\n\
+                     sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov]] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      \x20 --check   compile only (errors carry the line number), write nothing\n\
                      \x20 output    <out>/sNN/{base,orm,normal}.png + <out>/contact.png (default out: ./out)";
 
@@ -52,6 +74,9 @@ pub fn subcommand(args: &[String]) -> i32 {
 }
 
 fn run(args: &[String]) -> Result<(), (i32, String)> {
+    if args.first().map(String::as_str) == Some("preview") {
+        return sculta_tex::preview::cli(&args[1..]).map_err(|e| (1, e));
+    }
     let usage = |m: &str| (2, format!("{m}\n{USAGE}"));
     let (mut file, mut sd, mut out, mut size, mut check) = (None, vec![1u32], PathBuf::from("out"), 0u32, false);
     let mut set: Vec<(String, sculta_tex::Value)> = vec![];

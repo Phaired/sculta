@@ -1,14 +1,14 @@
-//! Bruits et motifs procéduraux, tous tileables.
+//! Procedural noises and patterns, all tileable.
 //!
-//! CONTRAT (figé, utilisé par eval.rs) :
-//! - Les coordonnées (x, y) sont déjà mises à l'échelle : 1 unité = 1 cellule du réseau.
-//! - `per = [px, py]` : période entière du réseau sur chaque axe. 0 = pas de répétition.
-//!   Quand per > 0, le résultat doit être EXACTEMENT périodique : f(x + px, y) == f(x, y).
-//!   (Les indices de réseau sont repliés avec rem_euclid(per) avant le hachage.)
-//! - `seed` : graine u32 ; deux graines différentes donnent des bruits décorrélés.
-//! - Toutes les fonctions sont pures, sans allocation, rapides (appelées des millions de fois).
+//! CONTRACT (frozen, used by eval.rs):
+//! - Coordinates (x, y) are already scaled: 1 unit = 1 lattice cell.
+//! - `per = [px, py]`: integer lattice period on each axis. 0 = no repetition.
+//!   When per > 0, the result must be EXACTLY periodic: f(x + px, y) == f(x, y).
+//!   (Lattice indices are wrapped with rem_euclid(per) before hashing.)
+//! - `seed`: u32 seed; two different seeds give decorrelated noises.
+//! - All functions are pure, allocation-free, fast (called millions of times).
 
-/// Hachage entier rapide de bonne qualité (type lowbias32 / pcg).
+/// Fast, good-quality integer hash (lowbias32 / pcg style).
 #[inline]
 pub fn hash_u32(x: u32) -> u32 {
     // lowbias32 (Chris Wellons).
@@ -21,19 +21,19 @@ pub fn hash_u32(x: u32) -> u32 {
     x
 }
 
-/// Hachage de deux indices entiers + graine.
+/// Hash of two integer indices + seed.
 #[inline]
 pub fn h2(ix: i32, iy: i32, seed: u32) -> u32 {
     hash_u32((ix as u32).wrapping_mul(0x9E37_79B1) ^ row_hash(iy, seed))
 }
 
-/// Hachage -> flottant uniforme dans [0, 1).
+/// Hash -> uniform float in [0, 1).
 #[inline]
 pub fn u01(h: u32) -> f32 {
     (h >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
-/// Bruit de valeur (interpolation quintique), sortie dans [0, 1].
+/// Value noise (quintic interpolation), output in [0, 1].
 pub fn value(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     let x0 = x.floor();
     let y0 = y.floor();
@@ -56,16 +56,16 @@ pub fn value(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     (top + (bot - top) * v).clamp(0.0, 1.0)
 }
 
-/// Bruit de gradient (Perlin), sortie dans [0, 1] centrée sur 0.5, écart-type ~0.15-0.2.
+/// Gradient (Perlin) noise, output in [0, 1] centered on 0.5, std dev ~0.15-0.2.
 pub fn perlin(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     (0.5 + perlin_s(x, y, per, seed) * PERLIN_SCALE).clamp(0.0, 1.0)
 }
 
-/// fBm de Perlin. Octave i : fréquence ~ lac^i, amplitude gain^i.
-/// Si per > 0, chaque octave a la période entière round(per * lac^i) et ses coordonnées
-/// sont multipliées par round(per*lac^i)/per (par axe), pour rester exactement périodique.
-/// Sortie dans [0, 1], centrée 0.5, renormalisée pour un écart-type ~0.17 quel que soit
-/// le nombre d'octaves (contraste utilisable sans retouche), clampée à [0, 1].
+/// Perlin fBm. Octave i: frequency ~ lac^i, amplitude gain^i.
+/// If per > 0, each octave has integer period round(per * lac^i) and its coordinates
+/// are multiplied by round(per*lac^i)/per (per axis), to stay exactly periodic.
+/// Output in [0, 1], centered on 0.5, renormalized to a std dev of ~0.17 regardless of
+/// octave count (usable contrast as is), clamped to [0, 1].
 pub fn fbm(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
     if oct == 0 {
         return 0.5;
@@ -91,8 +91,8 @@ pub fn fbm(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f
     (0.5 + sum * FBM_NORM / norm2.max(1e-12).sqrt()).clamp(0.0, 1.0)
 }
 
-/// fBm « ridged » (crêtes : 1 - |perlin signé|, au carré, pondéré). Sortie [0, 1],
-/// valeurs hautes = crêtes fines. Même règle de périodicité que fbm.
+/// Ridged fBm (ridges: 1 - |signed perlin|, squared, weighted). Output [0, 1],
+/// high values = thin ridges. Same periodicity rule as fbm.
 pub fn ridged(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
     if oct == 0 {
         return 0.5;
@@ -112,17 +112,17 @@ pub fn ridged(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac
             p,
             seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
         );
-        // Crête : 1 - |n| avec n dans [-1, 1], au carré.
+        // Ridge: 1 - |n| with n in [-1, 1], squared.
         let mut n = 1.0 - (s * std::f32::consts::SQRT_2).abs().min(1.0);
         n *= n;
-        // Pondération à la Musgrave : le détail n'apparaît que près des crêtes de l'octave précédente.
+        // Musgrave-style weighting: detail only appears near the previous octave's ridges.
         let (mean, var) = if i == 0 {
             (RIDGE_M0, 1.0)
         } else {
             (RIDGE_M1, RIDGE_VR)
         };
         sum += (n * weight - mean) * amp;
-        // Variance propre + covariance avec l'octave précédente (introduite par la pondération).
+        // Own variance + covariance with the previous octave (introduced by the weighting).
         norm2 += amp * amp * var + 2.0 * prev_amp * amp * RIDGE_COV;
         weight = (n * 2.0).min(1.0);
         prev_amp = amp;
@@ -132,18 +132,18 @@ pub fn ridged(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac
     (0.5 + sum * RIDGE_NORM / norm2.max(1e-12).sqrt()).clamp(0.0, 1.0)
 }
 
-/// Résultat de voronoi (distances en unités de cellule).
+/// Voronoi result (distances in cell units).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Vor {
-    pub f1: f32,   // distance au point le plus proche
-    pub f2: f32,   // distance au 2e point
-    pub edge: f32, // distance VRAIE au bord de cellule (méthode IQ à deux passes), 0 sur le bord
-    pub id: f32,   // identifiant aléatoire de la cellule dans [0,1) (indices repliés par per)
-    pub cx: f32,   // centre (point caractéristique) de la cellule, mêmes coordonnées que x,y
+    pub f1: f32,   // distance to the nearest point
+    pub f2: f32,   // distance to the 2nd point
+    pub edge: f32, // TRUE distance to the cell border (two-pass IQ method), 0 on the border
+    pub id: f32,   // random cell id in [0,1) (indices wrapped by per)
+    pub cx: f32,   // cell center (feature point), same coordinates as x,y
     pub cy: f32,
 }
 
-/// Voronoi/Worley. jitter dans [0,1] : 0 = grille régulière, 1 = totalement aléatoire.
+/// Voronoi/Worley. jitter in [0,1]: 0 = regular grid, 1 = fully random.
 pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     let x0 = x.floor();
     let y0 = y.floor();
@@ -153,7 +153,7 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     let iy = y0 as i32;
     let jit = jitter.clamp(0.0, 1.0);
 
-    // Passe 1 : point le plus proche (3x3).
+    // Pass 1: nearest point (3x3).
     let mut d1 = f32::MAX;
     let mut d2 = f32::MAX;
     let mut bi = 0i32;
@@ -182,7 +182,7 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
         }
     }
 
-    // Passe 2 : distance vraie au bord (5x5 autour de la cellule gagnante).
+    // Pass 2: true distance to the border (5x5 around the winning cell).
     let cix = ix.wrapping_add(bi);
     let ciy = iy.wrapping_add(bj);
     let mut edge = f32::MAX;
@@ -217,53 +217,53 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     }
 }
 
-/// Bruit blanc gaussien N(0,1) déterministe pour un pixel (Box-Muller sur deux hachages).
+/// Deterministic per-pixel Gaussian white noise N(0,1) (Box-Muller over two hashes).
 pub fn gauss(px: u32, py: u32, seed: u32) -> f32 {
     let h1 = hash_u32(px.wrapping_mul(0x9E37_79B1) ^ hash_u32(py ^ seed.wrapping_mul(0x85EB_CA6B)));
     let h2 = hash_u32(h1 ^ 0xB529_7A4D);
-    // u1 dans (0, 1] pour que le logarithme reste fini.
+    // u1 in (0, 1] so the logarithm stays finite.
     let u1 = ((h1 >> 8) + 1) as f32 * (1.0 / 16_777_216.0);
     let u2 = u01(h2);
     (-2.0 * u1.ln()).sqrt() * (std::f32::consts::TAU * u2).cos()
 }
 
-/// Résultat d'un motif de briques / dalles.
+/// Result of a brick / tile pattern.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Brk {
-    pub mask: f32, // 1 sur la brique, 0 dans le joint, rampe de largeur `bevel` entre les deux
-    pub id: f32,   // aléatoire par brique dans [0,1) (indices repliés par per)
-    pub edge: f32, // distance au bord de la brique (unités de x,y), 0 au bord, négatif impossible
-    pub lx: f32,   // coordonnées locales dans la brique, [0,1]
+    pub mask: f32, // 1 on the brick, 0 in the joint, ramp of width `bevel` in between
+    pub id: f32,   // random per brick in [0,1) (indices wrapped by per)
+    pub edge: f32, // distance to the brick border (x,y units), 0 at the border, never negative
+    pub lx: f32,   // local coordinates in the brick, [0,1]
     pub ly: f32,
-    pub col: f32, // indice de colonne (après décalage) et de rangée
+    pub col: f32, // column (after offset) and row index
     pub row: f32,
 }
 
-/// Paramètres d'appareillage. Tout en unités de (x, y).
+/// Bond parameters. All in (x, y) units.
 #[derive(Clone, Copy, Debug)]
 pub struct BrkP {
-    pub w: f32,        // largeur d'une brique
-    pub h: f32,        // hauteur d'une rangée
-    pub mortar: f32,   // largeur totale du joint
-    pub offset: f32, // décalage d'une rangée à l'autre, en fraction de w (0.5 = appareil classique)
-    pub jitter: f32, // 0..1 : déplace aléatoirement chaque joint vertical (± 0.4*w*jitter max)
-    pub bevel: f32,  // largeur de la rampe du masque après le joint
-    pub per: [i32; 2], // nombre de colonnes / rangées par période (0 = pas de repli)
+    pub w: f32,        // brick width
+    pub h: f32,        // row height
+    pub mortar: f32,   // total joint width
+    pub offset: f32,   // offset between rows, as a fraction of w (0.5 = classic running bond)
+    pub jitter: f32,   // 0..1: randomly shifts each vertical joint (± 0.4*w*jitter max)
+    pub bevel: f32,    // mask ramp width after the joint
+    pub per: [i32; 2], // columns / rows per period (0 = no wrapping)
     pub seed: u32,
 }
 
-/// Appareil de briques. Rangée r = floor(y/h). Décalage de rangée = fract(r*offset)*w.
-/// Avec jitter, la position du joint vertical k de la rangée r est déplacée de
-/// 0.4*jitter*w*(u01(h2(k mod per_x, r mod per_y, seed)) - 0.5)*2, ce qui reste périodique.
-/// edge = min(distance aux joints verticaux, distance aux joints horizontaux) ;
-/// mask = smoothstep(mortar/2, mortar/2 + bevel, edge) (si bevel = 0 : marche nette).
+/// Brick bond. Row r = floor(y/h). Row offset = fract(r*offset)*w.
+/// With jitter, vertical joint k of row r is shifted by
+/// 0.4*jitter*w*(u01(h2(k mod per_x, r mod per_y, seed)) - 0.5)*2, which stays periodic.
+/// edge = min(distance to vertical joints, distance to horizontal joints);
+/// mask = smoothstep(mortar/2, mortar/2 + bevel, edge) (if bevel = 0: hard step).
 pub fn bricks(x: f32, y: f32, p: &BrkP) -> Brk {
     let w = p.w.max(1e-6);
     let h = p.h.max(1e-6);
     let v = y / h;
     let r0 = v.floor();
     let r = r0 as i32;
-    // Rangée repliée AVANT le calcul du décalage : garantit la périodicité exacte en y.
+    // Row wrapped BEFORE computing the offset: guarantees exact periodicity in y.
     let rf = fold(r, p.per[1]);
     let shift = {
         let s = rf as f32 * p.offset;
@@ -272,7 +272,7 @@ pub fn bricks(x: f32, y: f32, p: &BrkP) -> Brk {
     let u = x / w - shift;
     let k0 = u.floor();
     let mut k = k0 as i32;
-    let fu = u - k0; // position dans [0,1) relative au joint nominal k
+    let fu = u - k0; // position in [0,1) relative to nominal joint k
     let jit = 0.8 * p.jitter.clamp(0.0, 1.0);
     let rh = row_hash(rf, p.seed);
     let joint = |kk: i32| -> f32 {
@@ -282,8 +282,8 @@ pub fn bricks(x: f32, y: f32, p: &BrkP) -> Brk {
             0.0
         }
     };
-    // Joints gauche/droit réels, relatifs à l'indice entier k0 (précision conservée loin de l'origine).
-    // Un joint peut bouger de ±0.4 w : la brique réelle est k-1, k ou k+1.
+    // Actual left/right joints, relative to integer index k0 (keeps precision far from the origin).
+    // A joint can move by ±0.4 w: the actual brick is k-1, k or k+1.
     let mut left = joint(k);
     let mut right;
     if fu < left {
@@ -325,11 +325,11 @@ pub fn bricks(x: f32, y: f32, p: &BrkP) -> Brk {
     }
 }
 
-/// Bandes : 1 dans la bande, 0 ailleurs, sur fract(x) ; largeur `width` (0..1), transitions douces `soft`.
+/// Stripes: 1 in the stripe, 0 elsewhere, over fract(x); width `width` (0..1), soft transitions `soft`.
 pub fn stripes(x: f32, width: f32, soft: f32) -> f32 {
     let f = x - x.floor();
     let half = 0.5 * width.clamp(0.0, 1.0);
-    // Distance (périodique) au centre de la bande, placée sur [0, width).
+    // (Periodic) distance to the stripe center, placed on [0, width).
     let d = (f - half).abs();
     let d = d.min(1.0 - d);
     if soft > 0.0 {
@@ -341,16 +341,16 @@ pub fn stripes(x: f32, width: f32, soft: f32) -> f32 {
     }
 }
 
-/// Flou gaussien séparable in-place d'une image `res`x`res` à `ch` canaux entrelacés.
-/// sigma en pixels. tile=true : bords repliés (wrap), sinon clamp. Approximation par 3 flous
-/// boîte successifs (fenêtre glissante O(n)) acceptée. Paralléliser les lignes avec rayon.
+/// Separable in-place Gaussian blur of a `res`x`res` image with `ch` interleaved channels.
+/// sigma in pixels. tile=true: wrapped edges, otherwise clamp. Approximated by 3 successive
+/// box blurs (O(n) sliding window). Rows are parallelized with rayon.
 pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
     use rayon::prelude::*;
     if res == 0 || ch == 0 || sigma.is_nan() || sigma <= 0.0 {
         return;
     }
     let n = res * res * ch;
-    assert!(data.len() >= n, "blur: tampon trop petit");
+    assert!(data.len() >= n, "blur: buffer too small");
     let data = &mut data[..n];
     let radii = box_radii(sigma);
     if radii.iter().all(|&r| r == 0) {
@@ -369,10 +369,10 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
             });
     };
 
-    // Lignes.
+    // Rows.
     rows(data);
 
-    // Colonnes : transposition, flou des lignes, transposition inverse.
+    // Columns: transpose, blur rows, transpose back.
     let mut tmp = vec![0.0f32; n];
     transpose(data, &mut tmp, res, ch);
     rows(&mut tmp);
@@ -380,24 +380,24 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
 }
 
 // ---------------------------------------------------------------------------
-// Aides internes
+// Internal helpers
 // ---------------------------------------------------------------------------
 
-/// Perlin signé : amplitude max sqrt(2)/2, multiplié par PERLIN_SCALE pour tenir dans ±0.5.
+/// Signed Perlin: max amplitude sqrt(2)/2, multiplied by PERLIN_SCALE to fit in ±0.5.
 const PERLIN_SCALE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-/// Constante de renormalisation du fBm (mesurée : écart-type de sortie ~0.17).
+/// fBm renormalization constant (measured: output std dev ~0.17).
 const FBM_NORM: f32 = 0.80;
-/// Statistiques mesurées des octaves « ridged » (voir tests::calib).
+/// Measured statistics of ridged octaves (see tests::calib).
 const RIDGE_M0: f32 = 0.5926;
 const RIDGE_M1: f32 = 0.5164;
 const RIDGE_VR: f32 = 1.0944;
 const RIDGE_COV: f32 = 0.449;
 const RIDGE_NORM: f32 = 0.71;
-/// Décalage constant par octave : évite que toutes les octaves s'annulent aux mêmes noeuds.
+/// Constant per-octave offset: keeps all octaves from vanishing at the same nodes.
 const OCT_OFF_X: f32 = 0.754_877_7;
 const OCT_OFF_Y: f32 = 0.569_840_3;
 
-/// 16 gradients unitaires, décalés de 11.25° pour ne pas s'aligner sur les axes.
+/// 16 unit gradients, offset by 11.25° to avoid aligning with the axes.
 const GRAD: [[f32; 2]; 16] = [
     [0.9807853, 0.1950903],
     [0.8314696, 0.5555702],
@@ -417,13 +417,13 @@ const GRAD: [[f32; 2]; 16] = [
     [0.9807853, -0.1950903],
 ];
 
-/// Repli d'un indice de réseau (per <= 0 : pas de repli).
+/// Wraps a lattice index (per <= 0: no wrapping).
 #[inline(always)]
 fn fold(i: i32, per: i32) -> i32 {
     if per > 0 { i.rem_euclid(per) } else { i }
 }
 
-/// Partie « rangée » de h2, factorisée pour ne la calculer qu'une fois par rangée.
+/// Row part of h2, factored out to compute it once per row.
 #[inline(always)]
 fn row_hash(iy: i32, seed: u32) -> u32 {
     hash_u32((iy as u32) ^ seed.wrapping_mul(0x85EB_CA6B).wrapping_add(0xC2B2_AE35))
@@ -452,7 +452,7 @@ fn grad_dot(h: u32, dx: f32, dy: f32) -> f32 {
     g[0] * dx + g[1] * dy
 }
 
-/// Perlin signé, dans [-sqrt(2)/2, sqrt(2)/2].
+/// Signed Perlin, in [-sqrt(2)/2, sqrt(2)/2].
 #[inline]
 fn perlin_s(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     let x0 = x.floor();
@@ -476,7 +476,7 @@ fn perlin_s(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     top + (bot - top) * v
 }
 
-/// Période et facteurs d'échelle d'une octave de fréquence `freq`.
+/// Period and scale factors of an octave at frequency `freq`.
 #[inline(always)]
 fn octave(per: [i32; 2], freq: f32) -> ([i32; 2], f32, f32) {
     #[inline(always)]
@@ -493,7 +493,7 @@ fn octave(per: [i32; 2], freq: f32) -> ([i32; 2], f32, f32) {
     ([px, py], sx, sy)
 }
 
-/// Rayons de 3 flous boîte approchant une gaussienne d'écart-type sigma.
+/// Radii of 3 box blurs approximating a Gaussian with std dev sigma.
 fn box_radii(sigma: f32) -> [usize; 3] {
     let n = 3.0f32;
     let s2 = 12.0 * sigma * sigma;
@@ -513,7 +513,7 @@ fn box_radii(sigma: f32) -> [usize; 3] {
     out
 }
 
-/// Un flou boîte de rayon r sur une ligne de n pixels à ch canaux (fenêtre glissante).
+/// One box blur of radius r over a row of n pixels with ch channels (sliding window).
 fn box_pass(row: &mut [f32], pad: &mut Vec<f32>, n: usize, ch: usize, r: usize, tile: bool) {
     let m = n + 2 * r;
     pad.clear();
@@ -545,7 +545,7 @@ fn box_pass(row: &mut [f32], pad: &mut Vec<f32>, n: usize, ch: usize, r: usize, 
     }
 }
 
-/// dst(x, y) = src(y, x), pixel par pixel (ch flottants).
+/// dst(x, y) = src(y, x), pixel by pixel (ch floats).
 fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
     use rayon::prelude::*;
     dst.par_chunks_mut(res * ch)
@@ -663,7 +663,7 @@ mod tests {
                         assert!(close(a.edge, b.edge), "edge");
                         if a.edge > 1e-3 {
                             assert_eq!(a.id, b.id, "id");
-                            assert!(close(a.cx + dx, b.cx) && close(a.cy + dy, b.cy), "centre");
+                            assert!(close(a.cx + dx, b.cx) && close(a.cy + dy, b.cy), "center");
                         }
                     }
                 }
@@ -681,10 +681,10 @@ mod tests {
                 assert!(v.f1 >= 0.0 && v.f1 <= v.f2 + 1e-6);
                 assert!(v.edge >= 0.0 && v.edge <= v.f1.max(v.f2) + 1e-4);
                 assert!((0.0..1.0).contains(&v.id));
-                // le centre est bien à la distance f1
+                // the center is at distance f1
                 let d = ((v.cx - x).powi(2) + (v.cy - y).powi(2)).sqrt();
                 assert!((d - v.f1).abs() < 1e-3);
-                // la distance au bord est bornée par la demi-différence f2 - f1 ... et l'inverse
+                // the border distance is bounded by the half-difference f2 - f1 ... and the inverse
                 assert!(
                     v.edge <= 0.5 * (v.f2 * v.f2 - v.f1 * v.f1) / (v.f2 - v.f1).max(1e-6) + 1e-3
                 );
@@ -692,10 +692,10 @@ mod tests {
             }
         }
         assert!(ids.len() > 50);
-        // grille régulière : jitter 0, centre de cellule
+        // regular grid: jitter 0, cell center
         let v = voronoi(2.5, 7.5, [0, 0], 1, 0.0);
         assert!(v.f1 < 1e-6 && close(v.f2, 1.0) && close(v.edge, 0.5));
-        // période 1 : ne doit pas dégénérer
+        // period 1: must not degenerate
         let v = voronoi(0.3, 0.6, [1, 1], 1, 1.0);
         assert!(v.edge.is_finite() && v.edge <= 0.5 + 1e-4 && v.f2 >= v.f1);
     }
@@ -727,7 +727,7 @@ mod tests {
                         for (dx, dy) in [(px, 0.0f32), (0.0, py), (-px, 2.0 * py)] {
                             let b = bricks(x + dx, y + dy, &p);
                             if a.edge < 1e-3 {
-                                continue; // sur un joint : l'identité de la brique peut basculer
+                                continue; // on a joint: the brick identity may flip
                             }
                             assert_eq!(a.id, b.id, "id {x} {y} {jitter} {offset}");
                             assert!(close(a.mask, b.mask), "mask");
@@ -743,17 +743,17 @@ mod tests {
 
     #[test]
     fn bricks_shape() {
-        // sans jitter : brique [0, w) x [0, h) sur la rangée 0
+        // no jitter: brick [0, w) x [0, h) on row 0
         let p = brk([0, 0], 0.0, 0.0);
         let b = bricks(0.25, 0.125, &p);
         assert!(close(b.lx, 0.5) && close(b.ly, 0.5) && close(b.edge, 0.125) && b.mask == 1.0);
         assert_eq!((b.col, b.row), (0.0, 0.0));
         assert_eq!(bricks(0.005, 0.125, &p).mask, 0.0);
         assert_eq!(bricks(0.25, 0.245, &p).mask, 0.0);
-        // rangée 1 décalée d'une demi-brique : joint vertical en x = 0.25
+        // row 1 offset by half a brick: vertical joint at x = 0.25
         assert_eq!(bricks(0.2501, 0.375, &p).mask, 0.0);
         assert_eq!(bricks(0.0, 0.375, &p).mask, 1.0);
-        // avec jitter : largeur de brique >= 0.2 w, valeurs bornées, ids variés
+        // with jitter: brick width >= 0.2 w, bounded values, varied ids
         let p = brk([0, 0], 1.0, 0.05);
         let mut ids = std::collections::HashSet::new();
         for j in 0..150 {
@@ -766,7 +766,7 @@ mod tests {
             }
         }
         assert!(ids.len() > 30);
-        // comparaison à une recherche exhaustive des joints (rangée 0, pas de décalage)
+        // compare against an exhaustive joint search (row 0, no offset)
         let p = BrkP {
             w: 1.0,
             h: 100.0,
@@ -817,7 +817,7 @@ mod tests {
                 "perlin {m}"
             );
             assert!((0.13..0.22).contains(&sd), "perlin sd {sd}");
-            assert!(lo < 0.15 && hi > 0.85, "perlin étendue {lo} {hi}");
+            assert!(lo < 0.15 && hi > 0.85, "perlin range {lo} {hi}");
             for oct in [0u32, 1, 3, 8] {
                 let (_, _, lo, hi) = stats(|x, y| fbm(x, y, [0, 0], seed, oct, 0.5, 2.0));
                 assert!(lo >= 0.0 && hi <= 1.0);
@@ -825,7 +825,7 @@ mod tests {
                 assert!(lo >= 0.0 && hi <= 1.0);
             }
         }
-        // noeuds du réseau : perlin vaut exactement 0.5
+        // lattice nodes: perlin is exactly 0.5
         assert_eq!(perlin(3.0, -2.0, [0, 0], 4), 0.5);
         for s in [0.0f32, 0.1, 0.35, 0.5, 0.99] {
             for w in [0.0f32, 0.3, 1.0] {
@@ -854,12 +854,12 @@ mod tests {
                 assert!((0.12..0.23).contains(&sd), "ridged std {sd} (oct {oct})");
             }
         }
-        // périodique : mêmes statistiques
+        // periodic: same statistics
         let (_, sd, _, _) = stats(|x, y| fbm(x, y, [16, 16], 3, 5, 0.5, 2.0));
-        assert!((0.13..0.22).contains(&sd), "fbm périodique std {sd}");
+        assert!((0.13..0.22).contains(&sd), "fbm periodic std {sd}");
     }
 
-    /// Mesures servant à choisir les constantes (cargo test calib -- --nocapture).
+    /// Measurements used to choose the constants (cargo test calib -- --nocapture).
     #[test]
     fn calib() {
         let (m, sd, lo, hi) = stats(|x, y| perlin_s(x, y, [0, 0], 1));
@@ -915,7 +915,7 @@ mod tests {
         blur(&mut b, res, ch, 2.5, true);
         for (c, &m0c) in m0.iter().enumerate() {
             let m = mean(&b.iter().skip(c).step_by(ch).copied().collect::<Vec<_>>());
-            assert!((m - m0c).abs() < 1e-4, "moyenne canal {c}: {m} vs {}", m0c);
+            assert!((m - m0c).abs() < 1e-4, "channel {c} mean: {m} vs {}", m0c);
         }
         let var = |d: &[f32]| {
             let m = mean(d);
@@ -923,7 +923,7 @@ mod tests {
         };
         assert!(var(&b) < 0.1 * var(&img));
 
-        // impulsion dans le coin : avec wrap elle déborde symétriquement de l'autre côté
+        // corner impulse: with wrap it spills symmetrically to the other side
         let res = 32usize;
         let at = |d: &[f32], x: usize, y: usize| d[y * res + x];
         let mut imp = vec![0.0f32; res * res];
@@ -937,11 +937,8 @@ mod tests {
                 && at(&t, res - 1, res - 1) > 1e-4
         );
         assert!(close(at(&t, res - 1, 0), at(&t, 1, 0)) && close(at(&t, 0, res - 1), at(&t, 0, 1)));
-        assert!(
-            close(at(&t, 2, 0), at(&t, 0, 2)),
-            "isotropie lignes/colonnes"
-        );
-        // forme gaussienne : écart-type mesuré ~ sigma
+        assert!(close(at(&t, 2, 0), at(&t, 0, 2)), "row/column isotropy");
+        // Gaussian shape: measured std dev ~ sigma
         let mut v2 = 0.0f64;
         for y in 0..res {
             for x in 0..res {
@@ -953,9 +950,13 @@ mod tests {
                 v2 += dx * dx * at(&t, x, y) as f64;
             }
         }
-        assert!((v2.sqrt() - 2.0).abs() < 0.25, "sigma mesuré {}", v2.sqrt());
+        assert!(
+            (v2.sqrt() - 2.0).abs() < 0.25,
+            "measured sigma {}",
+            v2.sqrt()
+        );
 
-        // clamp : rien ne traverse, une image constante reste constante
+        // clamp: nothing crosses over, a constant image stays constant
         let mut c = imp.clone();
         blur(&mut c, res, 1, 2.0, false);
         assert_eq!(at(&c, res - 1, 0), 0.0);
@@ -965,7 +966,7 @@ mod tests {
         blur(&mut k, res, 2, 5.0, false);
         assert!(k.iter().all(|&v| (v - 0.37).abs() < 1e-5));
 
-        // rayon plus grand que l'image, sigma nul : pas de panique
+        // radius larger than the image, zero sigma: no panic
         let mut big = img.clone();
         blur(&mut big, 64, 3, 200.0, true);
         assert!((mean(&big) - mean(&img)).abs() < 1e-4);

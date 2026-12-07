@@ -1,26 +1,23 @@
-//! Sorties : normal map, PNG, planche contact.
-//!
-//! CONTRAT (figé, utilisé par lib.rs/main.rs) :
+//! Outputs: normal map, PNG files, contact sheet.
 
 use rayon::prelude::*;
 use std::io;
 
-/// Images d'une texture rendue, `res`x`res`, ligne 0 = haut de l'image (v = 0).
+/// Images of a rendered texture, `res`x`res`, row 0 = top of the image (v = 0).
 pub struct Images {
     pub res: u32,
-    pub base: Vec<[f32; 3]>, // couleur sRGB 0..1
+    pub base: Vec<[f32; 3]>, // sRGB colour 0..1
     pub alpha: Option<Vec<f32>>,
     pub rough: Vec<f32>,
     pub metal: Vec<f32>,
     pub height: Vec<f32>, // 0..1
     pub tile: bool,
-    pub bump: f32, // intensité du relief (en-tête `bump`, défaut 1)
+    pub bump: f32, // relief strength (`bump` header, default 1)
 }
 
-/// Normal map tangent-space convention glTF/OpenGL (+X droite, +Y haut de l'image, +Z sortant),
-/// dérivée de `height` par différences centrées (wrap si tile, sinon clamp).
-/// Échelle indépendante de la résolution : pente = dH/duv * bump * 0.03.
-/// Renvoie des vecteurs normalisés dans [-1,1].
+/// Tangent-space normal map, glTF/OpenGL convention (+X right, +Y image up, +Z out), derived
+/// from `height` by central differences (wrap when tiled, else clamp). Resolution-independent
+/// scale: slope = dH/duv * bump * 0.03. Returns unit vectors in [-1,1].
 pub fn normals(img: &Images) -> Vec<[f32; 3]> {
     let res = img.res as usize;
     if res == 0 {
@@ -28,7 +25,7 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
     }
     let h = &img.height;
     let tile = img.tile;
-    // (H[i+1] - H[i-1]) * res / 2 = dH/duv, puis facteur de relief.
+    // (H[i+1] - H[i-1]) * res / 2 = dH/duv, then the relief factor.
     let k = res as f32 * 0.5 * img.bump * 0.03;
     let prev = |i: usize| {
         if i > 0 {
@@ -50,10 +47,10 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
     };
     let mut out = vec![[0.0f32, 0.0, 1.0]; res * res];
     out.par_chunks_mut(res).enumerate().for_each(|(y, row)| {
-        let (yu, yd) = (prev(y), next(y)); // yu = ligne au-dessus (v plus petit = +Y)
+        let (yu, yd) = (prev(y), next(y)); // yu = row above (smaller v = +Y)
         for (x, n) in row.iter_mut().enumerate() {
             let sx = (h[y * res + next(x)] - h[y * res + prev(x)]) * k;
-            // +Y = haut de l'image = indice de ligne décroissant.
+            // +Y = image up = decreasing row index.
             let sy = (h[yu * res + x] - h[yd * res + x]) * k;
             let inv = 1.0 / (sx * sx + sy * sy + 1.0).sqrt();
             *n = [-sx * inv, -sy * inv, inv];
@@ -64,7 +61,7 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
 
 #[inline]
 fn q8(v: f32) -> u8 {
-    // NaN -> 0 (le cast sature), valeurs clampées dans 0..1.
+    // NaN -> 0 (the cast saturates), values clamped to 0..1.
     (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
@@ -72,18 +69,16 @@ fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.to_string())
 }
 
-/// Écrit base.png (RGB, ou RGBA si alpha), orm.png (R=1 AO, G=rough, B=metal) et
-/// normal.png (n*0.5+0.5) dans `dir` (créé si besoin). 8 bits, valeurs clampées.
+/// Writes base.png (RGB, or RGBA with alpha), orm.png (R=1 AO, G=rough, B=metal) and
+/// normal.png (n*0.5+0.5) to `dir` (created if needed). 8 bits, clamped values.
 pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> std::io::Result<()> {
     let res = img.res;
     let n = res as usize * res as usize;
     if img.base.len() != n || img.rough.len() != n || img.metal.len() != n || normal.len() != n {
-        return Err(invalid("write_maps: taille des plans incohérente avec res"));
+        return Err(invalid("write_maps: plane sizes do not match res"));
     }
     if img.alpha.as_ref().is_some_and(|a| a.len() != n) {
-        return Err(invalid(
-            "write_maps: taille du plan alpha incohérente avec res",
-        ));
+        return Err(invalid("write_maps: alpha plane size does not match res"));
     }
     std::fs::create_dir_all(dir)?;
 
@@ -121,7 +116,7 @@ pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> s
         })
         .collect();
 
-    // Les trois encodages PNG sont indépendants : en parallèle.
+    // The three PNG encodings are independent: run them in parallel.
     let (a, (b, c)) = rayon::join(
         || write_png(&dir.join("base.png"), res, res, ch, &base),
         || {
@@ -140,7 +135,7 @@ const COLS_MAX: usize = 5;
 const BG: [u8; 3] = [34, 34, 34];
 const FONT_SCALE: usize = 3;
 
-/// Police 3x5, chiffres 0..9 ; chaque ligne = 3 bits, bit de poids fort à gauche.
+/// 3x5 font, digits 0..9; each row = 3 bits, most significant bit on the left.
 const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b101, 0b101, 0b111],
     [0b010, 0b110, 0b010, 0b010, 0b111],
@@ -154,20 +149,20 @@ const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111],
 ];
 
-/// Aperçu éclairé réduit : renvoie (côté, pixels RGB8).
+/// Downscaled lit preview: returns (side, RGB8 pixels).
 fn lit_thumb(img: &Images, normal: &[[f32; 3]]) -> (usize, Vec<u8>) {
     let res = img.res as usize;
     let n = res * res;
     if res == 0 || img.base.len() != n || normal.len() != n || img.rough.len() != n {
         return (0, Vec::new());
     }
-    // Lumière venant du haut-gauche, repère x droite / y haut / z sortant (celui des normales).
+    // Light from the top left; frame x right / y up / z out (that of the normals).
     let l = {
         let v = [-0.5f32, 0.6, 0.8];
         let inv = 1.0 / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         [v[0] * inv, v[1] * inv, v[2] * inv]
     };
-    // Demi-vecteur Blinn pour un observateur en +Z.
+    // Blinn half vector for a viewer on +Z.
     let hv = {
         let v = [l[0], l[1], l[2] + 1.0];
         let inv = 1.0 / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -208,7 +203,7 @@ fn lit_thumb(img: &Images, normal: &[[f32; 3]]) -> (usize, Vec<u8>) {
     (t, out)
 }
 
-/// Rectangle plein, rogné aux bords de la planche.
+/// Filled rectangle, clipped to the sheet.
 #[expect(clippy::too_many_arguments, reason = "ported from forma-tex")]
 fn fill_rect(
     buf: &mut [u8],
@@ -227,18 +222,18 @@ fn fill_rect(
     }
 }
 
-/// Largeur en pixels du pavé du numéro.
+/// Width in pixels of the number plate.
 fn label_width(seed: u32) -> usize {
     let digits = seed.checked_ilog10().unwrap_or(0) as usize + 1;
     2 * FONT_SCALE + digits * 4 * FONT_SCALE - FONT_SCALE
 }
 
-/// Numéro blanc sur pavé noir, coin haut-gauche en (x, y).
+/// White number on a black plate, top-left corner at (x, y).
 fn draw_label(buf: &mut [u8], w: usize, h: usize, x: usize, y: usize, seed: u32) {
     let s = FONT_SCALE;
     let text = seed.to_string();
     let pad = s;
-    let adv = 4 * s; // 3 colonnes + 1 d'espacement
+    let adv = 4 * s; // 3 columns + 1 of spacing
     fill_rect(
         buf,
         w,
@@ -270,11 +265,11 @@ fn draw_label(buf: &mut [u8], w: usize, h: usize, x: usize, y: usize, seed: u32)
     }
 }
 
-/// Planche contact : vignettes (max 256 px, réduction par moyenne de boîte) d'un aperçu ÉCLAIRÉ
-/// (base * (0.3 + 0.8*max(0, n·L)), L venant du haut-gauche, normalisé, + petit spéculaire selon
-/// 1-rough) pour voir couleur et relief ensemble. 5 colonnes max, marges de 8 px, fond gris foncé,
-/// numéro de graine écrit en haut à gauche de chaque vignette avec une petite police bitmap 3x5
-/// (chiffres seulement, agrandie x3, texte blanc sur pavé noir). Écrit un PNG RGB.
+/// Contact sheet: thumbnails (max 256 px, box-filtered) of a LIT preview
+/// (base * (0.3 + 0.8*max(0, n·L)), normalised L from the top left, + a small specular by
+/// 1-rough) to show colour and relief together. At most 5 columns, 8 px margins, dark grey
+/// background, seed number in the top-left corner of each thumbnail (3x5 bitmap digits scaled
+/// x3, white on a black plate). Writes an RGB PNG.
 pub fn contact_sheet(
     items: &[(u32, &Images, &[[f32; 3]])],
     path: &std::path::Path,
@@ -283,8 +278,8 @@ pub fn contact_sheet(
         .par_iter()
         .map(|(_, img, nrm)| lit_thumb(img, nrm))
         .collect();
-    // Cellule = plus grande vignette (les résolutions peuvent différer), au moins aussi large
-    // que le plus long numéro pour qu'il ne soit pas recouvert par la vignette voisine.
+    // Cell = largest thumbnail (resolutions may differ), at least as wide as the longest number
+    // so the next thumbnail does not cover it.
     let cell = thumbs.iter().map(|t| t.0).max().unwrap_or(0).max(1);
     let cell = items
         .iter()
@@ -307,7 +302,7 @@ pub fn contact_sheet(
     write_png(path, w as u32, h as u32, 3, &buf)
 }
 
-/// Utilitaire : écrit un PNG 8 bits (`ch` = 1, 3 ou 4).
+/// Writes an 8-bit PNG (`ch` = 1, 3 or 4).
 pub fn write_png(
     path: &std::path::Path,
     w: u32,
@@ -319,12 +314,10 @@ pub fn write_png(
         1 => png::ColorType::Grayscale,
         3 => png::ColorType::Rgb,
         4 => png::ColorType::Rgba,
-        _ => return Err(invalid("write_png: ch doit valoir 1, 3 ou 4")),
+        _ => return Err(invalid("write_png: ch must be 1, 3 or 4")),
     };
     if w == 0 || h == 0 || data.len() != w as usize * h as usize * ch as usize {
-        return Err(invalid(
-            "write_png: dimensions nulles ou taille de données incohérente",
-        ));
+        return Err(invalid("write_png: zero dimensions or data size mismatch"));
     }
     let file = io::BufWriter::new(std::fs::File::create(path)?);
     let mut enc = png::Encoder::new(file, w, h);
@@ -339,7 +332,7 @@ pub fn write_png(
 mod tests {
     use super::*;
 
-    /// Dôme (haut-gauche) + creux (bas-droite) sur fond plat.
+    /// Dome (top left) + dip (bottom right) on a flat background.
     fn synth(res: u32, hue: f32) -> Images {
         let r = res as usize;
         let mut height = vec![0.5f32; r * r];
@@ -354,7 +347,7 @@ mod tests {
                 };
                 height[y * r + x] = 0.5 + 0.5 * blob(0.3, 0.3) - 0.5 * blob(0.7, 0.7);
                 base[y * r + x] = [0.55 + 0.3 * hue, 0.6, 0.85 - 0.3 * hue];
-                rough[y * r + x] = u; // brillant à gauche, mat à droite
+                rough[y * r + x] = u; // glossy on the left, matte on the right
             }
         }
         Images {
@@ -383,13 +376,13 @@ mod tests {
             tile: false,
             bump: 1.0,
         };
-        // Monte vers la droite : la normale penche vers -X.
+        // Rises to the right: the normal tilts towards -X.
         let n = normals(&flat(&|x, _| x as f32 / r as f32));
         let c = n[8 * r + 8];
         assert!(c[0] < 0.0 && c[1].abs() < 1e-6 && c[2] > 0.0);
-        // dH/du = 1 -> pente 0.03, quelle que soit la résolution.
+        // dH/du = 1 -> slope 0.03 at any resolution.
         assert!((-c[0] / c[2] - 0.03).abs() < 1e-5);
-        // Monte vers le haut de l'image (ligne 0) : la normale penche vers -Y.
+        // Rises towards the image top (row 0): the normal tilts towards -Y.
         let n = normals(&flat(&|_, y| 1.0 - y as f32 / r as f32));
         let c = n[8 * r + 8];
         assert!(c[1] < 0.0 && c[0].abs() < 1e-6);
@@ -411,7 +404,7 @@ mod tests {
         for f in ["base.png", "orm.png", "normal.png"] {
             assert!(dir.join("maps").join(f).metadata().unwrap().len() > 0);
         }
-        // Chemin RGBA : relecture de base.png.
+        // RGBA path: read base.png back.
         let mut rgba = synth(32, 0.5);
         rgba.alpha = Some((0..32 * 32).map(|i| (i % 32) as f32 / 31.0).collect());
         let n32 = normals(&rgba);
@@ -431,7 +424,7 @@ mod tests {
             px[i * 4..i * 4 + 4],
             [q8(c[0]), q8(c[1]), q8(c[2]), q8(9.0 / 31.0)]
         );
-        // Niveaux de gris.
+        // Greyscale.
         write_png(&dir.join("gray.png"), 2, 2, 1, &[0, 85, 170, 255]).unwrap();
         assert!(write_png(&dir.join("bad.png"), 2, 2, 2, &[0; 8]).is_err());
 
@@ -441,12 +434,12 @@ mod tests {
         contact_sheet(&items, &dir.join("sheet.png")).unwrap();
         contact_sheet(&[], &dir.join("empty.png")).unwrap();
 
-        // Le flanc haut-gauche du dôme est plus clair que son flanc bas-droit.
+        // The top-left flank of the dome is brighter than its bottom-right flank.
         let (t, px) = lit_thumb(&imgs[0], &nrms[0]);
         let lum =
             |u: f32, v: f32| px[((v * t as f32) as usize * t + (u * t as f32) as usize) * 3 + 1];
         assert!(lum(0.22, 0.22) > lum(0.38, 0.38));
-        // ... et l'inverse pour le creux.
+        // ... and the reverse for the dip.
         assert!(lum(0.62, 0.62) < lum(0.78, 0.78));
     }
 }

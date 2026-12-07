@@ -76,18 +76,23 @@ then height), render one variant per distinct (seed, per-instance values) combin
 - Without `tex` in the GLB the bytes are returned unchanged.
 
 Other API: `check`/`check_with`, `write_textures` (the `sculta tex` loop), `preview_view_png`
-(textured software preview: IBL + shadows + ACES), `SPEC` (language text), `average_color(&TexRef, base_dir)`.
-- **Deviation (not done):** `average_color` exists but STEP/3MF/STL/OBJ exports still use the flat
-  `Material.color`; wiring it in is future work.
+(textured software preview: IBL + shadows + ACES), `SPEC` (language text), `average_color(&TexRef, base_dir, &BakeOpts)`,
+`flatten_colors(&mut Scene, base_dir, &BakeOpts)`. `BakeOpts { allow_fs, fs_root }` is the `.ftex`
+file policy (`--no-fs`, `--allow-import-dir`); inline sources never touch the filesystem.
 
 ## CLI / MCP
 
 `sculta` built with `--features tex`: `eval --out x.glb` bakes the file after export; `--render` is
 textured (preview capped at 1024 px textures); `--no-fs` disables reading `.ftex` files.
 `sculta tex <f.ftex> [--seeds 1..4|1,4,7] [--out DIR] [--size N] [--set k=v] [--check]` and
-`sculta tex --spec`. Without the feature: stderr `tex= ignored: built without feature "tex"`, flat colours
+`sculta tex --spec`. Every other export format (STEP, 3MF, OBJ, STL...) gets, for each textured
+material, the average base colour of its texture in place of `color=` (always, even when `color=` was
+given; alpha is kept; a bad `.ftex` fails the export like a GLB bake). `.ftex` files honour
+`--allow-import-dir` like `load()`. Without the feature: stderr `tex= ignored: built without feature "tex"`, flat colours
 (a hint line is also in `sculta --help` only when the feature is on).
-MCP: same for `export` (`.glb` baked in place, `.png` textured; sources relative to the server cwd).
+MCP: same for `export` (`.glb` baked in place, `.png` textured, other formats flat-averaged on a copy of
+the session scene; sources relative to the server cwd). `sculta-server` and `sculta-wasm` do not link
+`sculta-tex`: scripts with `tex=` evaluate normally, add the warning to `warnings`, and export `color=`.
 `inspect({topic:"tex"})`: short syntax (always) + full `.ftex` spec (feature on). **Deviation:** the
 topic enum adds `tex` to the base schema, costing +7 `o200k` tokens (not 0). The npm/WASM package does
 not link `sculta-tex`.
