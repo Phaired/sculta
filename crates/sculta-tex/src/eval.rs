@@ -414,7 +414,12 @@ pub fn compile(p: &Program, seed: u32) -> Result<Compiled, Error> {
 }
 
 /// Compiles with overridden `param` values (`--set name=value`).
+/// Runs on a large dedicated stack (the compiler recurses up to `MAX_DEPTH` levels).
 pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
+    crate::parse::on_deep_stack(|| compile_here(p, seed, set))
+}
+
+fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
     let mut env = [1.0f32; 2];
     let mut color = [1.0f32; 3];
     for (n, v) in set {
@@ -2557,12 +2562,12 @@ mod tests {
         // a long but reasonable sum still works
         let ok = format!("base = rgb({})", vec!["uv.x*0.001"; 120].join("+"));
         assert!((px(&gray(&ok, 8), 0.5, 0.5)[0] - 0.06).abs() < 0.01);
-        // nesting just under the limit compiles and renders on a test thread's 2 MB stack
-        // (release build: unoptimised frames are much larger)
-        if !cfg!(debug_assertions) {
-            let deep = format!("base = rgb({}uv.x{})", "abs(".repeat(185), ")".repeat(185));
-            assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
-        }
+        // nesting just under the limit parses, compiles and renders from a test thread's 2 MB
+        // stack, in debug and release builds alike
+        let deep = format!("base = rgb({}uv.x{})", "abs(".repeat(185), ")".repeat(185));
+        assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
+        let deep = format!("base = rgb({}uv.x{})", "(".repeat(185), ")".repeat(185));
+        assert!((px(&gray(&deep, 4), 0.625, 0.5)[0] - 0.625).abs() < 1e-5);
         // exponential def expansion: stops on the budget, quickly
         let mut src = "def d0(x) = x*1.01+0.1\n".to_string();
         for i in 1..30 {

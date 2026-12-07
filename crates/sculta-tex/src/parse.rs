@@ -568,7 +568,40 @@ fn show(t: &Tok) -> String {
     }
 }
 
+/// Stack of the threads that run the recursive parser and compiler: enough for
+/// [`MAX_DEPTH`] levels whatever the build profile (unoptimised frames are much larger).
+pub(crate) const DEEP_STACK: usize = 64 << 20;
+
+/// Runs `f` on a dedicated thread with a [`DEEP_STACK`] stack, so untrusted nesting up to
+/// [`MAX_DEPTH`] never overflows the caller's stack. Falls back to the current thread when the
+/// thread cannot be spawned; a panic in `f` is propagated.
+pub(crate) fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    let cell = std::sync::Mutex::new(Some(f));
+    let take = || cell.lock().ok().and_then(|mut g| g.take());
+    let res = std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .name("sculta-tex-deep".into())
+            .stack_size(DEEP_STACK)
+            .spawn_scoped(s, || take().map(|f| f()))
+            .ok()
+            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+    });
+    match res.flatten() {
+        Some(v) => v,
+        // no thread available: run here
+        None => match take() {
+            Some(f) => f(),
+            None => unreachable!("the closure neither ran nor is pending"),
+        },
+    }
+}
+
+/// Parses a `.ftex` source (on a large dedicated stack, see [`on_deep_stack`]).
 pub fn parse(src: &str) -> Result<Program, Error> {
+    on_deep_stack(|| parse_here(src))
+}
+
+fn parse_here(src: &str) -> Result<Program, Error> {
     let mut p = Program {
         params: vec![],
         size: 512,
