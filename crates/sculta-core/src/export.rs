@@ -191,7 +191,9 @@ struct PackedGlbPrim {
 /// `TEXCOORD_0 = (u, -v)` from [`crate::texuv`] in metres (`uv_scale` = `scale` × node scale; `v`
 /// negated because glTF images run top-down, so the image stays upright and unmirrored) plus the
 /// per-vertex instance id, and their vertices are split on instance boundaries.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64) -> Vec<PackedGlbPrim> {
+/// `copy = Some((k, stride))` numbers the textured faces as copy `k` of a set, exactly like
+/// [`PolyMesh::tag_copy`]: `_INST = k * stride + max(inst, 1)` (scene nodes sharing one mesh).
+fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, copy: Option<(u32, u32)>) -> Vec<PackedGlbPrim> {
     use std::collections::HashMap;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
@@ -245,7 +247,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64) ->
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
         let tex_uvs = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale));
-        let inst_key = if tex_uvs.is_some() { f.inst } else { 0 };
+        let inst_key = match (tex_uvs.is_some(), copy) {
+            (false, _) => 0,
+            (true, None) => f.inst,
+            (true, Some((k, stride))) => k.saturating_mul(stride.max(1)).saturating_add(f.inst.max(1)),
+        };
         let grp = &mut groups[gid];
         let has_face_uvs = f.uvs.len() == f.verts.len();
         let cn = &corner_normals[fi];
@@ -371,7 +377,7 @@ pub(crate) fn write_named_glb_bytes(
     name: &str,
 ) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
-    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit(), unit.meters_per_unit());
+    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit(), unit.meters_per_unit(), None);
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
     }
@@ -626,7 +632,7 @@ pub fn write_scene_glb_bytes_with_options(
         return Err("cannot export empty scene to GLB".into());
     }
 
-    let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) =
+    let (mut prototypes, mut instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) =
         if opts.deduplicate {
             let dedup = deduplicate_scene_nodes(nodes);
             (dedup.prototypes, dedup.instances)
@@ -658,6 +664,32 @@ pub fn write_scene_glb_bytes_with_options(
         return Err("scene had no non-empty meshes to export".into());
     }
 
+    // Nodes sharing one textured mesh (`inst(...)`) each get their own glTF mesh, numbered like
+    // copies (`PolyMesh::tag_copy`): node `k` (0-based, in the order of `nodes`, i.e. the order
+    // of the `inst()` transform list) carries `_INST = k * stride + max(inst, 1)` with
+    // `stride = max(mesh.max_inst(), 1)`, so per-instance texture lists apply per node. A mesh
+    // used by a single node keeps its own ids; untextured meshes stay shared.
+    let mut proto_copy: Vec<Option<(u32, u32)>> = vec![None; prototypes.len()];
+    for pi in 0..prototypes.len() {
+        let proto = prototypes[pi];
+        if !proto.materials.iter().any(|m| m.tex.is_some()) {
+            continue;
+        }
+        let stride = proto.max_inst().max(1);
+        let mut k = 0u32;
+        for inst in instances.iter_mut().filter(|i| i.proto_idx == pi) {
+            if k > 0 {
+                inst.proto_idx = prototypes.len();
+                prototypes.push(proto);
+                proto_copy.push(Some((k, stride)));
+            }
+            k += 1;
+        }
+        if k > 1 {
+            proto_copy[pi] = Some((0, stride));
+        }
+    }
+
     let mut bin: Vec<u8> = Vec::new();
     let mut bviews: Vec<serde_json::Value> = Vec::new();
     let mut accessors: Vec<serde_json::Value> = Vec::new();
@@ -675,13 +707,13 @@ pub fn write_scene_glb_bytes_with_options(
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        // Metric UVs of textured materials include the (first) instance's node scale.
+        // Metric UVs of textured materials include the node scale (textured meshes have one node).
         let node_scale = proto_clusters[pi]
             .first()
             .map(|&ii| instances[ii].trs.scale.iter().map(|s| s.abs()).product::<f64>().cbrt())
             .filter(|s| s.is_finite() && *s > 0.0)
             .unwrap_or(1.0);
-        let packed = pack_glb_primitives(mesh, opts.yup, k, k * node_scale);
+        let packed = pack_glb_primitives(mesh, opts.yup, k, k * node_scale, proto_copy[pi]);
         if packed.is_empty() {
             continue;
         }

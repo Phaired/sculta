@@ -14,6 +14,13 @@
 //! mirrored) and `v` points "up" (+Z, else +Y, else +X). A +Z face has `u = +X, v = +Y`; a −Y
 //! (front) face has `u = +X, v = +Z`. Coordinates are locked to the surface frame, so they follow
 //! the part through rigid transforms.
+//!
+//! Horizontal analytic planes (normal within ~0.26° of ±Z) have no "up": their frame is the
+//! plane's own `ref_dir` frame, which turns with the part. An unrotated primitive keeps
+//! `v = +Y`; the same face turned by `a` about Z (`rotate`, copy `k` of `radial`, an `at=`
+//! placement with a rotation) has its `u`/`v` turned by `a`, so a texture drawn upright on the
+//! first copy appears turned by the copy angle on the others. Faces without analytic surface
+//! (triplanar fallback) stay on the world axes.
 
 use crate::analytic::AnalyticSurface;
 use crate::math::Vec3;
@@ -32,6 +39,10 @@ fn plane_frame(n: Vec3, r: Vec3) -> (Vec3, Vec3) {
     let v = [s, -r, -s].into_iter().fold(r, |b, c| if up_score(c) > up_score(b) { c } else { b });
     (v.cross(n), v)
 }
+
+/// `|normal.z|` above which a plane counts as horizontal (tilt under ~0.26°): below that tilt the
+/// "most up" choice of [`plane_frame`] would be decided by its world-axis tie-break.
+const HORIZONTAL_NZ: f64 = 1.0 - 1e-5;
 
 /// Wraps an angle difference to `[-π, π]`.
 #[inline]
@@ -109,7 +120,14 @@ fn analytic_uvs(surf: &AnalyticSurface, same_sense: bool, pts: &[Vec3], n_out: V
             if !on(1e-9 + 1e-4 * diam) || (n_out.len_sq() > 0.5 && n_out.dot(n) < 0.99) {
                 return None;
             }
-            let (u, v) = plane_frame(n, ref_dir);
+            // Horizontal faces have no "up" candidate: keep the analytic frame, which turns with
+            // the part (a canonical `AnalyticSurface::plane` of normal ±Z gives `v = +Y`).
+            let (u, v) = if normal.z.abs() > HORIZONTAL_NZ {
+                let v = if normal.z > 0.0 { -ref_dir } else { ref_dir };
+                (v.cross(n), v)
+            } else {
+                plane_frame(n, ref_dir)
+            };
             return Some(pts.iter().map(|p| ((*p - origin).dot(u), (*p - origin).dot(v))).collect());
         }
         AnalyticSurface::Cylinder { origin, axis, ref_dir, .. }

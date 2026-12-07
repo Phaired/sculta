@@ -297,7 +297,161 @@ fn untextured_glb_is_unchanged_by_instance_ids() {
     t.materials[0] = tex_material();
     let (ta, tb) = (std::sync::Arc::new(t.clone()), std::sync::Arc::new(t));
     assert_eq!(glb_json(&scene(&ta, &tb)).0["meshes"].as_array().unwrap().len(), 2);
-    assert_eq!(glb_json(&scene(&ta, &ta)).0["meshes"].as_array().unwrap().len(), 1);
+    // Nodes sharing one textured mesh get one numbered mesh each (per-node texture params).
+    assert_eq!(glb_json(&scene(&ta, &ta)).0["meshes"].as_array().unwrap().len(), 2);
+}
+
+/// 3D directions of the `u` and `v` texture axes of a planar face (least squares over its corners).
+fn uv_axes(m: &PolyMesh, fi: usize) -> (Vec3, Vec3) {
+    let uv = metric_uvs(m, fi, 1.0);
+    let pts: Vec<Vec3> = m.faces[fi].verts.iter().map(|&vi| m.verts[vi]).collect();
+    let n = pts.len() as f64;
+    let pc = pts.iter().fold(Vec3::ZERO, |s, p| s + *p) / n;
+    let (uc, vc) = uv.iter().fold((0.0, 0.0), |(a, b), q| (a + q[0] as f64 / n, b + q[1] as f64 / n));
+    let (mut a, mut b, mut c, mut pu, mut pv) = (0.0, 0.0, 0.0, Vec3::ZERO, Vec3::ZERO);
+    for (q, p) in uv.iter().zip(&pts) {
+        let (du, dv, dp) = (q[0] as f64 - uc, q[1] as f64 - vc, *p - pc);
+        a += du * du;
+        b += du * dv;
+        c += dv * dv;
+        pu += dp * du;
+        pv += dp * dv;
+    }
+    let det = a * c - b * b;
+    assert!(det.abs() > 1e-12, "degenerate UVs on face {fi}: {uv:?}");
+    ((pu * c - pv * b) / det, (pv * a - pu * b) / det)
+}
+
+fn close(a: Vec3, b: Vec3) -> bool {
+    (a - b).len() < 1e-5
+}
+
+/// Horizontal faces keep the analytic frame of their plane: it turns with each rotated copy
+/// (copy k of `radial(n)` is turned by 360°·k/n), and an unrotated primitive stays u=+X, v=+Y.
+#[test]
+fn horizontal_frames_turn_with_rotated_copies() {
+    let plank = make_box(2.0, 1.0, 0.5, 1);
+    let (u, v) = uv_axes(&plank, face_with_tag(&plank, "top"));
+    assert!(close(u, Vec3::X) && close(v, Vec3::Y), "top: {u:?} {v:?}");
+    let (u, v) = uv_axes(&plank, face_with_tag(&plank, "bottom"));
+    assert!(close(u, -Vec3::X) && close(v, Vec3::Y), "bottom: {u:?} {v:?}");
+
+    let check = |name: &str, m: &PolyMesh, count: usize, top_z: f64| {
+        let mut seen = BTreeSet::new();
+        for fi in 0..m.faces.len() {
+            let (nz, inst) = (m.face_normal(fi).z, m.faces[fi].inst);
+            if nz.abs() < 0.99 || inst == 0 || m.face_area(fi) < 1e-9 || (nz > 0.0 && (m.face_centroid(fi).z - top_z).abs() > 1e-6) {
+                continue;
+            }
+            let a = 2.0 * PI * (inst - 1) as f64 / count as f64;
+            let (ex, ey) = (Vec3::new(a.cos(), a.sin(), 0.0), Vec3::new(-a.sin(), a.cos(), 0.0));
+            let (u, v) = uv_axes(m, fi);
+            // Top: u = +X of the copy; bottom (seen from below, never mirrored): u = -X of the copy.
+            let eu = if nz > 0.0 { ex } else { -ex };
+            assert!(close(u, eu) && close(v, ey), "{name}: copy {inst} face {fi} (nz {nz}): u {u:?} v {v:?}, expected {eu:?} {ey:?}");
+            if nz > 0.0 {
+                seen.insert(inst);
+            }
+        }
+        assert_eq!(seen.len(), count, "{name}: a top face per copy");
+    };
+    for count in [4usize, 3, 37] {
+        let ring = ops::array_radial_with_radius(&plank, count, 20.0, false, 2).unwrap();
+        check(&format!("radial({count})"), &ring, count, 0.25);
+        // Through the GLB-facing triangulation as well.
+        check(&format!("radial({count}) triangulated"), &ring.triangulated(), count, 0.25);
+    }
+    // radial(4): the u direction of copy k is turned by 90°·k.
+    let ring = ops::array_radial_with_radius(&plank, 4, 20.0, false, 2).unwrap();
+    for (k, eu) in [Vec3::X, Vec3::Y, -Vec3::X, -Vec3::Y].into_iter().enumerate() {
+        let fi = (0..ring.faces.len()).find(|&fi| ring.faces[fi].inst == k as u32 + 1 && ring.face_normal(fi).z > 0.99).unwrap();
+        assert!(close(uv_axes(&ring, fi).0, eu), "copy {k}");
+    }
+    // The frame survives a boolean: copies sunk into a base plate (`base | add(copies)`).
+    let ring = ops::array_radial_with_radius(&plank, 5, 4.0, false, 2).unwrap();
+    let mut base = make_cylinder(8.0, 1.0, 48, 3);
+    base.translate(Vec3::new(0.0, 0.0, -0.5));
+    let fused = boolean_op(&base, &ring, BoolOp::Union, None, 4).unwrap();
+    check("union", &fused, 5, 0.25);
+    // A rotated part turns its frame with it (30° about Z), wherever it is moved.
+    let mut turned = plank;
+    turned.rotate_deg(0.0, 0.0, 30.0);
+    turned.translate(Vec3::new(5.0, 6.0, 7.0));
+    let (u, v) = uv_axes(&turned, face_with_tag(&turned, "top"));
+    let a = PI / 6.0;
+    assert!(close(u, Vec3::new(a.cos(), a.sin(), 0.0)) && close(v, Vec3::new(-a.sin(), a.cos(), 0.0)), "{u:?} {v:?}");
+    // Vertical faces keep v up whatever the rotation.
+    let (u, v) = uv_axes(&turned, face_with_tag(&turned, "front"));
+    assert!(close(v, Vec3::Z) && close(u, Vec3::new(a.cos(), a.sin(), 0.0)), "{u:?} {v:?}");
+}
+
+/// `inst()` nodes sharing one textured prototype: each node gets its own mesh, numbered in the
+/// order of the transform list like `tag_copy` copies. Untextured prototypes stay shared.
+#[test]
+fn shared_textured_prototype_is_numbered_per_node() {
+    use sculta_core::instancing::{GlbSceneOptions, Trs};
+    use sculta_core::scene::Scene;
+    let trs = |n: usize| -> Vec<Trs> {
+        (0..n).map(|i| Trs::from_translation_rot_deg_scale(Vec3::new(3.0 * i as f64, 0.0, 0.0), Vec3::new(0.0, 0.0, 10.0 * i as f64), Vec3::new(1.0, 1.0, 1.0))).collect()
+    };
+    // Instance ids of each node, by node name.
+    let ids = |glb: &[u8]| -> Vec<(String, BTreeSet<u32>)> {
+        let (json, bin) = glb_json(glb);
+        assert!(json.get("extensionsUsed").is_none(), "textured nodes are never GPU-instanced: {}", json["extensionsUsed"]);
+        let mut out: Vec<(String, BTreeSet<u32>)> = json["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n.get("mesh").is_some())
+            .map(|n| {
+                let prims = json["meshes"][n["mesh"].as_u64().unwrap() as usize]["primitives"].as_array().unwrap();
+                let set = prims.iter().flat_map(|p| read_f32(&json, bin, &p["attributes"]["_INST"])).map(|i| i as u32).collect();
+                (n["name"].as_str().unwrap().to_string(), set)
+            })
+            .collect();
+        assert_eq!(json["meshes"].as_array().unwrap().len(), out.len(), "one mesh per node");
+        out.sort();
+        out
+    };
+    let mut cell = make_box(2.0, 1.0, 0.5, 1);
+    cell.assign_material(tex_material(), None);
+
+    let mut scene = Scene::new();
+    scene.add_instances("cell", cell.clone(), trs(3), None).unwrap();
+    let got = ids(&scene.export_scene_glb_bytes(true).unwrap());
+    let want: Vec<(String, BTreeSet<u32>)> = (0..3u32).map(|k| (format!("cell_{k}"), [k + 1].into())).collect();
+    assert_eq!(got, want);
+
+    // Many nodes with GPU instancing allowed: still one numbered mesh per node.
+    let mut scene = Scene::new();
+    scene.add_instances("c", cell.clone(), trs(40), None).unwrap();
+    let opts = GlbSceneOptions { gpu_instancing: true, ..Default::default() };
+    let got = ids(&scene.export_scene_glb_bytes_with_options(opts).unwrap());
+    assert_eq!(got.iter().map(|(_, s)| s.clone()).fold(BTreeSet::new(), |mut a, s| { a.extend(s); a }), (1..=40).collect());
+    assert_eq!(got.iter().find(|(n, _)| n == "c_17").unwrap().1, [18].into());
+    let opts = GlbSceneOptions { deduplicate: false, ..Default::default() };
+    assert_eq!(ids(&scene.export_scene_glb_bytes_with_options(opts).unwrap()), got);
+
+    // A prototype that already has numbered copies: row-major, like nested copies.
+    let mut row = row3();
+    row.assign_material(tex_material(), None);
+    let mut scene = Scene::new();
+    scene.add_instances("row", row, trs(2), None).unwrap();
+    let got = ids(&scene.export_scene_glb_bytes(true).unwrap());
+    assert_eq!(got, vec![("row_0".to_string(), [1, 2, 3].into()), ("row_1".to_string(), [4, 5, 6].into())]);
+
+    // A single node keeps the ids of its mesh (none here).
+    let mut scene = Scene::new();
+    scene.add_instances("one", cell, trs(1), None).unwrap();
+    assert_eq!(ids(&scene.export_scene_glb_bytes(true).unwrap()), vec![("one".to_string(), [0].into())]);
+
+    // Untextured prototypes still share one mesh.
+    let mut scene = Scene::new();
+    scene.add_instances("plain", make_box(2.0, 1.0, 0.5, 1), trs(3), None).unwrap();
+    let glb = scene.export_scene_glb_bytes(true).unwrap();
+    let (json, _) = glb_json(&glb);
+    assert_eq!(json["meshes"].as_array().unwrap().len(), 1);
+    assert!(!json.to_string().contains("_INST"));
 }
 
 fn row3() -> PolyMesh {
