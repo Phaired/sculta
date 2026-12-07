@@ -7,17 +7,20 @@ One .ftex describes ONE material, rendered on CPU to base colour (sRGB), ORM (R=
 - Headers (optional): `size 1024 tile` (resolution; `tile` = seamless edges), `aa 2` (2x2 supersampling), `scale 4` (pos runs 0..4), `bump 1` (relief strength).
 - Params (constants, overridable from `mat(..., name=v)` or `--set name=v`): `param wear = 0.5 [0..1]`, `param tint = #c0392b` (colour), `param label = "17"` (string for `text`).
 - Assignment: `name = expression`. A name can be reassigned.
+- Function: `def f(a, b=1) = expression` (arguments of any type, strings included; no recursion).
 - Operators: `+ - * / ^` (power), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
 - Types: `float`, `vec2`, `vec3`. A float combines with a vector per component. Swizzles: `.x .y .z`, `.r .g .b`, `.xy`, `.yx`, `.rgb`…
-- Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `rouge noir blanc vert bleu jaune orange or gris`.
+- Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases accepted).
 - Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale).
-- Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p` of `text`.
+- Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p`/`rot`/`fit` of `text`.
 
 ## Outputs (variables to assign)
 `base` (rgb or grey float, REQUIRED), `rough` (default 0.5), `metal` (default 0), `height` (0..1, default 0.5, becomes the normal map), `alpha` (optional).
 
 ## Functions
-Math: `rgb(r,g,b)` or `rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp(x[,lo,hi])`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract`, `floor`, `abs`, `sin`, `cos`, `sqrt`, `min`, `max`, `pow`, `mod(a,b)`, `length`, `dot`, `posterize(x, n)` (n flat levels, painted look), `lum(rgb)`, `hash(x)` → stable random in [0,1) for a value (e.g. `hash(b.id)`), `sel(i, a0, …, an)` → a_k, k = floor(i) clamped (floats or colours).
+Math: `rgb(r,g,b)` or `rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp(x[,lo,hi])`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract`, `floor`, `abs`, `sin`, `cos`, `sqrt`, `atan2(y,x)`, `min`, `max` (2+ arguments), `pow`, `mod(a,b)`, `length`, `dot`, `posterize(x, n)` (n flat levels, painted look), `lum(rgb)`, `hash(x)` → stable random in [0,1) for a value (e.g. `hash(b.id)`), `sel(i, a0, …, an)` → a_k, k = floor(i) clamped (floats, colours, or strings for `text`).
+
+Loops: `sum(i, 0..3, expr)`, `prod`, `min`, `max` — i = 0, 1, 2, constant (≤ 256 iterations): `max(k, 0..3, text(sel(k,"A","B","C"), at=vec(0.2+0.3*k, 0.5)))`.
 
 Noises (output 0..1, centred on 0.5; frequency = the coordinate multiplier):
 - `noise(p)` value noise; `perlin(p)` gradient noise.
@@ -31,8 +34,9 @@ Patterns (p in pattern units):
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask` (1 brick, 0 joint), `.id` (0..1 per brick), `.edge` (distance to joint), `.local` (vec2 0..1 inside the brick), `.cell` (column, row). `jitter` shifts vertical joints.
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned slabs.
 - `stripes(x, width=0.5, soft=0.05)` → 1 inside the band, 0 outside, period 1.
+- `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))`: nx×ny cells in ONE rectangle → `.i` `.j` (-1 outside), `.id` (j*nx+i), `.inside`, `.local`, `.center`, `.cell` (cell size), `.line` (distance to the nearest line, frame included).
 
-Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask 0..1. `s`: `"string"`, string param or number (integer, may vary per pixel). `at`: centre (vec2, may vary per pixel); `size`: cap height; `rot`: degrees counter-clockwise; `align`: -1 left, 1 right; `aspect`: real width/height of the face (or cell); `weight`: stroke/size. Numbered grid: `t = tiles(uv*6)`; `text(t.cell.x + 6*t.cell.y + 1, p=t.local, size=0.4)`. Glyphs: ASCII, `° € é è ê à ù ç`.
+Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask 0..1. `s`: `"string"`, string param or number (integer, may vary per pixel). `at`: centre (vec2, may vary per pixel); `size`: cap height; `rot`: degrees counter-clockwise; `align`: -1 left, 1 right; `aspect`: real width/height of the face (or cell); `weight`: stroke/size. `fit=vec(w,h)`: shrinks the text to fit that box centred on `at` (without `size`: fills it). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
 
 Per-seed variation (resolved once per seed, hence constant): `rand(a,b)` random number, `pick(a,b,c,…)` picks one argument.
 
@@ -40,7 +44,7 @@ Per-seed variation (resolved once per seed, hence constant): `rand(a,b)` random 
 - Build colour = tint × multiplicative variations (`c * (0.8 + 0.3*n)`), then `mix` to a second tint through a `smoothstep` mask.
 - With `tile`, multiply `pos` or `uv` by constants (preferably integers); the engine adjusts frequencies to keep the seam perfect.
 - `height`: large shapes (brick mask) + fine low-amplitude detail.
-- Stay under ~12 lines. No loops, no user functions.
+- Stay under ~15 lines: `def`, `grid`, loops rather than repeated lines. Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
 
 ## Example
 ```

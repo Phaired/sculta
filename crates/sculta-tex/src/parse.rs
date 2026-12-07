@@ -50,6 +50,20 @@ pub enum Expr {
     Neg(Box<Expr>),
     Call(String, Vec<Expr>, Vec<(String, Expr)>),
     Field(Box<Expr>, String),
+    /// Intervalle entier `a..b` (b exclu), 2e argument des réductions sum/prod/min/max.
+    Range(Box<Expr>, Box<Expr>),
+}
+
+/// Fonction utilisateur `def nom(a, b=1) = expr`, développée à chaque appel.
+#[derive(Debug, Clone)]
+pub struct Def {
+    pub line: usize,
+    pub name: String,
+    /// Paramètres (nom, valeur par défaut).
+    pub params: Vec<(String, Option<Expr>)>,
+    pub body: Expr,
+    /// Nombre d'instructions qui précèdent : visible à partir de `stmts[at]`.
+    pub at: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -201,6 +215,7 @@ pub struct Program {
     pub scale: f32,
     pub bump: f32,
     pub stmts: Vec<Stmt>,
+    pub defs: Vec<Def>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +238,7 @@ enum Tok {
     Le,
     Ge,
     Dot,
+    DotDot,
 }
 
 fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
@@ -237,7 +253,10 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
         }
         if ch.is_ascii_digit() || (ch == '.' && i + 1 < c.len() && c[i + 1].is_ascii_digit()) {
             let st = i;
-            while i < c.len() && (c[i].is_ascii_digit() || c[i] == '.') {
+            // `0..12` : le nombre s'arrête avant `..`
+            while i < c.len()
+                && (c[i].is_ascii_digit() || (c[i] == '.' && c.get(i + 1) != Some(&'.')))
+            {
                 i += 1;
             }
             let t: String = c[st..i].iter().collect();
@@ -292,6 +311,10 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             '*' => Tok::Star,
             '/' => Tok::Slash,
             '^' => Tok::Caret,
+            '.' if next == Some('.') => {
+                i += 1;
+                Tok::DotDot
+            }
             '.' => Tok::Dot,
             '=' => Tok::Eq,
             '<' if next == Some('=') => {
@@ -327,6 +350,11 @@ impl P {
     }
     fn expr(&mut self) -> Result<Expr, Error> {
         let a = self.add()?;
+        if self.peek() == Some(&Tok::DotDot) {
+            self.i += 1;
+            let b = self.add()?;
+            return Ok(Expr::Range(Box::new(a), Box::new(b)));
+        }
         let op = match self.peek() {
             Some(Tok::Lt) => Op::Lt,
             Some(Tok::Gt) => Op::Gt,
@@ -473,6 +501,7 @@ fn show(t: &Tok) -> String {
         Tok::Le => "'<='".into(),
         Tok::Ge => "'>='".into(),
         Tok::Dot => "'.'".into(),
+        Tok::DotDot => "'..'".into(),
     }
 }
 
@@ -485,6 +514,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
         scale: 1.0,
         bump: 1.0,
         stmts: vec![],
+        defs: vec![],
     };
     for (ln, raw) in src.lines().enumerate() {
         let line = ln + 1;
@@ -515,6 +545,13 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 header(&mut p, k, &toks[1..], line)?;
                 continue;
             }
+            if let (Some(Tok::Id(k)), Some(Tok::Id(_))) = (toks.first(), toks.get(1))
+                && k == "def"
+            {
+                let at = p.stmts.len();
+                p.defs.push(def_line(toks, line, at)?);
+                continue;
+            }
             match (toks.first(), toks.get(1)) {
                 (Some(Tok::Id(n)), Some(Tok::Eq)) => {
                     let name = n.clone();
@@ -542,6 +579,68 @@ pub fn parse(src: &str) -> Result<Program, Error> {
         }
     }
     Ok(p)
+}
+
+/// `def nom(a, b=1) = expression`
+fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
+    let usage = "attendu `def nom(a, b=1) = expression`";
+    let Some(Tok::Id(name)) = toks.get(1).cloned() else {
+        return err(line, usage);
+    };
+    if toks.get(2) != Some(&Tok::LP) {
+        return err(line, usage);
+    }
+    let mut ps = P {
+        t: toks,
+        i: 3,
+        line,
+    };
+    let mut params: Vec<(String, Option<Expr>)> = vec![];
+    while ps.peek() != Some(&Tok::RP) {
+        let Some(Tok::Id(n)) = ps.peek().cloned() else {
+            return err(line, usage);
+        };
+        ps.i += 1;
+        if params.iter().any(|q| q.0 == n) {
+            return err(line, format!("def {name} : paramètre '{n}' en double"));
+        }
+        let d = if ps.peek() == Some(&Tok::Eq) {
+            ps.i += 1;
+            Some(ps.expr()?)
+        } else if params.last().is_some_and(|q| q.1.is_some()) {
+            return err(
+                line,
+                format!("def {name} : '{n}' sans défaut après un paramètre à défaut"),
+            );
+        } else {
+            None
+        };
+        params.push((n, d));
+        match ps.peek() {
+            Some(Tok::Comma) => ps.i += 1,
+            Some(Tok::RP) => {}
+            _ => return err(line, usage),
+        }
+    }
+    ps.i += 1;
+    if ps.peek() != Some(&Tok::Eq) {
+        return err(line, usage);
+    }
+    ps.i += 1;
+    let body = ps.expr()?;
+    if ps.i < ps.t.len() {
+        return err(
+            line,
+            format!("texte en trop après l'expression : {}", show(&ps.t[ps.i])),
+        );
+    }
+    Ok(Def {
+        line,
+        name,
+        params,
+        body,
+        at,
+    })
 }
 
 fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Error> {
@@ -717,6 +816,30 @@ mod tests {
         assert_eq!(p.params[2].def, Value::Str("1-18 ; #".into()));
         assert_eq!(p.params[3].def, Value::Num(0.3));
         assert_eq!(p.stmts.len(), 5);
+    }
+
+    #[test]
+    fn parse_def_range() {
+        let p =
+            parse("x = 1\ndef f(a, b=2, c=a*b) = a + b*c\nbase = rgb(sum(i, 0..3, f(i)))").unwrap();
+        assert_eq!(p.stmts.len(), 2);
+        let d = &p.defs[0];
+        assert_eq!((d.name.as_str(), d.at, d.params.len()), ("f", 1, 3));
+        assert!(d.params[0].1.is_none() && d.params[2].1.is_some());
+        let Expr::Call(_, a, _) = &p.stmts[1].expr else {
+            panic!()
+        };
+        let Expr::Call(n, a, _) = &a[0] else { panic!() };
+        assert!(
+            n == "sum"
+                && matches!(&a[1], Expr::Range(lo, hi)
+            if matches!(**lo, Expr::Num(v) if v == 0.0) && matches!(**hi, Expr::Num(v) if v == 3.0))
+        );
+        // `def` reste un nom de variable possible ; nombres décimaux autour de `..`
+        assert!(parse("def = 0.5\nbase = rgb(def + sum(i, 0..2, .5))").is_ok());
+        assert!(parse("def f(a, a) = a").is_err());
+        assert!(parse("def f(a=1, b) = a").is_err());
+        assert!(parse("def f(a) a").is_err());
     }
 
     #[test]

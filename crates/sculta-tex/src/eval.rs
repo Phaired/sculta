@@ -2,7 +2,7 @@
 //! puis évaluation par échantillon.
 use crate::font;
 use crate::noise::{self, BrkP};
-use crate::parse::{Error, Expr, Op, Program, Value, err, named_color};
+use crate::parse::{Def, Error, Expr, Op, Program, Value, err, named_color};
 use std::collections::HashMap;
 
 pub type V = [f32; 8];
@@ -15,6 +15,8 @@ pub enum Ty {
     V3,
     Vor,
     Brk,
+    /// Grille : indice dans `Cx::grids` (taille de case, nombre de cases).
+    Grid(u16),
 }
 impl Ty {
     pub fn w(self) -> u8 {
@@ -23,7 +25,7 @@ impl Ty {
             Ty::V2 => 2,
             Ty::V3 => 3,
             Ty::Vor => 6,
-            Ty::Brk => 8,
+            Ty::Brk | Ty::Grid(_) => 8,
         }
     }
     fn name(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Ty {
             Ty::V3 => "vec3",
             Ty::Vor => "voronoi",
             Ty::Brk => "bricks",
+            Ty::Grid(_) => "grid",
         }
     }
     fn num(self) -> bool {
@@ -61,6 +64,25 @@ const BRK_FIELDS: &[(&str, u8, u8)] = &[
     ("local", 3, 2),
     ("cell", 5, 2),
 ];
+/// `.inside` (= i >= 0) et `.cell` (constante) sont dérivés à la compilation.
+const GRID_FIELDS: &[(&str, u8, u8)] = &[
+    ("i", 0, 1),
+    ("j", 1, 1),
+    ("id", 2, 1),
+    ("local", 3, 2),
+    ("line", 5, 1),
+    ("center", 6, 2),
+    ("inside", 0, 1),
+    ("cell", 0, 2),
+];
+
+/// Grille `n` cases dans le rectangle d'origine `at`, cases de taille `cell` (unités de p).
+#[derive(Clone, Copy, Debug)]
+pub struct GridP {
+    pub at: [f32; 2],
+    pub cell: [f32; 2],
+    pub n: [f32; 2],
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum F1 {
@@ -88,6 +110,7 @@ pub enum F2 {
     Step,
     Poster,
     Mod,
+    Atan2,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum F3 {
@@ -130,6 +153,7 @@ pub enum N {
     Noise(Box<Coord>, NK, u32, f32, f32, u32),
     Vor(Box<Coord>, f32, u32),
     Brk(Box<Coord>, BrkP),
+    Grid(Box<N>, GridP),
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
     Gauss(u32),
@@ -139,11 +163,13 @@ pub enum N {
     Text(Box<TextN>),
 }
 
-/// Texte : chaîne fixe (glyphes déjà placés, largeur) ou nombre entier évalué par pixel.
+/// Texte : chaîne fixe (glyphes déjà placés, largeur), nombre entier évalué par pixel,
+/// ou chaîne choisie par pixel (indice comme sel(), chaînes déjà placées).
 #[derive(Debug)]
 pub enum TextSrc {
     Fixed(Vec<font::Placed>, f32),
     Num(N),
+    Pick(N, Vec<(Vec<font::Placed>, f32)>),
 }
 
 #[derive(Debug)]
@@ -152,16 +178,20 @@ pub struct TextN {
     /// Coordonnée d'évaluation et position du texte (vec2, par pixel).
     pub p: N,
     pub at: N,
-    /// Unités de police par unité de coordonnée (CAP / size).
+    /// Unités de police par unité de coordonnée (CAP / size) ; 0 = seul `fit` fixe la taille.
     pub k: f32,
     pub cs: [f32; 2],
+    /// Rotation par pixel (degrés) ; sinon `cs`.
+    pub rot: Option<N>,
+    /// Boîte (largeur, hauteur en unités de p) où le texte doit tenir, et largeur du nœud.
+    pub fit: Option<(N, u8)>,
     pub aspect: f32,
     /// Demi-épaisseur du trait et espacement, en unités de police.
     pub hw: f32,
     pub gap: f32,
     pub align: f32,
     pub slant: f32,
-    /// Taille d'un pixel en unités de police, multipliée par la résolution.
+    /// Taille d'un pixel en unités de p, multipliée par la résolution.
     pub px: f32,
 }
 
@@ -197,18 +227,40 @@ struct Var {
     k: Option<V>,
 }
 
+/// Valeur chaîne : fixe, ou choisie par pixel (slot de l'indice, choix).
+#[derive(Clone)]
+enum StrV {
+    One(String),
+    Pick(u16, Vec<String>),
+}
+
+/// Liaison d'un nom local (argument de def, indice de réduction).
+enum Bound {
+    V(Var),
+    S(StrV),
+}
+
+/// Itérations de réductions développées au total par programme.
+const MAX_UNROLL: u32 = 4096;
+
 struct Cx {
     seed: u32,
     site: u32,
     scale: f32,
     tile: bool,
     line: usize,
-    stmt: usize,
     vars: HashMap<String, Var>,
     /// Variables chaînes (`param label = "17"`, `s = "EVEN"`), utilisables dans text().
-    strs: HashMap<String, String>,
+    strs: HashMap<String, StrV>,
     nslots: u16,
     blurs: Vec<BlurPass>,
+    /// Instructions compilées (y compris les slots cachés des arguments de def).
+    out: Vec<(u16, N)>,
+    defs: HashMap<String, Def>,
+    /// Defs en cours de développement (détection de récursion).
+    stack: Vec<String>,
+    unrolled: u32,
+    grids: Vec<GridP>,
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -250,6 +302,10 @@ pub const FUNCS: &[&str] = &[
     "mod",
     "sel",
     "text",
+    "sum",
+    "prod",
+    "grid",
+    "atan2",
 ];
 
 fn lev(a: &str, b: &str) -> usize {
@@ -312,16 +368,31 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         scale: p.scale,
         tile: p.tile,
         line: 0,
-        stmt: 0,
         vars: HashMap::new(),
         strs: HashMap::new(),
         nslots: 0,
         blurs: vec![],
+        out: vec![],
+        defs: HashMap::new(),
+        stack: vec![],
+        unrolled: 0,
+        grids: vec![],
     };
-    let mut stmts = vec![];
+    for d in &p.defs {
+        if matches!(d.name.as_str(), "uv" | "pos") || FUNCS.contains(&d.name.as_str()) {
+            return err(
+                d.line,
+                format!("'{}' est réservé, choisis un autre nom", d.name),
+            );
+        }
+    }
+    let mut nd = 0;
     for (i, s) in p.stmts.iter().enumerate() {
         cx.line = s.line;
-        cx.stmt = i;
+        while nd < p.defs.len() && p.defs[nd].at <= i {
+            cx.defs.insert(p.defs[nd].name.clone(), p.defs[nd].clone());
+            nd += 1;
+        }
         if matches!(s.name.as_str(), "uv" | "pos") || FUNCS.contains(&s.name.as_str()) {
             return err(
                 s.line,
@@ -344,16 +415,16 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         let e = ov.as_ref().unwrap_or(&s.expr);
         let slot = cx.nslots;
         cx.nslots += 1;
-        if let Expr::Str(t) = e {
-            // une chaîne n'occupe pas de slot utile ; on garde l'alignement stmts/instructions
+        if let Some(t) = cx.str_val(e)? {
+            // une chaîne n'occupe pas de slot utile
             cx.vars.remove(&s.name);
-            cx.strs.insert(s.name.clone(), t.clone());
-            stmts.push((slot, N::Const(Z)));
+            cx.strs.insert(s.name.clone(), t);
+            cx.out.push((slot, N::Const(Z)));
             continue;
         }
         let (n, ty, lin) = cx.expr(e)?;
         let k = konst(&n);
-        stmts.push((slot, n));
+        cx.out.push((slot, n));
         cx.strs.remove(&s.name);
         cx.vars.insert(s.name.clone(), Var { slot, ty, lin, k });
     }
@@ -389,7 +460,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         height: get("height", true)?,
         alpha: get("alpha", true)?,
         base,
-        stmts,
+        stmts: cx.out,
         nslots: cx.nslots as usize,
         blurs: cx.blurs,
         size: p.size,
@@ -453,6 +524,9 @@ impl Cx {
                 LZ,
             )),
             Expr::Str(_) => self.e("une chaîne ne s'utilise que comme 1er argument de text()"),
+            Expr::Range(..) => {
+                self.e("a..b ne s'utilise que dans sum/prod/min/max(i, a..b, expression)")
+            }
             Expr::Var(n) => match n.as_str() {
                 "uv" => Ok((N::Uv, Ty::V2, [[1.0, 0.0], [0.0, 1.0], [0.0; 2]])),
                 "pos" => Ok((
@@ -518,8 +592,22 @@ impl Cx {
                 let fields = match t {
                     Ty::Vor => Some(VOR_FIELDS),
                     Ty::Brk => Some(BRK_FIELDS),
+                    Ty::Grid(_) => Some(GRID_FIELDS),
                     _ => None,
                 };
+                if let Ty::Grid(gi) = t {
+                    let g = self.grids[gi as usize];
+                    if f == "cell" {
+                        let mut c = Z;
+                        c[..2].copy_from_slice(&g.cell);
+                        return Ok((N::Const(c), Ty::V2, LZ));
+                    }
+                    if f == "inside" {
+                        let i = N::Swz(Box::new(n), [0, 1, 2], 1);
+                        let ge = N::Bi(F2::Ge, Box::new(i), Box::new(N::Const(Z)), 1, 1, 1);
+                        return self.fold(ge, Ty::F, LZ);
+                    }
+                }
                 if let Some(fs) = fields {
                     let Some(&(_, off, w)) = fs.iter().find(|x| x.0 == f) else {
                         let list: Vec<&str> = fs.iter().map(|x| x.0).collect();
@@ -533,7 +621,7 @@ impl Cx {
                     let nt = Ty::from_w(w);
                     // `.local` : la 3e ligne garde l'échelle (d local / d uv) pour l'anti-crénelage de text()
                     let lin = match (t, f.as_str()) {
-                        (Ty::Brk, "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        (Ty::Brk | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
                         (_, "cell") => cell_lin(&l),
                         _ => LZ,
                     };
@@ -790,7 +878,27 @@ impl Cx {
                 let nl = if name == "floor" { l } else { LZ };
                 self.fold(N::Un(f, Box::new(a), t.w()), t, nl)
             }
-            "min" | "max" | "pow" | "step" | "posterize" | "mod" => {
+            "sum" | "prod" | "min" | "max"
+                if pos.len() == 3 && matches!(pos[1], Expr::Range(..)) =>
+            {
+                simple(self)?;
+                self.reduce(name, pos)
+            }
+            "sum" | "prod" => self.e(format!(
+                "{name}(i, a..b, expression) : attend un indice, un intervalle et une expression"
+            )),
+            "min" | "max" if pos.len() > 2 => {
+                simple(self)?;
+                let f = if name == "min" { F2::Min } else { F2::Max };
+                let mut acc = self.num(&pos[0], name)?;
+                for e in &pos[1..] {
+                    let b = self.num(e, name)?;
+                    acc = self.bin(f, acc, b)?;
+                    acc.2 = LZ;
+                }
+                Ok(acc)
+            }
+            "min" | "max" | "pow" | "step" | "posterize" | "mod" | "atan2" => {
                 simple(self)?;
                 self.argc(name, pos, 2, 2)?;
                 let a = self.num(&pos[0], name)?;
@@ -801,6 +909,7 @@ impl Cx {
                     "pow" => F2::Pow,
                     "posterize" => F2::Poster,
                     "mod" => F2::Mod,
+                    "atan2" => F2::Atan2,
                     _ => F2::Step,
                 };
                 let mut r = self.bin(f, a, b)?;
@@ -1043,6 +1152,49 @@ impl Cx {
                 };
                 Ok((N::Brk(Box::new(c), bp), Ty::Brk, l))
             }
+            "grid" => {
+                self.argc(name, pos, 1, 3)?;
+                let mut consts = vec![];
+                let (mut at, mut size) = ([0.0f32; 2], [1.0f32; 2]);
+                for (n, e) in named {
+                    if !matches!(n.as_str(), "at" | "size") {
+                        consts.push((n.clone(), e.clone()));
+                        continue;
+                    }
+                    let (a, t, _) = self.num(e, name)?;
+                    let v = match (konst(&a), t) {
+                        (Some(k), Ty::V2) => [k[0], k[1]],
+                        (Some(k), Ty::F) if n == "size" => [k[0], k[0]],
+                        _ => return self.e(format!("grid : '{n}' doit être un vec2 constant")),
+                    };
+                    if n == "at" { at = v } else { size = v }
+                }
+                let pr = self.params(name, pos, 1, &consts, &[("nx", 1.0), ("ny", 1.0)])?;
+                let (p, t, mut l) = self.expr(&pos[0])?;
+                if t != Ty::V2 {
+                    return self.e(format!(
+                        "grid attend une coordonnée vec2, reçu {}",
+                        t.name()
+                    ));
+                }
+                let n = [
+                    pr[0].round().clamp(1.0, 4096.0),
+                    pr[1].round().clamp(1.0, 4096.0),
+                ];
+                let cell = [
+                    (size[0] / n[0]).abs().max(1e-9),
+                    (size[1] / n[1]).abs().max(1e-9),
+                ];
+                let g = GridP { at, cell, n };
+                self.grids.push(g);
+                // échelle de `.local` par rapport à uv (3e ligne, lue par text())
+                l[2] = [l[0][0].abs() / cell[0], l[1][1].abs() / cell[1]];
+                Ok((
+                    N::Grid(Box::new(p), g),
+                    Ty::Grid(self.grids.len() as u16 - 1),
+                    l,
+                ))
+            }
             "stripes" => {
                 self.argc(name, pos, 1, 3)?;
                 let pr = self.params(name, pos, 1, named, &[("width", 0.5), ("soft", 0.05)])?;
@@ -1065,7 +1217,7 @@ impl Cx {
                 let w = t.w();
                 let k = self.blurs.len() as u16;
                 self.blurs.push(BlurPass {
-                    stmt: self.stmt,
+                    stmt: self.out.len(),
                     node: a,
                     w,
                     radius: pr[0].max(0.0),
@@ -1124,10 +1276,259 @@ impl Cx {
                 Ok(chosen.unwrap())
             }
             _ => {
-                let hint = suggest(name, FUNCS.iter().copied());
+                if let Some(d) = self.defs.get(name).cloned() {
+                    return self.call_def(&d, pos, named);
+                }
+                let cands = FUNCS
+                    .iter()
+                    .copied()
+                    .chain(self.defs.keys().map(|s| s.as_str()));
+                let hint = suggest(name, cands);
                 self.e(format!("fonction inconnue '{name}'{hint}"))
             }
         }
+    }
+}
+
+fn sel_idx(i: f32, n: usize) -> usize {
+    if i.is_finite() {
+        (i.floor().max(0.0) as usize).min(n - 1)
+    } else {
+        0
+    }
+}
+
+fn int_text(v: f32) -> String {
+    format!("{}", v.round() as i64)
+}
+
+impl Cx {
+    /// Range une valeur par pixel dans un slot caché (évaluée une fois, relue ensuite).
+    fn let_slot(&mut self, n: N) -> Result<u16, Error> {
+        if let N::Slot(s) = n {
+            return Ok(s);
+        }
+        if self.nslots >= 60000 {
+            return self.e("programme trop gros après développement (trop de slots)");
+        }
+        let slot = self.nslots;
+        self.nslots += 1;
+        self.out.push((slot, n));
+        Ok(slot)
+    }
+
+    fn is_str(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            Expr::Var(v) => self.strs.contains_key(v),
+            Expr::Call(f, pos, _) => f == "sel" && pos.iter().skip(1).any(|a| self.is_str(a)),
+            _ => false,
+        }
+    }
+
+    /// Expression chaîne : littéral, variable chaîne, ou `sel(i, "a", "b", …)` (indice
+    /// constant : choisi maintenant ; sinon choisi par pixel dans text()).
+    fn str_val(&mut self, e: &Expr) -> Result<Option<StrV>, Error> {
+        match e {
+            Expr::Str(s) => Ok(Some(StrV::One(s.clone()))),
+            Expr::Var(v) => Ok(self.strs.get(v).cloned()),
+            Expr::Call(f, pos, named) if f == "sel" && named.is_empty() && self.is_str(e) => {
+                let mut opts = vec![];
+                for a in &pos[1..] {
+                    match self.str_val(a)? {
+                        Some(StrV::One(s)) => opts.push(s),
+                        Some(StrV::Pick(..)) => {
+                            return self.e("sel : un choix ne peut pas être une chaîne par pixel");
+                        }
+                        None => {
+                            let (n, t, _) = self.expr(a)?;
+                            match (konst(&n), t) {
+                                (Some(k), Ty::F) => opts.push(int_text(k[0])),
+                                _ => {
+                                    return self.e(
+                                        "sel : avec des chaînes, les autres choix sont des chaînes ou des nombres constants",
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                let (i, ti, _) = self.num(&pos[0], "sel")?;
+                if ti != Ty::F {
+                    return self.e(format!(
+                        "sel : l'indice doit être un float, reçu {}",
+                        ti.name()
+                    ));
+                }
+                if let Some(k) = konst(&i) {
+                    let k = sel_idx(k[0], opts.len());
+                    return Ok(Some(StrV::One(opts.swap_remove(k))));
+                }
+                Ok(Some(StrV::Pick(self.let_slot(i)?, opts)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn bind(&mut self, name: &str, b: Bound) -> (Option<Var>, Option<StrV>) {
+        let old = (self.vars.remove(name), self.strs.remove(name));
+        match b {
+            Bound::V(v) => {
+                self.vars.insert(name.to_string(), v);
+            }
+            Bound::S(s) => {
+                self.strs.insert(name.to_string(), s);
+            }
+        }
+        old
+    }
+
+    fn unbind(&mut self, name: &str, old: (Option<Var>, Option<StrV>)) {
+        self.vars.remove(name);
+        self.strs.remove(name);
+        if let Some(v) = old.0 {
+            self.vars.insert(name.to_string(), v);
+        }
+        if let Some(s) = old.1 {
+            self.strs.insert(name.to_string(), s);
+        }
+    }
+
+    /// Argument de def, compilé une seule fois : constante, chaîne, ou slot caché.
+    fn arg(&mut self, e: &Expr) -> Result<Bound, Error> {
+        if let Some(s) = self.str_val(e)? {
+            return Ok(Bound::S(s));
+        }
+        let (n, ty, lin) = self.expr(e)?;
+        let k = konst(&n);
+        let slot = if k.is_some() { 0 } else { self.let_slot(n)? };
+        Ok(Bound::V(Var { slot, ty, lin, k }))
+    }
+
+    /// Appel d'une fonction utilisateur : arguments liés, puis corps compilé sur place.
+    fn call_def(&mut self, d: &Def, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        let name = &d.name;
+        if self.stack.iter().any(|n| n == name) {
+            return self.e(format!("def {name} : récursion interdite"));
+        }
+        if pos.len() > d.params.len() {
+            return self.e(format!(
+                "{name}() : trop d'arguments ({} max)",
+                d.params.len()
+            ));
+        }
+        let mut vals: Vec<Option<Bound>> = d.params.iter().map(|_| None).collect();
+        for (i, e) in pos.iter().enumerate() {
+            vals[i] = Some(self.arg(e)?);
+        }
+        for (n, e) in named {
+            let Some(i) = d.params.iter().position(|q| &q.0 == n) else {
+                let list: Vec<&str> = d.params.iter().map(|q| q.0.as_str()).collect();
+                return self.e(format!(
+                    "{name}() : argument '{n}' inconnu (possibles : {})",
+                    list.join(", ")
+                ));
+            };
+            if vals[i].is_some() {
+                return self.e(format!("{name}() : argument '{n}' donné deux fois"));
+            }
+            vals[i] = Some(self.arg(e)?);
+        }
+        let line = self.line;
+        self.stack.push(name.clone());
+        let mut saved = vec![];
+        let mut r: Result<(), Error> = Ok(());
+        // les défauts sont évalués après liaison des paramètres précédents
+        for ((pn, dflt), v) in d.params.iter().zip(vals) {
+            let b = match (v, dflt) {
+                (Some(b), _) => Ok(b),
+                (None, Some(e)) => self.arg(e),
+                (None, None) => self.e(format!("{name}() : argument '{pn}' manquant")),
+            };
+            match b {
+                Ok(b) => saved.push((pn, self.bind(pn, b))),
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            }
+        }
+        let r = r.and_then(|_| {
+            self.line = d.line;
+            self.expr(&d.body)
+        });
+        self.line = line;
+        self.stack.pop();
+        for (pn, old) in saved.into_iter().rev() {
+            self.unbind(pn, old);
+        }
+        r.map_err(|mut e| {
+            if e.line == d.line && d.line != line {
+                e.msg = format!("{} (dans {name}(), appelée ligne {line})", e.msg);
+            }
+            e
+        })
+    }
+
+    /// sum/prod/min/max(i, a..b, expr) : développé à la compilation, i constant par tour.
+    fn reduce(&mut self, name: &str, pos: &[Expr]) -> R {
+        let (Expr::Var(v), Expr::Range(a, b)) = (&pos[0], &pos[1]) else {
+            return self.e(format!(
+                "{name}(i, a..b, expression) : le 1er argument est le nom de l'indice"
+            ));
+        };
+        if matches!(v.as_str(), "uv" | "pos") {
+            return self.e(format!("'{v}' est réservé, choisis un autre nom d'indice"));
+        }
+        let bound = |cx: &mut Cx, e: &Expr| -> Result<i64, Error> {
+            let (n, t, _) = cx.expr(e)?;
+            match (konst(&n), t) {
+                (Some(k), Ty::F) if k[0].is_finite() => Ok(k[0].round() as i64),
+                _ => cx.e(format!(
+                    "{name} : les bornes a..b doivent être des constantes"
+                )),
+            }
+        };
+        let (lo, hi) = (bound(self, a)?, bound(self, b)?);
+        if hi <= lo {
+            return self.e(format!("{name} : intervalle {lo}..{hi} vide (b exclu)"));
+        }
+        self.unrolled = self.unrolled.saturating_add((hi - lo).min(1 << 20) as u32);
+        if hi - lo > 256 || self.unrolled > MAX_UNROLL {
+            return self.e(format!(
+                "{name} : trop d'itérations (256 max par réduction, {MAX_UNROLL} au total)"
+            ));
+        }
+        let f = match name {
+            "sum" => F2::Add,
+            "prod" => F2::Mul,
+            "max" => F2::Max,
+            _ => F2::Min,
+        };
+        let mut acc: Option<(N, Ty, Lin)> = None;
+        for i in lo..hi {
+            let mut c = Z;
+            c[0] = i as f32;
+            let var = Var {
+                slot: 0,
+                ty: Ty::F,
+                lin: LZ,
+                k: Some(c),
+            };
+            let old = self.bind(v, Bound::V(var));
+            let r = self.num(&pos[2], name);
+            self.unbind(v, old);
+            let r = r?;
+            acc = Some(match acc {
+                None => r,
+                Some(a) => {
+                    let mut x = self.bin(f, a, r)?;
+                    x.2 = LZ;
+                    x
+                }
+            });
+        }
+        Ok(acc.unwrap())
     }
 }
 
@@ -1137,8 +1538,24 @@ impl Cx {
         self.argc("text", pos, 1, 1)?;
         let mut consts = vec![];
         let (mut p, mut at) = (None, None);
+        let (mut fit, mut rot, mut rot_k) = (None, None, 0.0f32);
         for (n, e) in named {
             match n.as_str() {
+                "fit" | "rot" => {
+                    let (a, t, _) = self.num(e, "text")?;
+                    if t == Ty::V3 || (n == "rot" && t != Ty::F) {
+                        return self.e(format!(
+                            "text : '{n}' doit être un {}, reçu {}",
+                            if n == "rot" { "float" } else { "vec2 ou float" },
+                            t.name()
+                        ));
+                    }
+                    match (n.as_str(), konst(&a)) {
+                        ("fit", _) => fit = Some((a, t.w())),
+                        (_, Some(k)) => rot_k = k[0],
+                        _ => rot = Some(a),
+                    }
+                }
                 "p" | "at" => {
                     let (a, t, l) = self.num(e, "text")?;
                     if t != Ty::V2 {
@@ -1175,10 +1592,13 @@ impl Cx {
             let (items, w) = f.layout(s, gap);
             TextSrc::Fixed(items, w)
         };
-        let src = match &pos[0] {
-            Expr::Str(s) => fixed(s),
-            Expr::Var(v) if self.strs.contains_key(v) => fixed(&self.strs[v]),
-            e => {
+        let src = match (self.str_val(&pos[0])?, &pos[0]) {
+            (Some(StrV::One(s)), _) => fixed(&s),
+            (Some(StrV::Pick(slot, opts)), _) => TextSrc::Pick(
+                N::Slot(slot),
+                opts.iter().map(|s| f.layout(s, gap)).collect(),
+            ),
+            (None, e) => {
                 let (n, t, _) = self.num(e, "text")?;
                 if t != Ty::F {
                     return self.e(format!(
@@ -1187,7 +1607,7 @@ impl Cx {
                     ));
                 }
                 match konst(&n) {
-                    Some(k) => fixed(&format!("{}", k[0].round() as i64)),
+                    Some(k) => fixed(&int_text(k[0])),
                     None => TextSrc::Num(n),
                 }
             }
@@ -1208,9 +1628,14 @@ impl Cx {
         if foot[0] <= 0.0 || foot[1] <= 0.0 {
             foot = [1.0, 1.0];
         }
-        let k = font::CAP / size;
+        // avec `fit` et sans `size`, seule la boîte fixe la taille
+        let k = if fit.is_some() && !consts.iter().any(|c| c.0 == "size") {
+            0.0
+        } else {
+            font::CAP / size
+        };
         let aspect = if pr[3] > 0.0 { pr[3] } else { 1.0 };
-        let r = pr[1].to_radians();
+        let r = (pr[1] + rot_k).to_radians();
         Ok((
             N::Text(Box::new(TextN {
                 src,
@@ -1218,12 +1643,14 @@ impl Cx {
                 at: at.unwrap_or(half),
                 k,
                 cs: [r.cos(), r.sin()],
+                rot,
+                fit,
                 aspect,
                 hw: 0.5 * weight * font::CAP,
                 gap,
                 align: pr[2].clamp(-1.0, 1.0),
                 slant: if pr[5] >= 0.5 { 0.2 } else { 0.0 },
-                px: k * (foot[0] * aspect).max(foot[1]),
+                px: (foot[0] * aspect).max(foot[1]),
             })),
             Ty::F,
             LZ,
@@ -1254,6 +1681,7 @@ fn pure_const(n: &N) -> bool {
         | N::Length(a, _)
         | N::Lum(a)
         | N::Hash(a, ..)
+        | N::Grid(a, _)
         | N::Stripes(a, ..) => pure_const(a),
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => pure_const(a) && pure_const(b),
         N::Tri(_, a, ..) => a.iter().all(pure_const),
@@ -1378,6 +1806,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
                     F2::Min => p.min(q),
                     F2::Max => p.max(q),
                     F2::Step => (q >= p) as u8 as f32,
+                    F2::Atan2 => p.atan2(q),
                     F2::Mod => {
                         if q == 0.0 {
                             0.0
@@ -1494,6 +1923,26 @@ pub fn ev(n: &N, x: &Ctx) -> V {
             let b = noise::bricks(px, py, bp);
             [b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row, 0.0]
         }
+        N::Grid(p, g) => {
+            let p = ev(p, x);
+            let (u, v) = ((p[0] - g.at[0]) / g.cell[0], (p[1] - g.at[1]) / g.cell[1]);
+            let (i, j) = (u.floor(), v.floor());
+            if i >= 0.0 && i < g.n[0] && j >= 0.0 && j < g.n[1] {
+                let (lx, ly) = (u - i, v - j);
+                let line = (lx.min(1.0 - lx) * g.cell[0]).min(ly.min(1.0 - ly) * g.cell[1]);
+                let (cx, cy) = (
+                    g.at[0] + (i + 0.5) * g.cell[0],
+                    g.at[1] + (j + 0.5) * g.cell[1],
+                );
+                [i, j, j * g.n[0] + i, lx, ly, line, cx, cy]
+            } else {
+                // dehors : distance au rectangle (le cadre garde toute son épaisseur),
+                // `.local` et `.center` très loin pour qu'un text() n'y dessine rien
+                let dx = (-u).max(u - g.n[0]).max(0.0) * g.cell[0];
+                let dy = (-v).max(v - g.n[1]).max(0.0) * g.cell[1];
+                [-1.0, -1.0, -1.0, -9.0, -9.0, dx.hypot(dy), 1e9, 1e9]
+            }
+        }
         N::Warp(c, amount, oct, fq, s) => {
             let p = ev(&c.p, x);
             let (qx, qy) = (p[0] * c.sc[0] * fq, p[1] * c.sc[1] * fq);
@@ -1518,13 +1967,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
         }
         N::Blur(k, _) => x.blurs[*k as usize].sample(x.uv, x.tile),
         N::Sel(i, opts, w) => {
-            let i = ev(i, x)[0];
-            let k = if i.is_finite() {
-                (i.floor().max(0.0) as usize).min(opts.len() - 1)
-            } else {
-                0
-            };
-            let (n, wn) = &opts[k];
+            let (n, wn) = &opts[sel_idx(ev(i, x)[0], opts.len())];
             let v = ev(n, x);
             if *wn == 1 && *w > 1 {
                 let mut o = Z;
@@ -1544,27 +1987,14 @@ pub fn ev(n: &N, x: &Ctx) -> V {
 
 /// Masque 0..1 d'un texte : distance au trait le plus proche, lissée sur ~1 pixel.
 fn text_mask(t: &TextN, x: &Ctx) -> f32 {
-    let (p, a) = (ev(&t.p, x), ev(&t.at, x));
-    // repère du texte : aspect, puis rotation inverse, y vers le haut, unités de police
-    let (dx, dy) = ((p[0] - a[0]) * t.aspect, a[1] - p[1]);
-    let gy = (t.cs[0] * dy - t.cs[1] * dx) * t.k + 0.5 * font::CAP;
-    let px = t.px / x.res as f32;
-    let reach = t.hw + px;
-    if !(font::Y_MIN - reach..=font::Y_MAX + reach).contains(&gy) {
-        return 0.0;
-    }
-    let gx0 = (t.cs[0] * dx + t.cs[1] * dy) * t.k - t.slant * (gy - 0.5 * font::CAP);
     let f = font::font();
-    let cover = |items: &[font::Placed], w: f32| -> f32 {
-        let gx = gx0 + 0.5 * w * (t.align + 1.0);
-        if gx < -reach - 2.0 || gx > w + reach + 2.0 {
-            return 0.0;
+    let mut num = [(0u16, 0.0f32); 9];
+    let (items, w): (&[font::Placed], f32) = match &t.src {
+        TextSrc::Fixed(items, w) => (items, *w),
+        TextSrc::Pick(i, opts) => {
+            let o = &opts[sel_idx(ev(i, x)[0], opts.len())];
+            (&o.0, o.1)
         }
-        let d = f.dist(items, gx, gy, reach);
-        (0.5 + (t.hw - d) / px).clamp(0.0, 1.0)
-    };
-    match &t.src {
-        TextSrc::Fixed(items, w) => cover(items, *w),
         TextSrc::Num(n) => {
             // entier arrondi, chiffres placés sur la pile
             let v = ev(n, x)[0];
@@ -1587,16 +2017,54 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
                 digs[nd] = f.minus;
                 nd += 1;
             }
-            let mut items = [(0u16, 0.0f32); 9];
             let mut w = 0.0;
-            for (k, it) in items[..nd].iter_mut().enumerate() {
+            for (k, it) in num[..nd].iter_mut().enumerate() {
                 let g = digs[nd - 1 - k];
                 *it = (g, w);
                 w += f.glyphs[g as usize].w + t.gap;
             }
-            cover(&items[..nd], w - t.gap)
+            (&num[..nd], w - t.gap)
         }
+    };
+    if items.is_empty() {
+        return 0.0;
     }
+    let cs = match &t.rot {
+        Some(r) => {
+            let r = ev(r, x)[0].to_radians();
+            [r.cos(), r.sin()]
+        }
+        None => t.cs,
+    };
+    let mut k = t.k;
+    if let Some((fit, fw)) = &t.fit {
+        // boîte englobante du texte tourné (traits compris) ramenée dans la boîte `fit`
+        let v = ev(fit, x);
+        let (bw, bh) = (v[0].abs() * t.aspect, bc(&v, *fw, 1).abs());
+        let (tw, th) = (w + 2.0 * t.hw, font::CAP + 2.0 * t.hw);
+        let (c, s) = (cs[0].abs(), cs[1].abs());
+        let kf = ((tw * c + th * s) / bw).max((tw * s + th * c) / bh);
+        if !kf.is_finite() {
+            return 0.0;
+        }
+        k = k.max(kf);
+    }
+    let (p, a) = (ev(&t.p, x), ev(&t.at, x));
+    // repère du texte : aspect, puis rotation inverse, y vers le haut, unités de police
+    let (dx, dy) = ((p[0] - a[0]) * t.aspect, a[1] - p[1]);
+    let gy = (cs[0] * dy - cs[1] * dx) * k + 0.5 * font::CAP;
+    let px = k * t.px / x.res as f32;
+    let reach = t.hw + px;
+    if !(font::Y_MIN - reach..=font::Y_MAX + reach).contains(&gy) {
+        return 0.0;
+    }
+    let gx = (cs[0] * dx + cs[1] * dy) * k - t.slant * (gy - 0.5 * font::CAP)
+        + 0.5 * w * (t.align + 1.0);
+    if gx < -reach - 2.0 || gx > w + reach + 2.0 {
+        return 0.0;
+    }
+    let d = f.dist(items, gx, gy, reach);
+    (0.5 + (t.hw - d) / px).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -1720,5 +2188,235 @@ mod tests {
                 assert!(ink > 20.0, "case {cx},{cy} vide");
             }
         }
+    }
+
+    fn gray(src: &str, res: u32) -> crate::output::Images {
+        render(&build(src, 1).unwrap(), res, 1)
+    }
+    fn fails(src: &str) -> String {
+        build(src, 1).err().expect(src).to_string()
+    }
+    /// Boîte englobante de l'encre (> 0.5) en uv : [x0, y0, x1, y1].
+    fn ink_box(img: &crate::output::Images) -> [f32; 4] {
+        let r = img.res as usize;
+        let mut b = [1.0f32, 1.0, 0.0, 0.0];
+        for (i, p) in img.base.iter().enumerate() {
+            if p[0] > 0.5 {
+                let (u, v) = ((i % r) as f32 / r as f32, (i / r) as f32 / r as f32);
+                b = [b[0].min(u), b[1].min(v), b[2].max(u), b[3].max(v)];
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn eval_def() {
+        // défauts, arguments nommés, globales lues à l'appel, défaut dépendant d'un paramètre
+        let img = gray(
+            "g = 0.1\ndef f(a, b=2, c=a*b) = a*g + b/100 + c/1000\nbase = rgb(f(3) + f(1, c=0, b=5))",
+            8,
+        );
+        assert!((px(&img, 0.5, 0.5)[0] - (0.3 + 0.02 + 0.006 + 0.1 + 0.05)).abs() < 1e-6);
+        // l'argument est évalué une seule fois : sq(fbm) est bien le carré du même bruit
+        let a = gray("def sq(x) = x*x\nbase = rgb(sq(fbm(uv*4)))", 32);
+        let b = gray("n = fbm(uv*4)\nbase = rgb(n*n)", 32);
+        assert_eq!(a.base, b.base);
+        // paramètre chaîne, def qui appelle une def, argument de type grille, blur dans une def
+        let a = gray(
+            "def t(s, h) = text(s, size=h)\ndef u(s) = t(s, 0.3)\nbase = rgb(u(\"A7\"))",
+            48,
+        );
+        let b = gray("base = rgb(text(\"A7\", size=0.3))", 48);
+        assert_eq!(a.base, b.base);
+        let img = gray(
+            "def id(g) = g.id\ng = grid(uv, 2, 2)\nbase = rgb(id(g)/3)",
+            8,
+        );
+        assert!((px(&img, 0.9, 0.9)[0] - 1.0).abs() < 1e-6);
+        let img = gray(
+            "def b(x) = blur(x*1, r=0.05)\nbase = rgb(b(step(0.5, uv.x)))",
+            64,
+        );
+        assert!(px(&img, 0.1, 0.5)[0] < 0.01 && px(&img, 0.9, 0.5)[0] > 0.99);
+        assert!((px(&img, 0.5, 0.5)[0] - 0.5).abs() < 0.1);
+        // erreurs : récursion, argument manquant / inconnu / en trop, nom réservé, corps fautif
+        assert!(fails("def f(x) = f(x)\nbase = rgb(f(1))").contains("récursion"));
+        assert!(fails("def f(x) = g(x)\ndef g(x) = f(x)\nbase = rgb(f(1))").contains("récursion"));
+        assert!(fails("def f(x, y) = x\nbase = rgb(f(1))").contains("'y' manquant"));
+        assert!(fails("def f(x) = x\nbase = rgb(f(1, z=2))").contains("'z' inconnu"));
+        assert!(fails("def f(x) = x\nbase = rgb(f(1, 2))").contains("trop"));
+        assert!(fails("def mix(x) = x\nbase = rgb(1)").contains("réservé"));
+        let e = fails("def f(x) = x + nope\n\nbase = rgb(f(1))");
+        assert!(
+            e.starts_with("ligne 1:") && e.contains("dans f(), appelée ligne 3"),
+            "{e}"
+        );
+        // une def n'est visible qu'après sa ligne
+        assert!(fails("base = rgb(f(1))\ndef f(x) = x").contains("fonction inconnue"));
+    }
+
+    #[test]
+    fn eval_reductions() {
+        let v = |src: &str| px(&gray(src, 8), 0.5, 0.5)[0];
+        assert!((v("base = rgb(sum(i, 0..5, i)/100)") - 0.1).abs() < 1e-6);
+        assert!((v("base = rgb(prod(i, 1..4, i)/10)") - 0.6).abs() < 1e-6);
+        assert!((v("base = rgb(max(i, 2..5, i/10))") - 0.4).abs() < 1e-6);
+        assert!((v("base = rgb(min(i, 2..5, i/10))") - 0.2).abs() < 1e-6);
+        // bornes constantes calculées, réductions imbriquées, indice restauré après coup
+        assert!(
+            (v("param n = 3\ni = 0.5\nbase = rgb(sum(i, 0..n, sum(j, 0..2, i*j))/100 + i)") - 0.53)
+                .abs()
+                < 1e-6
+        );
+        // min/max à plus de deux arguments
+        assert!((v("base = rgb(max(0.1, 0.7, 0.3) - min(0.5, 0.2, 0.4))") - 0.5).abs() < 1e-6);
+        // développé = écrit à la main ; sel de chaînes à indice constant après développement
+        let a = gray(
+            "base = rgb(max(k, 0..3, text(sel(k, \"A\", \"\", \"C\"), at=vec(0.2 + 0.3*k, 0.5), size=0.2)))",
+            64,
+        );
+        let b = gray(
+            "base = rgb(max(text(\"A\", at=vec(0.2, 0.5), size=0.2), text(\"C\", at=vec(0.8, 0.5), size=0.2)))",
+            64,
+        );
+        assert_eq!(a.base, b.base);
+        assert!(fails("base = rgb(sum(i, 0..300, i))").contains("trop d'itérations"));
+        assert!(fails("base = rgb(sum(i, 0..200, sum(j, 0..200, 1)))").contains("trop"));
+        assert!(fails("base = rgb(sum(i, 0..uv.x, i))").contains("constantes"));
+        assert!(fails("base = rgb(sum(i, 3..3, i))").contains("vide"));
+        assert!(fails("base = rgb(0..3)").contains("a..b"));
+        assert!(fails("base = rgb(sum(1, 2))").contains("intervalle"));
+    }
+
+    #[test]
+    fn eval_grid() {
+        // 4x2 cases dans le rectangle (0.2,0.2)-(0.8,0.6) ; r = id/8, g = dedans, b = distance au bord
+        let src = "g = grid(uv, 4, 2, at=vec(0.2, 0.2), size=vec(0.6, 0.4))\n";
+        let f = |e: &str, u: f32, v: f32| px(&gray(&format!("{src}base = {e}"), 100), u, v);
+        let p = f("vec(g.i, g.j, g.id)/10", 0.55, 0.45);
+        assert!(
+            (p[0] - 0.2).abs() < 1e-6 && (p[1] - 0.1).abs() < 1e-6 && (p[2] - 0.6).abs() < 1e-6
+        );
+        // dehors : indices -1, inside 0, line = distance au rectangle
+        let p = f("vec(g.i + 2, g.inside, g.line)", 0.105, 0.455);
+        assert!((p[0] - 1.0).abs() < 1e-6 && p[1] == 0.0 && (p[2] - 0.095).abs() < 1e-3);
+        let p = f("vec(g.inside, g.line, g.local.x)", 0.205, 0.305);
+        assert!(p[0] == 1.0 && (p[1] - 0.005).abs() < 1e-3 && (p[2] - 0.005 / 0.15).abs() < 1e-2);
+        let p = f("vec(g.cell, 0) + vec(g.center, 0)", 0.705, 0.505);
+        assert!((p[0] - (0.15 + 0.725)).abs() < 1e-5 && (p[1] - (0.2 + 0.5)).abs() < 1e-5);
+        // numéro par case centré avec at=g.center : de l'encre dans chaque case, rien dehors
+        let img = gray(
+            &format!("{src}base = rgb(text(g.id + 1, at=g.center, fit=g.cell*0.7))"),
+            200,
+        );
+        for j in 0..2 {
+            for i in 0..4 {
+                let mut ink = 0.0;
+                for y in 0..40 {
+                    for x in 0..30 {
+                        ink += img.base[(40 + j * 40 + y) * 200 + 40 + i * 30 + x][0];
+                    }
+                }
+                assert!(ink > 20.0, "case {i},{j} vide");
+            }
+        }
+        assert_eq!(px(&img, 0.1, 0.5)[0] + px(&img, 0.5, 0.8)[0], 0.0);
+        assert!(fails("g = grid(uv, 2, 2)\nbase = rgb(g.foo)").contains("champs : i, j, id"));
+        assert!(fails("g = grid(uv, 2, 2, at=uv)\nbase = rgb(1)").contains("vec2 constant"));
+    }
+
+    #[test]
+    fn eval_text_fit() {
+        // la boîte englobante de l'encre tient dans fit, centrée sur at, et la remplit sur un axe
+        let fit_box = |s: &str, rot: f32| {
+            ink_box(&gray(
+                &format!("base = rgb(text({s}, at=vec(0.5, 0.4), fit=vec(0.6, 0.3), rot={rot}))"),
+                256,
+            ))
+        };
+        for (s, rot) in [
+            ("\"36\"", 0.0),
+            ("\"19-36 EVEN\"", 0.0),
+            ("\"36\"", 90.0),
+            ("\"1st 12\"", 30.0),
+        ] {
+            let b = fit_box(s, rot);
+            let e = 0.006;
+            assert!(
+                b[0] >= 0.2 - e && b[2] <= 0.8 + e && b[1] >= 0.25 - e && b[3] <= 0.55 + e,
+                "{s} {b:?}"
+            );
+            // (texte incliné : les coins du rectangle tourné ne portent pas d'encre)
+            let t = if rot == 30.0 { 0.05 } else { 0.02 };
+            assert!(b[2] - b[0] > 0.6 - t || b[3] - b[1] > 0.3 - t, "{s} {b:?}");
+            assert!(
+                (b[0] + b[2] - 1.0).abs() < t && (b[1] + b[3] - 0.8).abs() < t,
+                "{s} {b:?}"
+            );
+        }
+        // jamais agrandi au-delà de size ; fit float = boîte carrée ; fit suit `aspect`
+        let a = gray("base = rgb(text(\"7\", size=0.1, fit=vec(0.9, 0.9)))", 64);
+        let b = gray("base = rgb(text(\"7\", size=0.1))", 64);
+        assert_eq!(a.base, b.base);
+        let a = gray("base = rgb(text(\"1234567\", fit=0.5))", 64);
+        let b = gray("base = rgb(text(\"1234567\", fit=vec(0.5, 0.5)))", 64);
+        assert_eq!(a.base, b.base);
+        let b = ink_box(&gray(
+            "base = rgb(text(\"1234567\", fit=vec(0.5, 0.5), aspect=2))",
+            256,
+        ));
+        assert!(
+            (b[2] - b[0] - 0.5).abs() < 0.02
+                && (b[3] - b[1] - 0.5 * 12.0 / 61.0 * 2.0).abs() < 0.05,
+            "{b:?}"
+        );
+        // fit par pixel et nombre par pixel : même rendu que les constantes
+        let a = gray(
+            "base = rgb(text(17 + floor(uv.x), fit=vec(0.5 + floor(uv.y), 0.5)))",
+            64,
+        );
+        let b = gray("base = rgb(text(\"17\", fit=vec(0.5, 0.5)))", 64);
+        assert_eq!(a.base, b.base);
+    }
+
+    #[test]
+    fn eval_text_per_pixel() {
+        // rot par pixel = rot constant
+        let a = gray(
+            "base = rgb(text(\"AB\", size=0.3, rot=40 + floor(uv.x)))",
+            64,
+        );
+        let b = gray("base = rgb(text(\"AB\", size=0.3, rot=40))", 64);
+        assert_eq!(a.base, b.base);
+        assert!(a.base != gray("base = rgb(text(\"AB\", size=0.3))", 64).base);
+        // rot qui dépend de la case : moitié gauche droite, moitié droite tournée de 90°
+        let a = gray(
+            "g = grid(uv, 2, 1)\nbase = rgb(text(\"AB\", at=g.center, size=0.2, rot=90*g.i))",
+            64,
+        );
+        let l = gray("base = rgb(text(\"AB\", at=vec(0.25, 0.5), size=0.2))", 64);
+        let r = gray(
+            "base = rgb(text(\"AB\", at=vec(0.75, 0.5), size=0.2, rot=90))",
+            64,
+        );
+        for (i, p) in a.base.iter().enumerate() {
+            assert_eq!(*p, if i % 64 < 32 { l.base[i] } else { r.base[i] });
+        }
+        // chaîne choisie par pixel (sel de chaînes, nombres constants admis), via variable ou def
+        let pick = "g = grid(uv, 3, 1)\ns = sel(g.i, \"EVEN\", 12, \"\")\ndef t(s) = text(s, at=g.center, fit=g.cell*0.8)\nbase = rgb(t(s))";
+        let a = gray(pick, 96);
+        let b = gray(
+            "base = rgb(text(\"EVEN\", at=vec(1/6, 0.5), fit=vec(0.8/3, 0.8)) + text(\"12\", at=vec(0.5, 0.5), fit=vec(0.8/3, 0.8)))",
+            96,
+        );
+        for (p, q) in a.base.iter().zip(&b.base) {
+            assert!((p[0] - q[0]).abs() < 1e-3);
+        }
+        assert!(a.base.iter().any(|p| p[0] > 0.99));
+        assert!(fails("base = rgb(sel(uv.x, \"a\", \"b\"))").contains("chaîne"));
+        assert!(fails("base = rgb(text(sel(uv.x, \"a\", uv.y)))").contains("constants"));
+        // atan2 : quart de tour
+        let img = gray("base = rgb(atan2(uv.y - 0.5, uv.x - 0.5)/3.14159265)", 64);
+        assert!((px(&img, 0.5, 0.9)[0] - 0.5).abs() < 0.02);
     }
 }
