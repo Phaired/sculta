@@ -1,22 +1,22 @@
-//! Police à traits (une seule ligne par trait, style Hershey) embarquée, dessinée pour text().
+//! Embedded single-stroke font (one line per stroke, Hershey style), drawn for text().
 //!
-//! Unités de police : hauteur de capitale = 12, hauteur d'x = 8, descendantes jusqu'à -4,
-//! y vers le haut, ligne de base y = 0. Chaque glyphe = (caractère, chasse, tracés).
-//! Tracés séparés par `|`, points `x,y` séparés par des espaces :
-//! - préfixe `L` : polyligne à angles vifs ;
-//! - sinon courbe lisse : droite du 1er point au milieu du 1er segment, puis un arc
-//!   (Bézier quadratique) par point intérieur entre les milieux des segments voisins, puis
-//!   droite jusqu'au dernier point ; un point suivi de `!` est un angle vif ;
-//! - suffixe `z` : courbe fermée (tous les points sont des points de contrôle).
+//! Font units: cap height = 12, x-height = 8, descenders down to -4, y up, baseline y = 0.
+//! Each glyph = (character, advance, paths). Paths are separated by `|`, points `x,y` by
+//! spaces:
+//! - prefix `L`: polyline with sharp corners;
+//! - otherwise a smooth curve: a line from the 1st point to the middle of the 1st segment,
+//!   then one arc (quadratic Bezier) per inner point between the midpoints of its neighbour
+//!   segments, then a line to the last point; a point followed by `!` is a sharp corner;
+//! - suffix `z`: closed curve (every point is a control point).
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Hauteur de capitale en unités de police.
+/// Cap height in font units.
 pub const CAP: f32 = 12.0;
-/// Étendue verticale maximale des glyphes (descendantes, accents).
+/// Maximum vertical extent of the glyphs (descenders, accents).
 pub const Y_MIN: f32 = -4.5;
 pub const Y_MAX: f32 = 15.0;
-/// Espace entre deux glyphes (hors épaisseur du trait).
+/// Space between two glyphs (stroke width excluded).
 pub const GAP: f32 = 2.3;
 
 const GLYPHS: &[(char, f32, &str)] = &[
@@ -167,7 +167,7 @@ const GLYPHS: &[(char, f32, &str)] = &[
 const ACUTE: &str = "L 2.2,9.8 4.4,11.9";
 const GRAVE: &str = "L 2,11.9 4.2,9.8";
 const CIRC: &str = "L 1.3,9.8 3.2,11.8 5.1,9.8";
-/// Glyphes accentués : (caractère, base, tracé ajouté).
+/// Accented glyphs: (character, base, added path).
 const ACCENTS: &[(char, char, &str)] = &[
     ('é', 'e', ACUTE),
     ('è', 'e', GRAVE),
@@ -183,7 +183,7 @@ const ACCENTS: &[(char, char, &str)] = &[
     ('È', 'E', "L 2,14.6 4.4,13.2"),
 ];
 
-/// Un segment : origine, direction, 1/|direction|².
+/// A segment: origin, direction, 1/|direction|^2.
 #[derive(Clone, Copy, Debug)]
 pub struct Seg {
     a: [f32; 2],
@@ -193,10 +193,10 @@ pub struct Seg {
 
 #[derive(Clone, Debug, Default)]
 pub struct Glyph {
-    /// Chasse (largeur d'avance hors espacement).
+    /// Advance width (spacing excluded).
     pub w: f32,
     pub segs: Vec<Seg>,
-    /// Boîte englobante des axes de traits : [xmin, ymin, xmax, ymax].
+    /// Bounding box of the stroke axes: [xmin, ymin, xmax, ymax].
     pub bb: [f32; 4],
 }
 
@@ -207,7 +207,7 @@ pub struct Font {
     pub minus: u16,
 }
 
-/// Un glyphe placé : (indice, x de son origine).
+/// A placed glyph: (index, x of its origin).
 pub type Placed = (u16, f32);
 
 fn flatten(path: &str, out: &mut Vec<[f32; 4]>) {
@@ -344,7 +344,7 @@ pub fn font() -> &'static Font {
 }
 
 impl Font {
-    /// Indice du glyphe (caractère inconnu -> `?`).
+    /// Glyph index (unknown character -> `?`).
     pub fn index(&self, ch: char) -> u16 {
         let ch = match ch {
             '’' => '\'',
@@ -355,7 +355,7 @@ impl Font {
         self.map.get(&ch).copied().unwrap_or(self.map[&'?'])
     }
 
-    /// Place les glyphes d'une chaîne ; `gap` = espace entre glyphes. Renvoie la largeur totale.
+    /// Places the glyphs of a string; `gap` = space between glyphs. Returns the total width.
     pub fn layout(&self, s: &str, gap: f32) -> (Vec<Placed>, f32) {
         let mut x = 0.0;
         let mut out = vec![];
@@ -367,7 +367,7 @@ impl Font {
         (out, (x - gap).max(0.0))
     }
 
-    /// Distance de (x, y) au trait le plus proche, bornée par `reach` (renvoie `reach` au-delà).
+    /// Distance from (x, y) to the nearest stroke, capped at `reach`.
     pub fn dist(&self, items: &[Placed], x: f32, y: f32, reach: f32) -> f32 {
         let mut best = reach * reach;
         for &(gi, x0) in items {
@@ -405,10 +405,10 @@ mod tests {
         for ch in
             "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.,-+:/'!()&#°éèà".chars()
         {
-            assert!(f.index(ch) != q, "glyphe manquant : {ch}");
+            assert!(f.index(ch) != q, "missing glyph: {ch}");
             assert!(!f.glyphs[f.index(ch) as usize].segs.is_empty(), "{ch}");
         }
-        // tous les glyphes tiennent dans l'étendue annoncée
+        // every glyph fits in the declared extent
         for g in &f.glyphs {
             assert!(g.bb[1] >= Y_MIN && g.bb[3] <= Y_MAX);
         }
@@ -419,7 +419,7 @@ mod tests {
         let f = font();
         let (items, w) = f.layout("1", GAP);
         assert!((w - 4.0).abs() < 1e-6);
-        // sur la hampe du 1 (x = 3.2)
+        // on the stem of the 1 (x = 3.2)
         assert!(f.dist(&items, 3.2, 6.0, 3.0) < 1e-4);
         assert!((f.dist(&items, 4.2, 6.0, 3.0) - 1.0).abs() < 1e-4);
         assert_eq!(f.dist(&items, 30.0, 6.0, 3.0), 3.0);

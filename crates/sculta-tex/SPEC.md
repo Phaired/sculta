@@ -11,7 +11,7 @@ One .ftex describes ONE material, rendered on CPU to base colour (sRGB), ORM (R=
 - Operators: `+ - * / ^` (power), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
 - Types: `float`, `vec2`, `vec3`. A float combines with a vector per component. Swizzles: `.x .y .z`, `.r .g .b`, `.xy`, `.yx`, `.rgb`…
 - Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases accepted).
-- Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale).
+- Inputs: `uv` (vec2, 0..1 over the image, y down), `pos` (= uv*scale); per-face constants (default 1, `--set face=0`): `face` (0 side, 1 top, 2 bottom), `aspect` (face width/height, not with `tile`).
 - Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p`/`rot`/`fit` of `text`.
 
 ## Outputs (variables to assign)
@@ -36,7 +36,7 @@ Patterns (p in pattern units):
 - `stripes(x, width=0.5, soft=0.05)` → 1 inside the band, 0 outside, period 1.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))`: nx×ny cells in ONE rectangle → `.i` `.j` (-1 outside), `.id` (j*nx+i), `.inside`, `.local`, `.center`, `.cell` (cell size), `.line` (distance to the nearest line, frame included).
 
-Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask 0..1. `s`: `"string"`, string param or number (integer, may vary per pixel). `at`: centre (vec2, may vary per pixel); `size`: cap height; `rot`: degrees counter-clockwise; `align`: -1 left, 1 right; `aspect`: real width/height of the face (or cell); `weight`: stroke/size. `fit=vec(w,h)`: shrinks the text to fit that box centred on `at` (without `size`: fills it). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
+Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask 0..1. `s`: `"string"`, string param or number (integer, may vary per pixel). `at`: centre (vec2, may vary per pixel); `size`: cap height; `rot`: degrees counter-clockwise; `align`: -1 left, 1 right; `aspect`: real width/height of the face (or cell); `weight`: stroke/size. `fit=vec(w,h)`: shrinks the text to fit that box centred on `at` (without `size`: fills it); `fit_ref="00"`: scale as for that string (7 and 36 same size). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
 
 Per-seed variation (resolved once per seed, hence constant): `rand(a,b)` random number, `pick(a,b,c,…)` picks one argument.
 
@@ -70,4 +70,4 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 - Per-instance list: instance k (order of the copies; else `order`: default x then depth then height, `"x"`, `"-y"`, `"xy"` (last axis = major key), `"angle"` = counter-clockwise from +X seen from above) takes element k % len.
 
 ## Errors
-Errors give the line and a fix: `ligne 6: fonction inconnue 'fmb' (voulais-tu 'fbm' ?)`. Check without rendering: `sculta tex f.ftex --check`; render seeds: `sculta tex f.ftex --seeds 1..4 --out dir`.
+Errors give the line and a fix: `line 6: unknown function 'fmb' (did you mean 'fbm'?)`. Check without rendering: `sculta tex f.ftex --check`; render seeds: `sculta tex f.ftex --seeds 1..4 --out dir`.

@@ -234,7 +234,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path, or inline source if it contains `=` (lines split by `;` or `\\n`). tile: length of one tile in script units (units() first).\n\
              - Other kwargs set .ftex params: number/string (\"#rrggbb\", text) = constant; list = per instance ((r,g,b) items = colors): `teinte=[\"#111\",\"#b00\"], label=[0,32,15]`. Not params: r m a faces tag.\n\
              - Instance k (id k+1) takes list[k % len]; ids = order of at=[...] points and array()/radial() copies, row-major when nested. No ids: connected components sorted by order= (\"angle\"|\"x\"|\"-x\"|\"y\"|\"z\"|\"xz\").\n\
-             .ftex (full: `sculta tex --spec`): `size 1024 tile`; `param usure = 0.5 [0..1]`; `param teinte = #c0392b`; `v = expr`; inputs uv pos; outputs base rough metal height; fns rgb mix smoothstep noise fbm voronoi warp bricks stripes rand pick text sel.\n\
+             .ftex (full: `sculta tex --spec`): `size 1024 tile`; `param usure = 0.5 [0..1]`; `param teinte = #c0392b`; `v = expr`; inputs uv pos face aspect; outputs base rough metal height; fns rgb mix smoothstep noise fbm voronoi warp bricks stripes rand pick text sel.\n\
              Ex: `mat(\"oak\", tex=\"size 512 tile; base = rgb(0.5,0.33,0.16)*(0.7+0.6*fbm(pos*vec(2,40)))\", seed=3, tile=0.6)`"
         ),
         other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex)")),

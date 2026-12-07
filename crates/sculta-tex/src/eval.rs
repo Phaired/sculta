@@ -1,8 +1,8 @@
-//! Compilation AST -> arbre typé (types statiques, constantes repliées, périodes de tuilage)
-//! puis évaluation par échantillon.
+//! Compiles the AST to a typed tree (static types, folded constants, tiling periods), then
+//! evaluates it per sample.
 use crate::font;
 use crate::noise::{self, BrkP};
-use crate::parse::{Def, Error, Expr, Op, Program, Value, err, named_color};
+use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
 use std::collections::HashMap;
 
 pub type V = [f32; 8];
@@ -15,7 +15,7 @@ pub enum Ty {
     V3,
     Vor,
     Brk,
-    /// Grille : indice dans `Cx::grids` (taille de case, nombre de cases).
+    /// Grid: index into `Cx::grids` (cell size, cell count).
     Grid(u16),
 }
 impl Ty {
@@ -64,7 +64,7 @@ const BRK_FIELDS: &[(&str, u8, u8)] = &[
     ("local", 3, 2),
     ("cell", 5, 2),
 ];
-/// `.inside` (= i >= 0) et `.cell` (constante) sont dérivés à la compilation.
+/// `.inside` (= i >= 0) and `.cell` (constant) are derived at compile time.
 const GRID_FIELDS: &[(&str, u8, u8)] = &[
     ("i", 0, 1),
     ("j", 1, 1),
@@ -76,7 +76,7 @@ const GRID_FIELDS: &[(&str, u8, u8)] = &[
     ("cell", 0, 2),
 ];
 
-/// Grille `n` cases dans le rectangle d'origine `at`, cases de taille `cell` (unités de p).
+/// Grid of `n` cells in the rectangle of origin `at`, cells of size `cell` (units of p).
 #[derive(Clone, Copy, Debug)]
 pub struct GridP {
     pub at: [f32; 2],
@@ -126,7 +126,7 @@ pub enum NK {
     Ridged,
 }
 
-/// Coordonnée de bruit : q = p * sc, période entière `per` (0 = aucune).
+/// Noise coordinate: q = p * sc, integer period `per` (0 = none).
 #[derive(Debug)]
 pub struct Coord {
     pub p: N,
@@ -158,13 +158,13 @@ pub enum N {
     Stripes(Box<N>, f32, f32),
     Gauss(u32),
     Blur(u16, u8),
-    /// sel(i, a0..an) : indice, choix (nœud, largeur), largeur du résultat.
+    /// sel(i, a0..an): index, choices (node, width), result width.
     Sel(Box<N>, Vec<(N, u8)>, u8),
     Text(Box<TextN>),
 }
 
-/// Texte : chaîne fixe (glyphes déjà placés, largeur), nombre entier évalué par pixel,
-/// ou chaîne choisie par pixel (indice comme sel(), chaînes déjà placées).
+/// Text: fixed string (glyphs already placed, width), integer evaluated per pixel, or
+/// string chosen per pixel (index like sel(), strings already placed).
 #[derive(Debug)]
 pub enum TextSrc {
     Fixed(Vec<font::Placed>, f32),
@@ -175,23 +175,25 @@ pub enum TextSrc {
 #[derive(Debug)]
 pub struct TextN {
     pub src: TextSrc,
-    /// Coordonnée d'évaluation et position du texte (vec2, par pixel).
+    /// Evaluation coordinate and text position (vec2, per pixel).
     pub p: N,
     pub at: N,
-    /// Unités de police par unité de coordonnée (CAP / size) ; 0 = seul `fit` fixe la taille.
+    /// Font units per coordinate unit (CAP / size); 0 = only `fit` sets the size.
     pub k: f32,
     pub cs: [f32; 2],
-    /// Rotation par pixel (degrés) ; sinon `cs`.
+    /// Per-pixel rotation (degrees); otherwise `cs`.
     pub rot: Option<N>,
-    /// Boîte (largeur, hauteur en unités de p) où le texte doit tenir, et largeur du nœud.
+    /// Box (width, height in units of p) the text must fit in, and node width.
     pub fit: Option<(N, u8)>,
+    /// Width of the `fit_ref` string (font units): `fit` scales the wider of it and the text.
+    pub fit_w: f32,
     pub aspect: f32,
-    /// Demi-épaisseur du trait et espacement, en unités de police.
+    /// Stroke half-width and glyph spacing, in font units.
     pub hw: f32,
     pub gap: f32,
     pub align: f32,
     pub slant: f32,
-    /// Taille d'un pixel en unités de p, multipliée par la résolution.
+    /// Size of one pixel in units of p, times the resolution.
     pub px: f32,
 }
 
@@ -218,7 +220,14 @@ pub struct Compiled {
     pub tile: bool,
     pub aa: u32,
     pub bump: f32,
+    /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
+    pub uses_face: bool,
+    pub uses_aspect: bool,
 }
+
+/// Built-in constant inputs, set like params (`--set face=0`, or by the bake per atlas cell):
+/// `face` (0 side, 1 top, 2 bottom) and `aspect` (width/height of the textured face).
+pub const INPUTS: [&str; 2] = ["face", "aspect"];
 
 struct Var {
     slot: u16,
@@ -227,20 +236,20 @@ struct Var {
     k: Option<V>,
 }
 
-/// Valeur chaîne : fixe, ou choisie par pixel (slot de l'indice, choix).
+/// String value: fixed, or chosen per pixel (index slot, choices).
 #[derive(Clone)]
 enum StrV {
     One(String),
     Pick(u16, Vec<String>),
 }
 
-/// Liaison d'un nom local (argument de def, indice de réduction).
+/// Binding of a local name (def argument, reduction index).
 enum Bound {
     V(Var),
     S(StrV),
 }
 
-/// Itérations de réductions développées au total par programme.
+/// Total reduction iterations unrolled per program.
 const MAX_UNROLL: u32 = 4096;
 
 struct Cx {
@@ -250,17 +259,20 @@ struct Cx {
     tile: bool,
     line: usize,
     vars: HashMap<String, Var>,
-    /// Variables chaînes (`param label = "17"`, `s = "EVEN"`), utilisables dans text().
+    /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
     strs: HashMap<String, StrV>,
     nslots: u16,
     blurs: Vec<BlurPass>,
-    /// Instructions compilées (y compris les slots cachés des arguments de def).
+    /// Compiled statements (including the hidden slots of def arguments).
     out: Vec<(u16, N)>,
     defs: HashMap<String, Def>,
-    /// Defs en cours de développement (détection de récursion).
+    /// Defs being expanded (recursion detection).
     stack: Vec<String>,
     unrolled: u32,
     grids: Vec<GridP>,
+    /// Values of [`INPUTS`] and whether each one is read.
+    env: [f32; 2],
+    used: [bool; 2],
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -327,40 +339,57 @@ fn lev(a: &str, b: &str) -> usize {
 fn suggest<'a>(w: &str, cands: impl Iterator<Item = &'a str>) -> String {
     let best = cands.map(|c| (lev(w, c), c)).min();
     match best {
-        Some((d, c)) if d <= 2 => format!(" (voulais-tu '{c}' ?)"),
+        Some((d, c)) if d <= 2 => format!(" (did you mean '{c}'?)"),
         _ => String::new(),
     }
 }
 
 fn konst(n: &N) -> Option<V> {
-    if let N::Const(v) = n { Some(*v) } else { None }
+    if let N::Const(v) = n {
+        Some(*v)
+    } else {
+        None
+    }
 }
 
 fn row(l: &Lin, w: u8, i: usize) -> [f32; 2] {
-    if w == 1 { l[0] } else { l[i.min(2)] }
+    if w == 1 {
+        l[0]
+    } else {
+        l[i.min(2)]
+    }
 }
 
 pub fn compile(p: &Program, seed: u32) -> Result<Compiled, Error> {
     compile_with(p, seed, &[])
 }
 
-/// Compile avec des valeurs de `param` surchargées (`--set nom=val`).
+/// Compiles with overridden `param` values (`--set name=value`).
 pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
-    for (n, _) in set {
-        if !p.params.iter().any(|q| &q.name == n) {
-            let names: Vec<&str> = p.params.iter().map(|q| q.name.as_str()).collect();
-            return err(
-                0,
-                format!(
-                    "param '{n}' : absent du .ftex (params : {})",
-                    if names.is_empty() {
-                        "aucun".to_string()
-                    } else {
-                        names.join(", ")
-                    }
-                ),
-            );
+    let mut env = [1.0f32; 2];
+    for (n, v) in set {
+        if p.params.iter().any(|q| &q.name == n) {
+            continue;
         }
+        if let Some(i) = INPUTS.iter().position(|x| x == n) {
+            env[i] = match Value::Num(0.0).coerce(v) {
+                Ok(Value::Num(x)) if i == 0 || x > 0.0 => x,
+                _ => return err(0, format!("input '{n}' expects a number")),
+            };
+            continue;
+        }
+        let names: Vec<&str> = p.params.iter().map(|q| q.name.as_str()).collect();
+        return err(
+            0,
+            format!(
+                "param '{n}': not in the .ftex (params: {})",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ),
+        );
     }
     let mut cx = Cx {
         seed: noise::hash_u32(seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995),
@@ -377,12 +406,14 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         stack: vec![],
         unrolled: 0,
         grids: vec![],
+        env,
+        used: [false; 2],
     };
     for d in &p.defs {
         if matches!(d.name.as_str(), "uv" | "pos") || FUNCS.contains(&d.name.as_str()) {
             return err(
                 d.line,
-                format!("'{}' est réservé, choisis un autre nom", d.name),
+                format!("'{}' is reserved, pick another name", d.name),
             );
         }
     }
@@ -396,17 +427,17 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         if matches!(s.name.as_str(), "uv" | "pos") || FUNCS.contains(&s.name.as_str()) {
             return err(
                 s.line,
-                format!("'{}' est réservé, choisis un autre nom", s.name),
+                format!("'{}' is reserved, pick another name", s.name),
             );
         }
-        // surcharge d'un param : convertie vers le type déclaré (nombre, couleur ou chaîne)
+        // param override: converted to the declared type (number, colour or string)
         let ov = match p.params.iter().find(|q| q.name == s.name) {
             Some(q) => match set.iter().rev().find(|x| x.0 == s.name) {
                 Some((_, v)) => Some(match q.def.coerce(v) {
                     Ok(Value::Num(x)) => Expr::Num(x),
                     Ok(Value::Color(c)) => Expr::Col(c),
                     Ok(Value::Str(t)) => Expr::Str(t),
-                    Err(e) => return err(0, format!("param {} : {e}", s.name)),
+                    Err(e) => return err(0, format!("param {}: {e}", s.name)),
                 }),
                 None => None,
             },
@@ -416,7 +447,7 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         let slot = cx.nslots;
         cx.nslots += 1;
         if let Some(t) = cx.str_val(e)? {
-            // une chaîne n'occupe pas de slot utile
+            // a string needs no real slot
             cx.vars.remove(&s.name);
             cx.strs.insert(s.name.clone(), t);
             cx.out.push((slot, N::Const(Z)));
@@ -433,21 +464,18 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
             None => Ok(None),
             Some(v) if want_f && v.ty != Ty::F => err(
                 0,
-                format!(
-                    "la sortie '{name}' doit être un float, c'est un {}",
-                    v.ty.name()
-                ),
+                format!("output '{name}' must be a float, it is a {}", v.ty.name()),
             ),
             Some(v) => Ok(Some(v.slot)),
         }
     };
     let base = match cx.vars.get("base") {
-        None => return err(0, "sortie 'base' manquante (ex. base = rgb(0.8,0.7,0.5))"),
+        None => return err(0, "missing output 'base' (e.g. base = rgb(0.8,0.7,0.5))"),
         Some(v) if !matches!(v.ty, Ty::F | Ty::V3) => {
             return err(
                 0,
                 format!(
-                    "'base' doit être rgb (vec3) ou float, c'est un {}",
+                    "'base' must be rgb (vec3) or float, it is a {}",
                     v.ty.name()
                 ),
             );
@@ -467,6 +495,8 @@ pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<C
         tile: p.tile,
         aa: p.aa,
         bump: p.bump,
+        uses_face: cx.used[0],
+        uses_aspect: cx.used[1],
     })
 }
 
@@ -486,7 +516,7 @@ impl Cx {
         let r = self.expr(e)?;
         if !r.1.num() {
             return self.e(format!(
-                "{what} : nombre ou vecteur attendu, reçu {}",
+                "{what}: expected a number or vector, got {}",
                 r.1.name()
             ));
         }
@@ -494,7 +524,7 @@ impl Cx {
     }
 
     fn fold(&self, n: N, ty: Ty, lin: Lin) -> R {
-        // Repli des constantes : si l'arbre ne dépend ni du pixel ni d'un slot, on l'évalue maintenant.
+        // Constant folding: a tree that depends on neither the pixel nor a slot is evaluated now.
         if pure_const(&n) && !matches!(n, N::Const(_)) {
             let mut slots: [V; 0] = [];
             let c = Ctx {
@@ -523,9 +553,9 @@ impl Cx {
                 Ty::V3,
                 LZ,
             )),
-            Expr::Str(_) => self.e("une chaîne ne s'utilise que comme 1er argument de text()"),
+            Expr::Str(_) => self.e("a string is only valid as the 1st argument of text()"),
             Expr::Range(..) => {
-                self.e("a..b ne s'utilise que dans sum/prod/min/max(i, a..b, expression)")
+                self.e("a..b is only valid in sum/prod/min/max(i, a..b, expression)")
             }
             Expr::Var(n) => match n.as_str() {
                 "uv" => Ok((N::Uv, Ty::V2, [[1.0, 0.0], [0.0, 1.0], [0.0; 2]])),
@@ -540,8 +570,15 @@ impl Cx {
                         None => Ok((N::Slot(v.slot), v.ty, v.lin)),
                     },
                     None if self.strs.contains_key(n) => self.e(format!(
-                        "'{n}' est une chaîne : elle ne s'utilise que dans text({n}, ...)"
+                        "'{n}' is a string: it is only valid in text({n}, ...)"
                     )),
+                    None if INPUTS.contains(&n.as_str()) => {
+                        let i = (n == "aspect") as usize;
+                        self.used[i] = true;
+                        let mut c = Z;
+                        c[0] = self.env[i];
+                        Ok((N::Const(c), Ty::F, LZ))
+                    }
                     None if named_color(n).is_some() => {
                         let c = named_color(n).unwrap();
                         Ok((
@@ -554,11 +591,11 @@ impl Cx {
                         let mut names: Vec<&str> = self.vars.keys().map(|s| s.as_str()).collect();
                         names.extend(["uv", "pos"]);
                         let hint = if FUNCS.contains(&n.as_str()) {
-                            format!(" ({n} est une fonction : écris {n}(...))")
+                            format!(" ({n} is a function: write {n}(...))")
                         } else {
                             suggest(n, names.into_iter())
                         };
-                        self.e(format!("variable inconnue '{n}'{hint}"))
+                        self.e(format!("unknown variable '{n}'{hint}"))
                     }
                 },
             },
@@ -583,8 +620,8 @@ impl Cx {
                     Op::Le => F2::Le,
                     Op::Ge => F2::Ge,
                 };
-                let ra = self.num(a, "opérateur")?;
-                let rb = self.num(b, "opérateur")?;
+                let ra = self.num(a, "operator")?;
+                let rb = self.num(b, "operator")?;
                 self.bin(f, ra, rb)
             }
             Expr::Field(a, f) => {
@@ -612,14 +649,14 @@ impl Cx {
                     let Some(&(_, off, w)) = fs.iter().find(|x| x.0 == f) else {
                         let list: Vec<&str> = fs.iter().map(|x| x.0).collect();
                         return self.e(format!(
-                            "champ '{f}' inconnu pour {} (champs : {})",
+                            "unknown field '{f}' for {} (fields: {})",
                             t.name(),
                             list.join(", ")
                         ));
                     };
                     let idx = [off, off + 1, off + 2];
                     let nt = Ty::from_w(w);
-                    // `.local` : la 3e ligne garde l'échelle (d local / d uv) pour l'anti-crénelage de text()
+                    // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Brk | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
                         (_, "cell") => cell_lin(&l),
@@ -629,7 +666,7 @@ impl Cx {
                 }
                 let w = t.w();
                 if f.len() > 3 {
-                    return self.e(format!("swizzle '.{f}' trop long (max 3 composantes)"));
+                    return self.e(format!("swizzle '.{f}' too long (3 components max)"));
                 }
                 let mut idx = [0u8; 3];
                 let mut nl = LZ;
@@ -639,14 +676,11 @@ impl Cx {
                         'y' | 'g' => 1,
                         'z' | 'b' => 2,
                         _ => {
-                            return self.e(format!("composante '.{ch}' invalide (x y z ou r g b)"));
+                            return self.e(format!("invalid component '.{ch}' (x y z or r g b)"));
                         }
                     };
                     if k >= w {
-                        return self.e(format!(
-                            "'.{f}' : un {} n'a pas de composante '{ch}'",
-                            t.name()
-                        ));
+                        return self.e(format!("'.{f}': a {} has no component '{ch}'", t.name()));
                     }
                     idx[i] = k;
                     nl[i] = row(&l, w, k as usize);
@@ -662,7 +696,7 @@ impl Cx {
         let (wa, wb) = (ta.w(), tb.w());
         if wa != wb && wa != 1 && wb != 1 {
             return self.e(format!(
-                "types incompatibles : {} et {}",
+                "incompatible types: {} and {}",
                 ta.name(),
                 tb.name()
             ));
@@ -690,7 +724,7 @@ impl Cx {
             };
         }
         if w == 2 {
-            // échelle indicative (voir `.local`) : suit + - et * / par une constante
+            // indicative scale (see `.local`): follows + - and * / by a constant
             let (ha, hb) = (
                 if wa == 2 { la[2] } else { [0.0; 2] },
                 if wb == 2 { lb[2] } else { [0.0; 2] },
@@ -721,7 +755,7 @@ impl Cx {
     fn coord(&self, p: N, t: Ty, l: &Lin, fname: &str) -> Result<Coord, Error> {
         if !matches!(t, Ty::F | Ty::V2) {
             return self.e(format!(
-                "{fname} attend une coordonnée float ou vec2, reçu {}",
+                "{fname} expects a float or vec2 coordinate, got {}",
                 t.name()
             ));
         }
@@ -748,8 +782,8 @@ impl Cx {
         })
     }
 
-    /// Paramètres nommés constants. `spec` = (nom, défaut). Les positionnels après les
-    /// `skip` premiers remplissent les paramètres dans l'ordre.
+    /// Constant named parameters. `spec` = (name, default). Positional arguments after the
+    /// first `skip` fill the parameters in order.
     fn params(
         &mut self,
         fname: &str,
@@ -761,7 +795,7 @@ impl Cx {
         let mut out: Vec<f32> = spec.iter().map(|s| s.1).collect();
         if pos.len() > skip + spec.len() {
             return self.e(format!(
-                "{fname} : trop d'arguments ({} max)",
+                "{fname}: too many arguments ({} max)",
                 skip + spec.len()
             ));
         }
@@ -773,7 +807,7 @@ impl Cx {
                     Ok(())
                 }
                 _ => cx.e(format!(
-                    "{fname} : '{}' doit être une constante (nombre, rand(), pick())",
+                    "{fname}: '{}' must be a constant (number, rand(), pick())",
                     spec[i].0
                 )),
             }
@@ -785,7 +819,7 @@ impl Cx {
             let Some(i) = spec.iter().position(|s| s.0 == n) else {
                 let list: Vec<&str> = spec.iter().map(|s| s.0).collect();
                 return self.e(format!(
-                    "{fname} : argument '{n}' inconnu (possibles : {})",
+                    "{fname}: unknown argument '{n}' (valid: {})",
                     list.join(", ")
                 ));
             };
@@ -799,10 +833,10 @@ impl Cx {
             let n = if lo == hi {
                 format!("{lo}")
             } else {
-                format!("{lo} à {hi}")
+                format!("{lo} to {hi}")
             };
             return self.e(format!(
-                "{fname} attend {n} argument(s), reçu {}",
+                "{fname} expects {n} argument(s), got {}",
                 pos.len()
             ));
         }
@@ -812,7 +846,7 @@ impl Cx {
     fn call(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
         let simple = |cx: &Cx| -> Result<(), Error> {
             if let Some((n, _)) = named.first() {
-                return cx.e(format!("{name} n'a pas d'argument nommé '{n}'"));
+                return cx.e(format!("{name} has no named argument '{n}'"));
             }
             Ok(())
         };
@@ -822,9 +856,7 @@ impl Cx {
                 if name == "rgb" && pos.len() == 1 {
                     let (a, t, l) = self.num(&pos[0], "rgb")?;
                     if t != Ty::F {
-                        return self.e(
-                            "rgb(x) attend un float (gris) ; pour un vec3 utilise-le directement",
-                        );
+                        return self.e("rgb(x) expects a float (grey); use a vec3 directly");
                     }
                     return self.fold(
                         N::Swz(Box::new(a), [0, 0, 0], 3),
@@ -852,12 +884,12 @@ impl Cx {
                 };
                 if !ok {
                     return self.e(format!(
-                        "{name}(...) : {} composantes au total, attendu {}",
+                        "{name}(...): {} components in total, expected {}",
                         w,
                         if name == "rgb" {
-                            "3 (ou 1 pour un gris)"
+                            "3 (or 1 for a grey)"
                         } else {
-                            "2 ou 3"
+                            "2 or 3"
                         }
                     ));
                 }
@@ -885,7 +917,7 @@ impl Cx {
                 self.reduce(name, pos)
             }
             "sum" | "prod" => self.e(format!(
-                "{name}(i, a..b, expression) : attend un indice, un intervalle et une expression"
+                "{name}(i, a..b, expression): expects an index, a range and an expression"
             )),
             "min" | "max" if pos.len() > 2 => {
                 simple(self)?;
@@ -943,7 +975,7 @@ impl Cx {
                         let i = match n.as_str() {
                             "lo" => 1,
                             "hi" => 2,
-                            _ => return self.e(format!("clamp : argument '{n}' inconnu (lo, hi)")),
+                            _ => return self.e(format!("clamp: unknown argument '{n}' (lo, hi)")),
                         };
                         args[i] = self.num(e, name)?;
                     }
@@ -958,10 +990,7 @@ impl Cx {
                 let w = *ws.iter().max().unwrap();
                 if ws.iter().any(|&x| x != 1 && x != w) {
                     let names: Vec<&str> = args.iter().map(|a| a.1.name()).collect();
-                    return self.e(format!(
-                        "{name} : types incompatibles ({})",
-                        names.join(", ")
-                    ));
+                    return self.e(format!("{name}: incompatible types ({})", names.join(", ")));
                 }
                 let mut nl = LZ;
                 if let (F3::Mix, Some(t)) = (f, konst(&args[2].0)) {
@@ -981,7 +1010,7 @@ impl Cx {
                 let (a, t, _) = self.num(&pos[0], name)?;
                 if name == "lum" {
                     if t != Ty::V3 {
-                        return self.e("lum attend une couleur rgb");
+                        return self.e("lum expects an rgb colour");
                     }
                     return self.fold(N::Lum(Box::new(a)), Ty::F, LZ);
                 }
@@ -994,7 +1023,7 @@ impl Cx {
                 let (b, tb, _) = self.num(&pos[1], name)?;
                 if ta != tb {
                     return self.e(format!(
-                        "dot : types différents ({}, {})",
+                        "dot: different types ({}, {})",
                         ta.name(),
                         tb.name()
                     ));
@@ -1063,14 +1092,11 @@ impl Cx {
                 )?;
                 let (p, t, l) = self.expr(&pos[0])?;
                 if t != Ty::V2 {
-                    return self.e(format!(
-                        "warp attend une coordonnée vec2, reçu {}",
-                        t.name()
-                    ));
+                    return self.e(format!("warp expects a vec2 coordinate, got {}", t.name()));
                 }
                 let c = self.coord(p, t, &l, name)?;
                 let s = self.next_seed(pr[3] as u32);
-                // freq entière pour rester périodique
+                // integer freq to stay periodic
                 let fq = if self.tile {
                     pr[2].round().max(1.0)
                 } else {
@@ -1109,7 +1135,7 @@ impl Cx {
                 let (p, t, l) = self.expr(&pos[0])?;
                 if t != Ty::V2 {
                     return self.e(format!(
-                        "{name} attend une coordonnée vec2, reçu {}",
+                        "{name} expects a vec2 coordinate, got {}",
                         t.name()
                     ));
                 }
@@ -1136,7 +1162,7 @@ impl Cx {
                     c.sc = [1.0, 1.0];
                 }
                 c.per = per;
-                // échelle de `.local` par rapport à uv (3e ligne, lue par text())
+                // scale of `.local` relative to uv (3rd row, read by text())
                 let mut l = l;
                 l[2] = [l[0][0].abs() * c.sc[0] / w, l[1][1].abs() * c.sc[1] / h];
                 let s = self.next_seed(pr[6] as u32);
@@ -1165,17 +1191,18 @@ impl Cx {
                     let v = match (konst(&a), t) {
                         (Some(k), Ty::V2) => [k[0], k[1]],
                         (Some(k), Ty::F) if n == "size" => [k[0], k[0]],
-                        _ => return self.e(format!("grid : '{n}' doit être un vec2 constant")),
+                        _ => return self.e(format!("grid: '{n}' must be a constant vec2")),
                     };
-                    if n == "at" { at = v } else { size = v }
+                    if n == "at" {
+                        at = v
+                    } else {
+                        size = v
+                    }
                 }
                 let pr = self.params(name, pos, 1, &consts, &[("nx", 1.0), ("ny", 1.0)])?;
                 let (p, t, mut l) = self.expr(&pos[0])?;
                 if t != Ty::V2 {
-                    return self.e(format!(
-                        "grid attend une coordonnée vec2, reçu {}",
-                        t.name()
-                    ));
+                    return self.e(format!("grid expects a vec2 coordinate, got {}", t.name()));
                 }
                 let n = [
                     pr[0].round().clamp(1.0, 4096.0),
@@ -1187,7 +1214,7 @@ impl Cx {
                 ];
                 let g = GridP { at, cell, n };
                 self.grids.push(g);
-                // échelle de `.local` par rapport à uv (3e ligne, lue par text())
+                // scale of `.local` relative to uv (3rd row, read by text())
                 l[2] = [l[0][0].abs() / cell[0], l[1][1].abs() / cell[1]];
                 Ok((
                     N::Grid(Box::new(p), g),
@@ -1200,7 +1227,7 @@ impl Cx {
                 let pr = self.params(name, pos, 1, named, &[("width", 0.5), ("soft", 0.05)])?;
                 let (a, t, _) = self.num(&pos[0], name)?;
                 if t != Ty::F {
-                    return self.e("stripes attend un float (ex. stripes(pos.x*8))");
+                    return self.e("stripes expects a float (e.g. stripes(pos.x*8))");
                 }
                 self.fold(N::Stripes(Box::new(a), pr[0], pr[1]), Ty::F, LZ)
             }
@@ -1227,22 +1254,18 @@ impl Cx {
             "sel" => {
                 simple(self)?;
                 if pos.len() < 2 {
-                    return self.e("sel(i, a0, a1, ...) attend un indice et au moins un choix");
+                    return self.e("sel(i, a0, a1, ...) expects an index and at least one choice");
                 }
                 let (i, ti, _) = self.num(&pos[0], name)?;
                 if ti != Ty::F {
-                    return self.e(format!(
-                        "sel : l'indice doit être un float, reçu {}",
-                        ti.name()
-                    ));
+                    return self.e(format!("sel: the index must be a float, got {}", ti.name()));
                 }
                 let mut opts = vec![];
                 let mut w = 1u8;
                 for e in &pos[1..] {
                     let (a, t, _) = self.num(e, name)?;
                     if t.w() != 1 && w != 1 && t.w() != w {
-                        return self
-                            .e("sel : les choix doivent avoir le même type (ou être des floats)");
+                        return self.e("sel: choices must have the same type (or be floats)");
                     }
                     w = w.max(t.w());
                     opts.push((a, t.w()));
@@ -1261,11 +1284,11 @@ impl Cx {
             "pick" => {
                 simple(self)?;
                 if pos.is_empty() {
-                    return self.e("pick attend au moins un argument");
+                    return self.e("pick expects at least one argument");
                 }
                 let s = self.next_seed(0);
                 let i = ((noise::u01(s) * pos.len() as f32) as usize).min(pos.len() - 1);
-                // on compile tous les choix pour garder une suite de graines stable
+                // every choice is compiled to keep the seed sequence stable
                 let mut chosen = None;
                 for (j, e) in pos.iter().enumerate() {
                     let r = self.expr(e)?;
@@ -1284,7 +1307,7 @@ impl Cx {
                     .copied()
                     .chain(self.defs.keys().map(|s| s.as_str()));
                 let hint = suggest(name, cands);
-                self.e(format!("fonction inconnue '{name}'{hint}"))
+                self.e(format!("unknown function '{name}'{hint}"))
             }
         }
     }
@@ -1303,13 +1326,13 @@ fn int_text(v: f32) -> String {
 }
 
 impl Cx {
-    /// Range une valeur par pixel dans un slot caché (évaluée une fois, relue ensuite).
+    /// Stores a per-pixel value in a hidden slot (evaluated once, read afterwards).
     fn let_slot(&mut self, n: N) -> Result<u16, Error> {
         if let N::Slot(s) = n {
             return Ok(s);
         }
         if self.nslots >= 60000 {
-            return self.e("programme trop gros après développement (trop de slots)");
+            return self.e("program too large after expansion (too many slots)");
         }
         let slot = self.nslots;
         self.nslots += 1;
@@ -1326,8 +1349,8 @@ impl Cx {
         }
     }
 
-    /// Expression chaîne : littéral, variable chaîne, ou `sel(i, "a", "b", …)` (indice
-    /// constant : choisi maintenant ; sinon choisi par pixel dans text()).
+    /// String expression: literal, string variable, or `sel(i, "a", "b", ...)` (constant
+    /// index: chosen now; otherwise chosen per pixel in text()).
     fn str_val(&mut self, e: &Expr) -> Result<Option<StrV>, Error> {
         match e {
             Expr::Str(s) => Ok(Some(StrV::One(s.clone()))),
@@ -1338,7 +1361,7 @@ impl Cx {
                     match self.str_val(a)? {
                         Some(StrV::One(s)) => opts.push(s),
                         Some(StrV::Pick(..)) => {
-                            return self.e("sel : un choix ne peut pas être une chaîne par pixel");
+                            return self.e("sel: a choice cannot be a per-pixel string");
                         }
                         None => {
                             let (n, t, _) = self.expr(a)?;
@@ -1346,7 +1369,7 @@ impl Cx {
                                 (Some(k), Ty::F) => opts.push(int_text(k[0])),
                                 _ => {
                                     return self.e(
-                                        "sel : avec des chaînes, les autres choix sont des chaînes ou des nombres constants",
+                                        "sel: with strings, the other choices must be strings or numeric constants",
                                     );
                                 }
                             }
@@ -1355,10 +1378,7 @@ impl Cx {
                 }
                 let (i, ti, _) = self.num(&pos[0], "sel")?;
                 if ti != Ty::F {
-                    return self.e(format!(
-                        "sel : l'indice doit être un float, reçu {}",
-                        ti.name()
-                    ));
+                    return self.e(format!("sel: the index must be a float, got {}", ti.name()));
                 }
                 if let Some(k) = konst(&i) {
                     let k = sel_idx(k[0], opts.len());
@@ -1394,7 +1414,7 @@ impl Cx {
         }
     }
 
-    /// Argument de def, compilé une seule fois : constante, chaîne, ou slot caché.
+    /// Def argument, compiled once: constant, string, or hidden slot.
     fn arg(&mut self, e: &Expr) -> Result<Bound, Error> {
         if let Some(s) = self.str_val(e)? {
             return Ok(Bound::S(s));
@@ -1405,15 +1425,15 @@ impl Cx {
         Ok(Bound::V(Var { slot, ty, lin, k }))
     }
 
-    /// Appel d'une fonction utilisateur : arguments liés, puis corps compilé sur place.
+    /// Call of a user function: arguments bound, then the body compiled in place.
     fn call_def(&mut self, d: &Def, pos: &[Expr], named: &[(String, Expr)]) -> R {
         let name = &d.name;
         if self.stack.iter().any(|n| n == name) {
-            return self.e(format!("def {name} : récursion interdite"));
+            return self.e(format!("def {name}: recursion is not allowed"));
         }
         if pos.len() > d.params.len() {
             return self.e(format!(
-                "{name}() : trop d'arguments ({} max)",
+                "{name}(): too many arguments ({} max)",
                 d.params.len()
             ));
         }
@@ -1425,12 +1445,12 @@ impl Cx {
             let Some(i) = d.params.iter().position(|q| &q.0 == n) else {
                 let list: Vec<&str> = d.params.iter().map(|q| q.0.as_str()).collect();
                 return self.e(format!(
-                    "{name}() : argument '{n}' inconnu (possibles : {})",
+                    "{name}(): unknown argument '{n}' (valid: {})",
                     list.join(", ")
                 ));
             };
             if vals[i].is_some() {
-                return self.e(format!("{name}() : argument '{n}' donné deux fois"));
+                return self.e(format!("{name}(): argument '{n}' given twice"));
             }
             vals[i] = Some(self.arg(e)?);
         }
@@ -1438,12 +1458,12 @@ impl Cx {
         self.stack.push(name.clone());
         let mut saved = vec![];
         let mut r: Result<(), Error> = Ok(());
-        // les défauts sont évalués après liaison des paramètres précédents
+        // defaults are evaluated after the previous parameters are bound
         for ((pn, dflt), v) in d.params.iter().zip(vals) {
             let b = match (v, dflt) {
                 (Some(b), _) => Ok(b),
                 (None, Some(e)) => self.arg(e),
-                (None, None) => self.e(format!("{name}() : argument '{pn}' manquant")),
+                (None, None) => self.e(format!("{name}(): missing argument '{pn}'")),
             };
             match b {
                 Ok(b) => saved.push((pn, self.bind(pn, b))),
@@ -1464,39 +1484,37 @@ impl Cx {
         }
         r.map_err(|mut e| {
             if e.line == d.line && d.line != line {
-                e.msg = format!("{} (dans {name}(), appelée ligne {line})", e.msg);
+                e.msg = format!("{} (in {name}(), called at line {line})", e.msg);
             }
             e
         })
     }
 
-    /// sum/prod/min/max(i, a..b, expr) : développé à la compilation, i constant par tour.
+    /// sum/prod/min/max(i, a..b, expr): unrolled at compile time, i constant per iteration.
     fn reduce(&mut self, name: &str, pos: &[Expr]) -> R {
         let (Expr::Var(v), Expr::Range(a, b)) = (&pos[0], &pos[1]) else {
             return self.e(format!(
-                "{name}(i, a..b, expression) : le 1er argument est le nom de l'indice"
+                "{name}(i, a..b, expression): the 1st argument is the index name"
             ));
         };
         if matches!(v.as_str(), "uv" | "pos") {
-            return self.e(format!("'{v}' est réservé, choisis un autre nom d'indice"));
+            return self.e(format!("'{v}' is reserved, pick another index name"));
         }
         let bound = |cx: &mut Cx, e: &Expr| -> Result<i64, Error> {
             let (n, t, _) = cx.expr(e)?;
             match (konst(&n), t) {
                 (Some(k), Ty::F) if k[0].is_finite() => Ok(k[0].round() as i64),
-                _ => cx.e(format!(
-                    "{name} : les bornes a..b doivent être des constantes"
-                )),
+                _ => cx.e(format!("{name}: the bounds a..b must be constants")),
             }
         };
         let (lo, hi) = (bound(self, a)?, bound(self, b)?);
         if hi <= lo {
-            return self.e(format!("{name} : intervalle {lo}..{hi} vide (b exclu)"));
+            return self.e(format!("{name}: empty range {lo}..{hi} (b excluded)"));
         }
         self.unrolled = self.unrolled.saturating_add((hi - lo).min(1 << 20) as u32);
         if hi - lo > 256 || self.unrolled > MAX_UNROLL {
             return self.e(format!(
-                "{name} : trop d'itérations (256 max par réduction, {MAX_UNROLL} au total)"
+                "{name}: too many iterations (256 max per reduction, {MAX_UNROLL} in total)"
             ));
         }
         let f = match name {
@@ -1533,20 +1551,37 @@ impl Cx {
 }
 
 impl Cx {
-    /// text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, font=0, p=uv)
+    /// text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, font=0, p=uv,
+    /// fit=vec(w,h), fit_ref="00")
     fn text(&mut self, pos: &[Expr], named: &[(String, Expr)]) -> R {
         self.argc("text", pos, 1, 1)?;
         let mut consts = vec![];
         let (mut p, mut at) = (None, None);
         let (mut fit, mut rot, mut rot_k) = (None, None, 0.0f32);
+        let mut fit_ref = None;
         for (n, e) in named {
             match n.as_str() {
+                "fit_ref" => {
+                    fit_ref = Some(match self.str_val(e)? {
+                        Some(StrV::One(s)) => s,
+                        Some(StrV::Pick(..)) => {
+                            return self.e("text: 'fit_ref' must be a constant string");
+                        }
+                        None => {
+                            let (a, t, _) = self.num(e, "text")?;
+                            match (konst(&a), t) {
+                                (Some(k), Ty::F) => int_text(k[0]),
+                                _ => return self.e("text: 'fit_ref' must be a constant string"),
+                            }
+                        }
+                    });
+                }
                 "fit" | "rot" => {
                     let (a, t, _) = self.num(e, "text")?;
                     if t == Ty::V3 || (n == "rot" && t != Ty::F) {
                         return self.e(format!(
-                            "text : '{n}' doit être un {}, reçu {}",
-                            if n == "rot" { "float" } else { "vec2 ou float" },
+                            "text: '{n}' must be a {}, got {}",
+                            if n == "rot" { "float" } else { "vec2 or float" },
                             t.name()
                         ));
                     }
@@ -1559,8 +1594,7 @@ impl Cx {
                 "p" | "at" => {
                     let (a, t, l) = self.num(e, "text")?;
                     if t != Ty::V2 {
-                        return self
-                            .e(format!("text : '{n}' doit être un vec2, reçu {}", t.name()));
+                        return self.e(format!("text: '{n}' must be a vec2, got {}", t.name()));
                     }
                     if n == "p" {
                         p = Some((a, l))
@@ -1602,7 +1636,7 @@ impl Cx {
                 let (n, t, _) = self.num(e, "text")?;
                 if t != Ty::F {
                     return self.e(format!(
-                        "text : le 1er argument est une chaîne ou un nombre, reçu {}",
+                        "text: the 1st argument is a string or a number, got {}",
                         t.name()
                     ));
                 }
@@ -1619,8 +1653,8 @@ impl Cx {
             N::Const(c)
         };
         let (p, lp) = p.unwrap_or((N::Uv, [[1.0, 0.0], [0.0, 1.0], [0.0; 2]]));
-        // empreinte d'un pixel dans l'espace de `p` : dérivée connue (uv, pos*k), sinon
-        // échelle de `.local`, sinon on suppose p = uv
+        // footprint of a pixel in the space of `p`: known derivative (uv, pos*k), else the
+        // scale of `.local`, else assume p = uv
         let mut foot = [lp[0][0].hypot(lp[0][1]), lp[1][0].hypot(lp[1][1])];
         if foot[0] <= 0.0 || foot[1] <= 0.0 {
             foot = lp[2];
@@ -1628,7 +1662,7 @@ impl Cx {
         if foot[0] <= 0.0 || foot[1] <= 0.0 {
             foot = [1.0, 1.0];
         }
-        // avec `fit` et sans `size`, seule la boîte fixe la taille
+        // with `fit` and no `size`, only the box sets the size
         let k = if fit.is_some() && !consts.iter().any(|c| c.0 == "size") {
             0.0
         } else {
@@ -1645,6 +1679,7 @@ impl Cx {
                 cs: [r.cos(), r.sin()],
                 rot,
                 fit,
+                fit_w: fit_ref.map_or(0.0, |s| f.layout(&s, gap).1),
                 aspect,
                 hw: 0.5 * weight * font::CAP,
                 gap,
@@ -1689,7 +1724,7 @@ fn pure_const(n: &N) -> bool {
     }
 }
 
-// ---------------------------------------------------------------- évaluation
+// ---------------------------------------------------------------- evaluation
 
 pub struct Buf {
     pub res: usize,
@@ -1936,8 +1971,8 @@ pub fn ev(n: &N, x: &Ctx) -> V {
                 );
                 [i, j, j * g.n[0] + i, lx, ly, line, cx, cy]
             } else {
-                // dehors : distance au rectangle (le cadre garde toute son épaisseur),
-                // `.local` et `.center` très loin pour qu'un text() n'y dessine rien
+                // outside: distance to the rectangle (the frame keeps its full thickness),
+                // `.local` and `.center` far away so that a text() draws nothing there
                 let dx = (-u).max(u - g.n[0]).max(0.0) * g.cell[0];
                 let dy = (-v).max(v - g.n[1]).max(0.0) * g.cell[1];
                 [-1.0, -1.0, -1.0, -9.0, -9.0, dx.hypot(dy), 1e9, 1e9]
@@ -1985,7 +2020,7 @@ pub fn ev(n: &N, x: &Ctx) -> V {
     }
 }
 
-/// Masque 0..1 d'un texte : distance au trait le plus proche, lissée sur ~1 pixel.
+/// 0..1 mask of a text: distance to the nearest stroke, smoothed over ~1 pixel.
 fn text_mask(t: &TextN, x: &Ctx) -> f32 {
     let f = font::font();
     let mut num = [(0u16, 0.0f32); 9];
@@ -1996,7 +2031,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
             (&o.0, o.1)
         }
         TextSrc::Num(n) => {
-            // entier arrondi, chiffres placés sur la pile
+            // rounded integer, digits placed on the stack
             let v = ev(n, x)[0];
             if !v.is_finite() {
                 return 0.0;
@@ -2038,10 +2073,10 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
     };
     let mut k = t.k;
     if let Some((fit, fw)) = &t.fit {
-        // boîte englobante du texte tourné (traits compris) ramenée dans la boîte `fit`
+        // bounding box of the rotated text (strokes included) scaled into the `fit` box
         let v = ev(fit, x);
         let (bw, bh) = (v[0].abs() * t.aspect, bc(&v, *fw, 1).abs());
-        let (tw, th) = (w + 2.0 * t.hw, font::CAP + 2.0 * t.hw);
+        let (tw, th) = (w.max(t.fit_w) + 2.0 * t.hw, font::CAP + 2.0 * t.hw);
         let (c, s) = (cs[0].abs(), cs[1].abs());
         let kf = ((tw * c + th * s) / bw).max((tw * s + th * c) / bh);
         if !kf.is_finite() {
@@ -2050,7 +2085,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
         k = k.max(kf);
     }
     let (p, a) = (ev(&t.p, x), ev(&t.at, x));
-    // repère du texte : aspect, puis rotation inverse, y vers le haut, unités de police
+    // text frame: aspect, then inverse rotation, y up, font units
     let (dx, dy) = ((p[0] - a[0]) * t.aspect, a[1] - p[1]);
     let gy = (cs[0] * dy - cs[1] * dx) * k + 0.5 * font::CAP;
     let px = k * t.px / x.res as f32;
@@ -2069,7 +2104,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use crate::parse::{Value, parse};
+    use crate::parse::{parse, Value};
     use crate::{build, compile_with, render};
 
     fn px(img: &crate::output::Images, u: f32, v: f32) -> [f32; 3] {
@@ -2079,12 +2114,12 @@ mod tests {
 
     #[test]
     fn eval_hex_named_colors() {
-        // hex = octet/255, sans gamma, comme rgb()
+        // hex = byte/255, no gamma, like rgb()
         let img = render(&build("base = #808080", 1).unwrap(), 16, 1);
         assert!((px(&img, 0.5, 0.5)[0] * 255.0 - 128.0).abs() < 1e-3);
         let img = render(&build("base = mix(#000, rouge, 1)", 1).unwrap(), 16, 1);
         assert!(px(&img, 0.5, 0.5)[0] > 0.7 && px(&img, 0.5, 0.5)[1] < 0.1);
-        // une variable du même nom l'emporte sur la couleur nommée
+        // a variable of the same name wins over the named colour
         let img = render(&build("blanc = 0.25\nbase = rgb(blanc)", 1).unwrap(), 16, 1);
         assert!((px(&img, 0.5, 0.5)[0] - 0.25).abs() < 1e-6);
     }
@@ -2104,11 +2139,11 @@ mod tests {
         let e = compile_with(&p, 1, &[("t".to_string(), s("pomme"))])
             .err()
             .unwrap();
-        assert!(e.msg.contains("couleur attendue"), "{e}");
+        assert!(e.msg.contains("expected a colour"), "{e}");
         assert!(compile_with(&p, 1, &[("x".to_string(), s("1"))]).is_err());
-        // une chaîne hors de text() est refusée avec un message clair
+        // a string outside text() is rejected with a clear message
         let e = build("param l = \"8\"\nbase = rgb(l)", 1).err().unwrap();
-        assert!(e.msg.contains("chaîne"), "{e}");
+        assert!(e.msg.contains("is a string"), "{e}");
     }
 
     #[test]
@@ -2118,7 +2153,7 @@ mod tests {
         assert_eq!(px(&img, 0.1, 0.5), [1.0, 0.0, 0.0]);
         assert_eq!(px(&img, 0.5, 0.5), [0.0, 1.0, 0.0]);
         assert_eq!(px(&img, 0.9, 0.5), [0.0, 0.0, 1.0]);
-        // indice hors bornes : ramené à 0..n ; float diffusé en couleur
+        // out-of-range index: clamped to 0..n; float broadcast to a colour
         let img = render(&build("base = sel(7, #ff0000, 0.25)", 1).unwrap(), 8, 1);
         assert_eq!(px(&img, 0.5, 0.5), [0.25; 3]);
         let img = render(&build("base = sel(-2, 0.75, 0.25)", 1).unwrap(), 8, 1);
@@ -2133,7 +2168,7 @@ mod tests {
 
     #[test]
     fn eval_text_mask() {
-        // « 1 » centré : hampe à x = 3.2 sur une chasse de 4, cap = 0.6 uv
+        // centred "1": stem at x = 3.2 on an advance of 4, cap = 0.6 uv
         let c = build("base = rgb(text(\"1\", size=0.6))", 1).unwrap();
         let img = render(&c, 128, 1);
         let stem = 0.5 + (3.2 - 2.0) / 12.0 * 0.6;
@@ -2142,14 +2177,14 @@ mod tests {
         assert_eq!(px(&img, 0.9, 0.5)[0], 0.0);
         assert_eq!(px(&img, 0.5, 0.05)[0], 0.0);
         assert_eq!(px(&img, stem + 0.1, 0.5)[0], 0.0);
-        // param chaîne et nombre constant donnent le même masque que la chaîne littérale
+        // string param and constant number give the same mask as the literal string
         let a = render(
             &build("param l = \"17\"\nbase = rgb(text(l, size=0.4))", 1).unwrap(),
             64,
             1,
         );
         let b = render(&build("base = rgb(text(17, size=0.4))", 1).unwrap(), 64, 1);
-        // nombre par pixel (non constant) : même rendu
+        // per-pixel (non-constant) number: same render
         let d = render(
             &build("base = rgb(text(17 + floor(uv.x), size=0.4))", 1).unwrap(),
             64,
@@ -2158,7 +2193,7 @@ mod tests {
         assert_eq!(a.base, b.base);
         assert_eq!(a.base, d.base);
         assert!(a.base.iter().any(|p| p[0] > 0.99));
-        // rot=90 : le texte est tourné, l'image change mais garde la même quantité d'encre
+        // rot=90: the text is rotated, the image changes but keeps the same amount of ink
         let r = render(
             &build("base = rgb(text(17, size=0.4, rot=90))", 1).unwrap(),
             64,
@@ -2170,7 +2205,7 @@ mod tests {
 
     #[test]
     fn eval_text_in_tiles() {
-        // numérotation des cases d'une grille 3x2 : chaque case porte de l'encre, pas le joint
+        // numbering the cells of a 3x2 grid: every cell carries ink, the joint does not
         let c = build(
             "t = tiles(uv*vec(3,2), mortar=0)\nbase = rgb(text(t.cell.x + 3*t.cell.y + 1, p=t.local, size=0.5))",
             1,
@@ -2185,7 +2220,7 @@ mod tests {
                         ink += img.base[(cy * 48 + y) * 96 + cx * 32 + x][0];
                     }
                 }
-                assert!(ink > 20.0, "case {cx},{cy} vide");
+                assert!(ink > 20.0, "cell {cx},{cy} is empty");
             }
         }
     }
@@ -2196,7 +2231,7 @@ mod tests {
     fn fails(src: &str) -> String {
         build(src, 1).err().expect(src).to_string()
     }
-    /// Boîte englobante de l'encre (> 0.5) en uv : [x0, y0, x1, y1].
+    /// Bounding box of the ink (> 0.5) in uv: [x0, y0, x1, y1].
     fn ink_box(img: &crate::output::Images) -> [f32; 4] {
         let r = img.res as usize;
         let mut b = [1.0f32, 1.0, 0.0, 0.0];
@@ -2211,17 +2246,17 @@ mod tests {
 
     #[test]
     fn eval_def() {
-        // défauts, arguments nommés, globales lues à l'appel, défaut dépendant d'un paramètre
+        // defaults, named arguments, globals read at call time, default depending on a parameter
         let img = gray(
             "g = 0.1\ndef f(a, b=2, c=a*b) = a*g + b/100 + c/1000\nbase = rgb(f(3) + f(1, c=0, b=5))",
             8,
         );
         assert!((px(&img, 0.5, 0.5)[0] - (0.3 + 0.02 + 0.006 + 0.1 + 0.05)).abs() < 1e-6);
-        // l'argument est évalué une seule fois : sq(fbm) est bien le carré du même bruit
+        // the argument is evaluated once: sq(fbm) is the square of the same noise
         let a = gray("def sq(x) = x*x\nbase = rgb(sq(fbm(uv*4)))", 32);
         let b = gray("n = fbm(uv*4)\nbase = rgb(n*n)", 32);
         assert_eq!(a.base, b.base);
-        // paramètre chaîne, def qui appelle une def, argument de type grille, blur dans une def
+        // string parameter, def calling a def, grid-typed argument, blur inside a def
         let a = gray(
             "def t(s, h) = text(s, size=h)\ndef u(s) = t(s, 0.3)\nbase = rgb(u(\"A7\"))",
             48,
@@ -2239,20 +2274,20 @@ mod tests {
         );
         assert!(px(&img, 0.1, 0.5)[0] < 0.01 && px(&img, 0.9, 0.5)[0] > 0.99);
         assert!((px(&img, 0.5, 0.5)[0] - 0.5).abs() < 0.1);
-        // erreurs : récursion, argument manquant / inconnu / en trop, nom réservé, corps fautif
-        assert!(fails("def f(x) = f(x)\nbase = rgb(f(1))").contains("récursion"));
-        assert!(fails("def f(x) = g(x)\ndef g(x) = f(x)\nbase = rgb(f(1))").contains("récursion"));
-        assert!(fails("def f(x, y) = x\nbase = rgb(f(1))").contains("'y' manquant"));
-        assert!(fails("def f(x) = x\nbase = rgb(f(1, z=2))").contains("'z' inconnu"));
-        assert!(fails("def f(x) = x\nbase = rgb(f(1, 2))").contains("trop"));
-        assert!(fails("def mix(x) = x\nbase = rgb(1)").contains("réservé"));
+        // errors: recursion, missing / unknown / extra argument, reserved name, faulty body
+        assert!(fails("def f(x) = f(x)\nbase = rgb(f(1))").contains("recursion"));
+        assert!(fails("def f(x) = g(x)\ndef g(x) = f(x)\nbase = rgb(f(1))").contains("recursion"));
+        assert!(fails("def f(x, y) = x\nbase = rgb(f(1))").contains("missing argument 'y'"));
+        assert!(fails("def f(x) = x\nbase = rgb(f(1, z=2))").contains("unknown argument 'z'"));
+        assert!(fails("def f(x) = x\nbase = rgb(f(1, 2))").contains("too many"));
+        assert!(fails("def mix(x) = x\nbase = rgb(1)").contains("reserved"));
         let e = fails("def f(x) = x + nope\n\nbase = rgb(f(1))");
         assert!(
-            e.starts_with("ligne 1:") && e.contains("dans f(), appelée ligne 3"),
+            e.starts_with("line 1:") && e.contains("in f(), called at line 3"),
             "{e}"
         );
-        // une def n'est visible qu'après sa ligne
-        assert!(fails("base = rgb(f(1))\ndef f(x) = x").contains("fonction inconnue"));
+        // a def is only visible after its line
+        assert!(fails("base = rgb(f(1))\ndef f(x) = x").contains("unknown function"));
     }
 
     #[test]
@@ -2262,15 +2297,15 @@ mod tests {
         assert!((v("base = rgb(prod(i, 1..4, i)/10)") - 0.6).abs() < 1e-6);
         assert!((v("base = rgb(max(i, 2..5, i/10))") - 0.4).abs() < 1e-6);
         assert!((v("base = rgb(min(i, 2..5, i/10))") - 0.2).abs() < 1e-6);
-        // bornes constantes calculées, réductions imbriquées, indice restauré après coup
+        // computed constant bounds, nested reductions, index restored afterwards
         assert!(
             (v("param n = 3\ni = 0.5\nbase = rgb(sum(i, 0..n, sum(j, 0..2, i*j))/100 + i)") - 0.53)
                 .abs()
                 < 1e-6
         );
-        // min/max à plus de deux arguments
+        // min/max with more than two arguments
         assert!((v("base = rgb(max(0.1, 0.7, 0.3) - min(0.5, 0.2, 0.4))") - 0.5).abs() < 1e-6);
-        // développé = écrit à la main ; sel de chaînes à indice constant après développement
+        // unrolled = written by hand; sel of strings with a constant index after unrolling
         let a = gray(
             "base = rgb(max(k, 0..3, text(sel(k, \"A\", \"\", \"C\"), at=vec(0.2 + 0.3*k, 0.5), size=0.2)))",
             64,
@@ -2280,31 +2315,31 @@ mod tests {
             64,
         );
         assert_eq!(a.base, b.base);
-        assert!(fails("base = rgb(sum(i, 0..300, i))").contains("trop d'itérations"));
-        assert!(fails("base = rgb(sum(i, 0..200, sum(j, 0..200, 1)))").contains("trop"));
-        assert!(fails("base = rgb(sum(i, 0..uv.x, i))").contains("constantes"));
-        assert!(fails("base = rgb(sum(i, 3..3, i))").contains("vide"));
+        assert!(fails("base = rgb(sum(i, 0..300, i))").contains("too many iterations"));
+        assert!(fails("base = rgb(sum(i, 0..200, sum(j, 0..200, 1)))").contains("too many"));
+        assert!(fails("base = rgb(sum(i, 0..uv.x, i))").contains("constants"));
+        assert!(fails("base = rgb(sum(i, 3..3, i))").contains("empty range"));
         assert!(fails("base = rgb(0..3)").contains("a..b"));
-        assert!(fails("base = rgb(sum(1, 2))").contains("intervalle"));
+        assert!(fails("base = rgb(sum(1, 2))").contains("a range"));
     }
 
     #[test]
     fn eval_grid() {
-        // 4x2 cases dans le rectangle (0.2,0.2)-(0.8,0.6) ; r = id/8, g = dedans, b = distance au bord
+        // 4x2 cells in the rectangle (0.2,0.2)-(0.8,0.6)
         let src = "g = grid(uv, 4, 2, at=vec(0.2, 0.2), size=vec(0.6, 0.4))\n";
         let f = |e: &str, u: f32, v: f32| px(&gray(&format!("{src}base = {e}"), 100), u, v);
         let p = f("vec(g.i, g.j, g.id)/10", 0.55, 0.45);
         assert!(
             (p[0] - 0.2).abs() < 1e-6 && (p[1] - 0.1).abs() < 1e-6 && (p[2] - 0.6).abs() < 1e-6
         );
-        // dehors : indices -1, inside 0, line = distance au rectangle
+        // outside: indices -1, inside 0, line = distance to the rectangle
         let p = f("vec(g.i + 2, g.inside, g.line)", 0.105, 0.455);
         assert!((p[0] - 1.0).abs() < 1e-6 && p[1] == 0.0 && (p[2] - 0.095).abs() < 1e-3);
         let p = f("vec(g.inside, g.line, g.local.x)", 0.205, 0.305);
         assert!(p[0] == 1.0 && (p[1] - 0.005).abs() < 1e-3 && (p[2] - 0.005 / 0.15).abs() < 1e-2);
         let p = f("vec(g.cell, 0) + vec(g.center, 0)", 0.705, 0.505);
         assert!((p[0] - (0.15 + 0.725)).abs() < 1e-5 && (p[1] - (0.2 + 0.5)).abs() < 1e-5);
-        // numéro par case centré avec at=g.center : de l'encre dans chaque case, rien dehors
+        // number per cell centred with at=g.center: ink in every cell, none outside
         let img = gray(
             &format!("{src}base = rgb(text(g.id + 1, at=g.center, fit=g.cell*0.7))"),
             200,
@@ -2317,17 +2352,17 @@ mod tests {
                         ink += img.base[(40 + j * 40 + y) * 200 + 40 + i * 30 + x][0];
                     }
                 }
-                assert!(ink > 20.0, "case {i},{j} vide");
+                assert!(ink > 20.0, "cell {i},{j} is empty");
             }
         }
         assert_eq!(px(&img, 0.1, 0.5)[0] + px(&img, 0.5, 0.8)[0], 0.0);
-        assert!(fails("g = grid(uv, 2, 2)\nbase = rgb(g.foo)").contains("champs : i, j, id"));
-        assert!(fails("g = grid(uv, 2, 2, at=uv)\nbase = rgb(1)").contains("vec2 constant"));
+        assert!(fails("g = grid(uv, 2, 2)\nbase = rgb(g.foo)").contains("fields: i, j, id"));
+        assert!(fails("g = grid(uv, 2, 2, at=uv)\nbase = rgb(1)").contains("constant vec2"));
     }
 
     #[test]
     fn eval_text_fit() {
-        // la boîte englobante de l'encre tient dans fit, centrée sur at, et la remplit sur un axe
+        // the ink bounding box fits in fit, centred on at, and fills it along one axis
         let fit_box = |s: &str, rot: f32| {
             ink_box(&gray(
                 &format!("base = rgb(text({s}, at=vec(0.5, 0.4), fit=vec(0.6, 0.3), rot={rot}))"),
@@ -2346,7 +2381,7 @@ mod tests {
                 b[0] >= 0.2 - e && b[2] <= 0.8 + e && b[1] >= 0.25 - e && b[3] <= 0.55 + e,
                 "{s} {b:?}"
             );
-            // (texte incliné : les coins du rectangle tourné ne portent pas d'encre)
+            // (slanted text: the corners of the rotated rectangle carry no ink)
             let t = if rot == 30.0 { 0.05 } else { 0.02 };
             assert!(b[2] - b[0] > 0.6 - t || b[3] - b[1] > 0.3 - t, "{s} {b:?}");
             assert!(
@@ -2354,7 +2389,7 @@ mod tests {
                 "{s} {b:?}"
             );
         }
-        // jamais agrandi au-delà de size ; fit float = boîte carrée ; fit suit `aspect`
+        // never enlarged beyond size; float fit = square box; fit follows `aspect`
         let a = gray("base = rgb(text(\"7\", size=0.1, fit=vec(0.9, 0.9)))", 64);
         let b = gray("base = rgb(text(\"7\", size=0.1))", 64);
         assert_eq!(a.base, b.base);
@@ -2370,7 +2405,7 @@ mod tests {
                 && (b[3] - b[1] - 0.5 * 12.0 / 61.0 * 2.0).abs() < 0.05,
             "{b:?}"
         );
-        // fit par pixel et nombre par pixel : même rendu que les constantes
+        // per-pixel fit and per-pixel number: same render as constants
         let a = gray(
             "base = rgb(text(17 + floor(uv.x), fit=vec(0.5 + floor(uv.y), 0.5)))",
             64,
@@ -2380,8 +2415,54 @@ mod tests {
     }
 
     #[test]
+    fn eval_inputs_face_aspect() {
+        let p = parse("base = rgb(face/4, aspect/4, 0)").unwrap();
+        let n = |v: f32| Value::Num(v);
+        let c = compile_with(&p, 1, &[]).unwrap();
+        assert!(c.uses_face && c.uses_aspect);
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.25, 0.25, 0.0]); // face 1, aspect 1
+        let set = vec![
+            ("face".to_string(), Value::Str("2".into())),
+            ("aspect".to_string(), n(3.0)),
+        ];
+        let c = compile_with(&p, 1, &set).unwrap();
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.5, 0.75, 0.0]);
+        // constant: valid as a named argument; a variable or param of the same name shadows it
+        assert!(build("base = rgb(text(\"A\", aspect=aspect))", 1).is_ok());
+        let p = parse("param aspect = 2\nface = 0.5\nbase = rgb(face, aspect/4, 0)").unwrap();
+        let c = compile_with(&p, 1, &[("aspect".to_string(), n(3.0))]).unwrap();
+        assert!(!c.uses_face && !c.uses_aspect);
+        assert_eq!(px(&render(&c, 8, 1), 0.5, 0.5), [0.5, 0.75, 0.0]);
+        // unused inputs are accepted (and unread); bad values are not
+        let p = parse("base = rgb(0.5)").unwrap();
+        let c = compile_with(&p, 1, &[("face".to_string(), n(0.0))]).unwrap();
+        assert!(!c.uses_face && !c.uses_aspect);
+        assert!(compile_with(&p, 1, &[("aspect".to_string(), Value::Str("x".into()))]).is_err());
+    }
+
+    #[test]
+    fn eval_text_fit_ref() {
+        // fit alone: "7" is drawn taller than "36"; with fit_ref both use the scale of "00"
+        let h = |s: &str, r: &str| {
+            let b = ink_box(&gray(
+                &format!("base = rgb(text({s}, fit=vec(0.5, 0.8){r}))"),
+                128,
+            ));
+            b[3] - b[1]
+        };
+        assert!(h("\"7\"", "") > 1.5 * h("\"36\"", ""));
+        let r = ", fit_ref=\"00\"";
+        let (a, b, c) = (h("\"7\"", r), h("\"36\"", r), h("\"00\"", ""));
+        assert!((a - b).abs() < 0.02 && (a - c).abs() < 0.02, "{a} {b} {c}");
+        // a string wider than the reference still fits its box; a number is a valid reference
+        assert!((h("\"1234\"", r) - h("\"1234\"", "")).abs() < 1e-6);
+        assert!((h("7", ", fit_ref=88") - h("\"88\"", "")).abs() < 0.02);
+        assert!(fails("base = rgb(text(\"7\", fit=0.5, fit_ref=uv.x))").contains("fit_ref"));
+    }
+
+    #[test]
     fn eval_text_per_pixel() {
-        // rot par pixel = rot constant
+        // per-pixel rot = constant rot
         let a = gray(
             "base = rgb(text(\"AB\", size=0.3, rot=40 + floor(uv.x)))",
             64,
@@ -2389,7 +2470,7 @@ mod tests {
         let b = gray("base = rgb(text(\"AB\", size=0.3, rot=40))", 64);
         assert_eq!(a.base, b.base);
         assert!(a.base != gray("base = rgb(text(\"AB\", size=0.3))", 64).base);
-        // rot qui dépend de la case : moitié gauche droite, moitié droite tournée de 90°
+        // rot depending on the cell: left half upright, right half rotated by 90 degrees
         let a = gray(
             "g = grid(uv, 2, 1)\nbase = rgb(text(\"AB\", at=g.center, size=0.2, rot=90*g.i))",
             64,
@@ -2402,7 +2483,7 @@ mod tests {
         for (i, p) in a.base.iter().enumerate() {
             assert_eq!(*p, if i % 64 < 32 { l.base[i] } else { r.base[i] });
         }
-        // chaîne choisie par pixel (sel de chaînes, nombres constants admis), via variable ou def
+        // string chosen per pixel (sel of strings, constant numbers allowed), via variable or def
         let pick = "g = grid(uv, 3, 1)\ns = sel(g.i, \"EVEN\", 12, \"\")\ndef t(s) = text(s, at=g.center, fit=g.cell*0.8)\nbase = rgb(t(s))";
         let a = gray(pick, 96);
         let b = gray(
@@ -2413,9 +2494,9 @@ mod tests {
             assert!((p[0] - q[0]).abs() < 1e-3);
         }
         assert!(a.base.iter().any(|p| p[0] > 0.99));
-        assert!(fails("base = rgb(sel(uv.x, \"a\", \"b\"))").contains("chaîne"));
+        assert!(fails("base = rgb(sel(uv.x, \"a\", \"b\"))").contains("string"));
         assert!(fails("base = rgb(text(sel(uv.x, \"a\", uv.y)))").contains("constants"));
-        // atan2 : quart de tour
+        // atan2: quarter turn
         let img = gray("base = rgb(atan2(uv.y - 0.5, uv.x - 0.5)/3.14159265)", 64);
         assert!((px(&img, 0.5, 0.9)[0] - 0.5).abs() < 0.02);
     }

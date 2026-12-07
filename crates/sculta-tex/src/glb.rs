@@ -10,7 +10,7 @@
 //!   unused and renumbers; images in aligned bufferViews.
 //!
 //! Limits: a single embedded buffer, no sparse, no draco/meshopt (clear error otherwise).
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Primitive geometry: (positions, normals if present, indices).
@@ -1986,17 +1986,13 @@ mod tests {
         // loading: clean errors, no panic
         assert!(Glb::from_bytes(b"nope").is_err());
         assert!(Glb::from_bytes(&good[..good.len() / 2]).is_err());
-        assert!(
-            Glb::from_bytes(&rebuild(
-                &|j| j["accessors"][0]["count"] = json!(100_000_000)
-            ))
-            .is_err()
-        );
-        assert!(
-            Glb::from_bytes(&rebuild(
-                &|j| j["extensionsRequired"] = json!(["KHR_draco_mesh_compression"])
-            ))
-            .is_err()
-        );
+        assert!(Glb::from_bytes(&rebuild(
+            &|j| j["accessors"][0]["count"] = json!(100_000_000)
+        ))
+        .is_err());
+        assert!(Glb::from_bytes(&rebuild(
+            &|j| j["extensionsRequired"] = json!(["KHR_draco_mesh_compression"])
+        ))
+        .is_err());
     }
 }

@@ -1,5 +1,5 @@
-//! Lexeur + parseur du langage .ftex : une affectation par ligne (ou séparées par `;`),
-//! `#` commentaires, en-têtes `size N [tile]`, `aa N`, `scale X`, `bump X`.
+//! Lexer + parser of the .ftex language: one assignment per line (or separated by `;`),
+//! `#` comments, headers `size N [tile]`, `aa N`, `scale X`, `bump X`.
 use std::fmt;
 
 #[derive(Debug, Clone)]
@@ -10,7 +10,7 @@ pub struct Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if self.line > 0 {
-            write!(f, "ligne {}: {}", self.line, self.msg)
+            write!(f, "line {}: {}", self.line, self.msg)
         } else {
             write!(f, "{}", self.msg)
         }
@@ -41,28 +41,28 @@ pub enum Op {
 #[derive(Debug, Clone)]
 pub enum Expr {
     Num(f32),
-    /// Couleur littérale (`#c0392b`), sRGB 0..1 comme rgb().
+    /// Colour literal (`#c0392b`), sRGB 0..1 like rgb().
     Col([f32; 3]),
-    /// Chaîne littérale (`"17"`), utilisable dans text().
+    /// String literal (`"17"`), usable in text().
     Str(String),
     Var(String),
     Bin(Op, Box<Expr>, Box<Expr>),
     Neg(Box<Expr>),
     Call(String, Vec<Expr>, Vec<(String, Expr)>),
     Field(Box<Expr>, String),
-    /// Intervalle entier `a..b` (b exclu), 2e argument des réductions sum/prod/min/max.
+    /// Integer range `a..b` (b excluded), 2nd argument of the sum/prod/min/max reductions.
     Range(Box<Expr>, Box<Expr>),
 }
 
-/// Fonction utilisateur `def nom(a, b=1) = expr`, développée à chaque appel.
+/// User function `def name(a, b=1) = expr`, expanded at each call.
 #[derive(Debug, Clone)]
 pub struct Def {
     pub line: usize,
     pub name: String,
-    /// Paramètres (nom, valeur par défaut).
+    /// Parameters (name, default value).
     pub params: Vec<(String, Option<Expr>)>,
     pub body: Expr,
-    /// Nombre d'instructions qui précèdent : visible à partir de `stmts[at]`.
+    /// Number of statements before it: visible from `stmts[at]` on.
     pub at: usize,
 }
 
@@ -73,7 +73,7 @@ pub struct Stmt {
     pub expr: Expr,
 }
 
-/// Valeur d'un `param` (défaut ou surcharge `--set` / TOML).
+/// Value of a `param` (default, or override from `--set` / `mat()`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Num(f32),
@@ -82,7 +82,7 @@ pub enum Value {
 }
 
 impl Value {
-    /// Texte de la valeur (hex pour une couleur), pour l'affichage et `watch`.
+    /// Text of the value (hex for a colour), for display.
     pub fn text(&self) -> String {
         match self {
             Value::Num(v) => format!("{v}"),
@@ -100,8 +100,8 @@ impl Value {
             Value::Str(_) => "str",
         }
     }
-    /// Convertit une surcharge vers le type du param (`self` = valeur par défaut).
-    /// Un texte devient nombre ou couleur selon le param ; un nombre devient texte entier.
+    /// Converts an override to the type of the param (`self` = default value).
+    /// Text becomes a number or a colour depending on the param; a number becomes integer text.
     pub fn coerce(&self, v: &Value) -> Result<Value, String> {
         match (self, v) {
             (Value::Num(_), Value::Num(_))
@@ -113,10 +113,14 @@ impl Value {
                 .ok()
                 .filter(|x| x.is_finite())
                 .map(Value::Num)
-                .ok_or(format!("nombre attendu, reçu '{s}'")),
+                .ok_or(format!("expected a number, got '{s}'")),
             (Value::Color(_), Value::Str(s)) => parse_color(s).map(Value::Color).ok_or(format!(
-                "couleur attendue (#rrggbb, rgb(r,g,b) ou {}), reçu '{s}'",
-                COLORS.iter().map(|c| c.0).collect::<Vec<_>>().join(", ")
+                "expected a colour (#rrggbb, rgb(r,g,b) or {}), got '{s}'",
+                COLORS[..9]
+                    .iter()
+                    .map(|c| c.0)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )),
             (Value::Color(_), Value::Num(x)) => Ok(Value::Color([*x; 3])),
             (Value::Str(_), Value::Num(x)) => Ok(Value::Str(if x.fract() == 0.0 {
@@ -125,37 +129,38 @@ impl Value {
                 format!("{x}")
             })),
             (Value::Str(_), Value::Color(_)) => Ok(Value::Str(v.text())),
-            (Value::Num(_), Value::Color(_)) => Err("nombre attendu, reçu une couleur".into()),
+            (Value::Num(_), Value::Color(_)) => Err("expected a number, got a colour".into()),
         }
     }
 }
 
-/// Couleurs nommées (sRGB 0..1). Une variable du même nom l'emporte.
+/// Named colours (sRGB 0..1): the 9 English names first, then their French aliases
+/// (still accepted). A variable of the same name wins.
 pub const COLORS: &[(&str, [f32; 3])] = &[
-    ("rouge", [0.78, 0.07, 0.1]),
-    ("noir", [0.0, 0.0, 0.0]),
-    ("blanc", [1.0, 1.0, 1.0]),
-    ("vert", [0.05, 0.48, 0.18]),
-    ("bleu", [0.1, 0.3, 0.75]),
-    ("jaune", [0.95, 0.8, 0.1]),
-    ("orange", [0.93, 0.5, 0.1]),
-    ("or", [0.83, 0.66, 0.22]),
-    ("gris", [0.5, 0.5, 0.5]),
     ("red", [0.78, 0.07, 0.1]),
     ("black", [0.0, 0.0, 0.0]),
     ("white", [1.0, 1.0, 1.0]),
     ("green", [0.05, 0.48, 0.18]),
     ("blue", [0.1, 0.3, 0.75]),
     ("yellow", [0.95, 0.8, 0.1]),
+    ("orange", [0.93, 0.5, 0.1]),
     ("gold", [0.83, 0.66, 0.22]),
     ("gray", [0.5, 0.5, 0.5]),
+    ("rouge", [0.78, 0.07, 0.1]),
+    ("noir", [0.0, 0.0, 0.0]),
+    ("blanc", [1.0, 1.0, 1.0]),
+    ("vert", [0.05, 0.48, 0.18]),
+    ("bleu", [0.1, 0.3, 0.75]),
+    ("jaune", [0.95, 0.8, 0.1]),
+    ("or", [0.83, 0.66, 0.22]),
+    ("gris", [0.5, 0.5, 0.5]),
 ];
 
 pub fn named_color(s: &str) -> Option<[f32; 3]> {
     COLORS.iter().find(|c| c.0 == s).map(|c| c.1)
 }
 
-/// `#rgb` ou `#rrggbb` -> sRGB 0..1 (octet/255, même convention que rgb()).
+/// `#rgb` or `#rrggbb` -> sRGB 0..1 (byte/255, same convention as rgb()).
 pub fn parse_hex(s: &str) -> Option<[f32; 3]> {
     let h = s.strip_prefix('#')?;
     if !h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -177,7 +182,7 @@ pub fn parse_hex(s: &str) -> Option<[f32; 3]> {
     }
 }
 
-/// Couleur écrite en texte : `#hex`, nom (`rouge`, `red`…), `rgb(r,g,b)` ou `rgb(gris)`.
+/// Colour written as text: `#hex`, name (`red`...), `rgb(r,g,b)` or `rgb(grey)`.
 pub fn parse_color(s: &str) -> Option<[f32; 3]> {
     let s = s.trim();
     if let Some(c) = parse_hex(s).or_else(|| named_color(s)) {
@@ -198,9 +203,9 @@ pub fn parse_color(s: &str) -> Option<[f32; 3]> {
 #[derive(Debug, Clone)]
 pub struct Param {
     pub name: String,
-    /// Valeur par défaut typée (nombre, couleur ou chaîne).
+    /// Typed default value (number, colour or string).
     pub def: Value,
-    /// Nombre : valeur et bornes du curseur (0 pour les autres types).
+    /// Number: value and slider bounds (0 for the other types).
     pub value: f32,
     pub min: f32,
     pub max: f32,
@@ -253,7 +258,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
         }
         if ch.is_ascii_digit() || (ch == '.' && i + 1 < c.len() && c[i + 1].is_ascii_digit()) {
             let st = i;
-            // `0..12` : le nombre s'arrête avant `..`
+            // `0..12`: the number stops before `..`
             while i < c.len()
                 && (c[i].is_ascii_digit() || (c[i] == '.' && c.get(i + 1) != Some(&'.')))
             {
@@ -262,7 +267,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             let t: String = c[st..i].iter().collect();
             let v = t.parse::<f32>().map_err(|_| Error {
                 line,
-                msg: format!("nombre invalide '{t}'"),
+                msg: format!("invalid number '{t}'"),
             })?;
             out.push(Tok::Num(v));
             continue;
@@ -282,7 +287,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
                 i += 1;
             }
             if i >= c.len() {
-                return err(line, "guillemet fermant '\"' manquant");
+                return err(line, "missing closing quote '\"'");
             }
             out.push(Tok::Str(c[st..i].iter().collect()));
             i += 1;
@@ -297,7 +302,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             let t: String = c[st..i].iter().collect();
             match parse_hex(&t) {
                 Some(col) => out.push(Tok::Col(col)),
-                None => return err(line, format!("couleur invalide '{t}' (#rgb ou #rrggbb)")),
+                None => return err(line, format!("invalid colour '{t}' (#rgb or #rrggbb)")),
             }
             continue;
         }
@@ -327,7 +332,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             }
             '<' => Tok::Lt,
             '>' => Tok::Gt,
-            _ => return err(line, format!("caractère inattendu '{ch}'")),
+            _ => return err(line, format!("unexpected character '{ch}'")),
         };
         out.push(t);
         i += 1;
@@ -346,7 +351,7 @@ impl P {
         self.t.get(self.i)
     }
     fn eof<T>(&self) -> Result<T, Error> {
-        err(self.line, "expression incomplète")
+        err(self.line, "incomplete expression")
     }
     fn expr(&mut self) -> Result<Expr, Error> {
         let a = self.add()?;
@@ -414,7 +419,7 @@ impl P {
                     self.i += 1;
                     e = Expr::Field(Box::new(e), f);
                 }
-                _ => return err(self.line, "nom de champ attendu après '.'"),
+                _ => return err(self.line, "expected a field name after '.'"),
             }
         }
         Ok(e)
@@ -439,12 +444,12 @@ impl P {
             Tok::LP => {
                 let e = self.expr()?;
                 if self.peek() != Some(&Tok::RP) {
-                    return err(self.line, "')' manquante");
+                    return err(self.line, "missing ')'");
                 }
                 self.i += 1;
                 Ok(e)
             }
-            t => err(self.line, format!("symbole inattendu {}", show(&t))),
+            t => err(self.line, format!("unexpected symbol {}", show(&t))),
         }
     }
     fn call(&mut self, name: String) -> Result<Expr, Error> {
@@ -469,11 +474,11 @@ impl P {
                     self.i += 1;
                     return Ok(Expr::Call(name, pos, named));
                 }
-                None => return err(self.line, format!("')' manquante dans l'appel à {name}")),
+                None => return err(self.line, format!("missing ')' in the call to {name}")),
                 Some(t) => {
                     return err(
                         self.line,
-                        format!("',' ou ')' attendu dans {name}(...), trouvé {}", show(t)),
+                        format!("expected ',' or ')' in {name}(...), found {}", show(t)),
                     );
                 }
             }
@@ -484,7 +489,7 @@ impl P {
 fn show(t: &Tok) -> String {
     match t {
         Tok::Num(v) => format!("{v}"),
-        Tok::Col(_) => "une couleur".into(),
+        Tok::Col(_) => "a colour".into(),
         Tok::Str(s) => format!("\"{s}\""),
         Tok::Id(s) => format!("'{s}'"),
         Tok::LP => "'('".into(),
@@ -538,21 +543,17 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 continue;
             }
             let toks = lex(line, part)?;
-            if let Some(Tok::Id(k)) = toks.first()
-                && matches!(k.as_str(), "size" | "aa" | "scale" | "bump" | "tile")
-                && toks.get(1) != Some(&Tok::Eq)
-            {
-                header(&mut p, k, &toks[1..], line)?;
-                continue;
-            }
-            if let (Some(Tok::Id(k)), Some(Tok::Id(_))) = (toks.first(), toks.get(1))
-                && k == "def"
-            {
-                let at = p.stmts.len();
-                p.defs.push(def_line(toks, line, at)?);
-                continue;
-            }
             match (toks.first(), toks.get(1)) {
+                (Some(Tok::Id(k)), t)
+                    if matches!(k.as_str(), "size" | "aa" | "scale" | "bump" | "tile")
+                        && t != Some(&Tok::Eq) =>
+                {
+                    header(&mut p, k, &toks[1..], line)?;
+                }
+                (Some(Tok::Id(k)), Some(Tok::Id(_))) if k == "def" => {
+                    let at = p.stmts.len();
+                    p.defs.push(def_line(toks, line, at)?);
+                }
                 (Some(Tok::Id(n)), Some(Tok::Eq)) => {
                     let name = n.clone();
                     let mut ps = P {
@@ -564,7 +565,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                     if ps.i < ps.t.len() {
                         return err(
                             line,
-                            format!("texte en trop après l'expression : {}", show(&ps.t[ps.i])),
+                            format!("extra text after the expression: {}", show(&ps.t[ps.i])),
                         );
                     }
                     p.stmts.push(Stmt { line, name, expr });
@@ -572,7 +573,7 @@ pub fn parse(src: &str) -> Result<Program, Error> {
                 _ => {
                     return err(
                         line,
-                        "attendu `nom = expression` ou un en-tête (size, aa, scale, bump)",
+                        "expected `name = expression` or a header (size, aa, scale, bump)",
                     );
                 }
             }
@@ -581,9 +582,9 @@ pub fn parse(src: &str) -> Result<Program, Error> {
     Ok(p)
 }
 
-/// `def nom(a, b=1) = expression`
+/// `def name(a, b=1) = expression`
 fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
-    let usage = "attendu `def nom(a, b=1) = expression`";
+    let usage = "expected `def name(a, b=1) = expression`";
     let Some(Tok::Id(name)) = toks.get(1).cloned() else {
         return err(line, usage);
     };
@@ -602,7 +603,7 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
         };
         ps.i += 1;
         if params.iter().any(|q| q.0 == n) {
-            return err(line, format!("def {name} : paramètre '{n}' en double"));
+            return err(line, format!("def {name}: duplicate parameter '{n}'"));
         }
         let d = if ps.peek() == Some(&Tok::Eq) {
             ps.i += 1;
@@ -610,7 +611,7 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
         } else if params.last().is_some_and(|q| q.1.is_some()) {
             return err(
                 line,
-                format!("def {name} : '{n}' sans défaut après un paramètre à défaut"),
+                format!("def {name}: '{n}' has no default but follows a parameter with one"),
             );
         } else {
             None
@@ -631,7 +632,7 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
     if ps.i < ps.t.len() {
         return err(
             line,
-            format!("texte en trop après l'expression : {}", show(&ps.t[ps.i])),
+            format!("extra text after the expression: {}", show(&ps.t[ps.i])),
         );
     }
     Ok(Def {
@@ -647,14 +648,14 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
     let num = |i: usize| -> Result<f32, Error> {
         match rest.get(i) {
             Some(Tok::Num(v)) => Ok(*v),
-            _ => err(line, format!("`{k}` attend un nombre")),
+            _ => err(line, format!("`{k}` expects a number")),
         }
     };
     match k {
         "size" => {
             let v = num(0)?;
             if !(16.0..=8192.0).contains(&v) {
-                return err(line, "size doit être entre 16 et 8192");
+                return err(line, "size must be between 16 and 8192");
             }
             p.size = v as u32;
             match rest.get(1) {
@@ -663,7 +664,7 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
                 Some(t) => {
                     return err(
                         line,
-                        format!("après size N, seul `tile` est permis, trouvé {}", show(t)),
+                        format!("after size N only `tile` is allowed, found {}", show(t)),
                     );
                 }
             }
@@ -677,15 +678,15 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
     Ok(())
 }
 
-/// Découpe une ligne en instructions (`;`) sans son commentaire, en respectant les chaînes.
-/// `#` ouvre une couleur seulement s'il suit un opérateur, `(`, `,` ou `=` et qu'il est
-/// suivi d'exactement 3 ou 6 chiffres hexadécimaux ; sinon c'est un commentaire.
+/// Splits a line into statements (`;`) without its comment, respecting strings.
+/// `#` opens a colour only after an operator, `(`, `,` or `=` and when followed by exactly
+/// 3 or 6 hex digits; otherwise it starts a comment.
 fn split_code(raw: &str) -> Vec<String> {
     let c: Vec<char> = raw.chars().collect();
     let mut out = vec![];
     let mut cur = String::new();
     let mut in_str = false;
-    let mut prev = ' '; // dernier caractère non blanc hors chaîne
+    let mut prev = ' '; // last non-blank character outside strings
     for (i, &ch) in c.iter().enumerate() {
         if in_str {
             cur.push(ch);
@@ -723,11 +724,11 @@ fn split_code(raw: &str) -> Vec<String> {
     out
 }
 
-/// `param nom = valeur [min..max]` (bornes optionnelles, défaut 0..2*valeur ou 0..1),
-/// `param nom = #c0392b | rgb(r,g,b) | rouge` (couleur) ou `param nom = "texte"` (chaîne).
+/// `param name = value [min..max]` (optional bounds, default 0..2*value or 0..1),
+/// `param name = #c0392b | rgb(r,g,b) | red` (colour) or `param name = "text"` (string).
 fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
     let usage =
-        "attendu `param nom = valeur [min..max]`, `param nom = #rrggbb` ou `param nom = \"texte\"`";
+        "expected `param name = value [min..max]`, `param name = #rrggbb` or `param name = \"text\"`";
     let (name, val) = rest.split_once('=').ok_or(Error {
         line,
         msg: usage.into(),
@@ -747,7 +748,7 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
     if let Some(q) = val.strip_prefix('"') {
         return match q.strip_suffix('"') {
             Some(s) if !s.contains('"') => Ok(other(Value::Str(s.to_string()))),
-            _ => err(line, format!("param {name} : chaîne mal fermée")),
+            _ => err(line, format!("param {name}: unterminated string")),
         };
     }
     if let Some(c) = parse_color(val) {
@@ -756,7 +757,7 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
     if val.starts_with('#') {
         return err(
             line,
-            format!("param {name} : couleur invalide '{val}' (#rgb ou #rrggbb)"),
+            format!("param {name}: invalid colour '{val}' (#rgb or #rrggbb)"),
         );
     }
     let (v, range) = match val.split_once('[') {
@@ -766,7 +767,7 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
     let num = |t: &str| {
         t.trim().parse::<f32>().map_err(|_| Error {
             line,
-            msg: format!("param {name} : nombre invalide '{}'", t.trim()),
+            msg: format!("param {name}: invalid number '{}'", t.trim()),
         })
     };
     let value = num(v)?;
@@ -774,7 +775,7 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
         Some(r) => {
             let (a, b) = r.split_once("..").ok_or(Error {
                 line,
-                msg: format!("param {name} : intervalle attendu [min..max]"),
+                msg: format!("param {name}: expected a range [min..max]"),
             })?;
             (num(a)?, num(b)?)
         }
@@ -807,7 +808,7 @@ mod tests {
     #[test]
     fn parse_typed_params() {
         let p = parse(
-            "param t = #c0392b  # teinte\nparam n = rouge\nparam l = \"1-18 ; #\"\nparam u = 0.3 [0..1]\nbase = mix(#fff, t, u) # fin",
+            "param t = #c0392b  # tint\nparam n = rouge\nparam l = \"1-18 ; #\"\nparam u = 0.3 [0..1]\nbase = mix(#fff, t, u) # end",
         )
         .unwrap();
         assert_eq!(p.params.len(), 4);
@@ -835,7 +836,7 @@ mod tests {
                 && matches!(&a[1], Expr::Range(lo, hi)
             if matches!(**lo, Expr::Num(v) if v == 0.0) && matches!(**hi, Expr::Num(v) if v == 3.0))
         );
-        // `def` reste un nom de variable possible ; nombres décimaux autour de `..`
+        // `def` stays a valid variable name; decimal numbers around `..`
         assert!(parse("def = 0.5\nbase = rgb(def + sum(i, 0..2, .5))").is_ok());
         assert!(parse("def f(a, a) = a").is_err());
         assert!(parse("def f(a=1, b) = a").is_err());
@@ -844,8 +845,8 @@ mod tests {
 
     #[test]
     fn parse_comments_vs_hex() {
-        // `#abc` après une valeur ou en début de ligne reste un commentaire
-        let p = parse("#fff commentaire\nbase = rgb(0.5) #abc\nrough = 0.5 # x").unwrap();
+        // `#abc` after a value or at the start of a line stays a comment
+        let p = parse("#fff comment\nbase = rgb(0.5) #abc\nrough = 0.5 # x").unwrap();
         assert_eq!(p.stmts.len(), 2);
     }
 

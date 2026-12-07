@@ -6,8 +6,7 @@
 //! - [`preview`]: textured software renderer (IBL, shadows, ACES);
 //! - [`check`] / [`write_textures`]: authoring helpers (`sculta tex`).
 //!
-//! Ported from the standalone forma-tex crate; the language modules keep their original
-//! (French) comments and error messages.
+//! Ported from the standalone forma-tex crate.
 pub mod bake;
 #[expect(clippy::unwrap_used, reason = "ported from forma-tex: compiler invariants")]
 pub mod eval;

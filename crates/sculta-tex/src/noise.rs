@@ -420,7 +420,11 @@ const GRAD: [[f32; 2]; 16] = [
 /// Wraps a lattice index (per <= 0: no wrapping).
 #[inline(always)]
 fn fold(i: i32, per: i32) -> i32 {
-    if per > 0 { i.rem_euclid(per) } else { i }
+    if per > 0 {
+        i.rem_euclid(per)
+    } else {
+        i
+    }
 }
 
 /// Row part of h2, factored out to compute it once per row.

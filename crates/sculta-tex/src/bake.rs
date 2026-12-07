@@ -417,8 +417,9 @@ struct Geo {
     /// Local positions / normals per corner (3 per triangle).
     pc: Vec<[f32; 3]>,
     nc: Vec<[f32; 3]>,
-    /// World positions per corner.
+    /// World positions / normals per corner.
     pcw: Vec<[f32; 3]>,
+    ncw: Vec<[f32; 3]>,
     /// Metric UVs per corner, glTF convention (v down).
     uvc: Vec<[f32; 2]>,
     /// Global instance label per corner.
@@ -444,19 +445,17 @@ fn read_geo(glb: &Glb, p: PrimRef, world: &[[f32; 16]]) -> Result<RawGeo, String
     };
     let m = world.get(p.mesh).copied().unwrap_or([1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]);
     let pcw: Vec<[f32; 3]> = pc.iter().map(|&q| mul_p(&m, q)).collect();
+    let ncw: Vec<[f32; 3]> = nc.iter().map(|&q| mul_n(&m, q)).collect();
     let uvc: Vec<[f32; 2]> = match acc("TEXCOORD_0", 2) {
         Some(uv) => idx.iter().map(|&i| [uv[i as usize * 2], uv[i as usize * 2 + 1]]).collect(),
         // Not a Sculta export: world box projection, 1 UV unit = 1 m.
-        None => {
-            let ncw: Vec<[f32; 3]> = nc.iter().map(|&q| mul_n(&m, q)).collect();
-            uvgen::uv_box_world(&pcw, &ncw, 1.0)
-        }
+        None => uvgen::uv_box_world(&pcw, &ncw, 1.0),
     };
     let inst: Vec<u32> = match acc("_INST", 1) {
         Some(v) => v.iter().map(|x| x.max(0.0).round() as u32).collect(),
         None => vec![0; pos.len()],
     };
-    Ok((Geo { p, pc, nc, pcw, uvc, lab: vec![], nv: pos.len() }, pos, idx, inst))
+    Ok((Geo { p, pc, nc, pcw, ncw, uvc, lab: vec![], nv: pos.len() }, pos, idx, inst))
 }
 
 /// UV chart of each triangle: triangles of one instance that share a corner (same position and
@@ -503,6 +502,70 @@ fn charts(g: &Geo) -> (Vec<u32>, usize) {
     (out, n as usize)
 }
 
+/// Per chart: metric UV bounding box `[u0, v0, u1, v1]` and face kind, the `.ftex` input `face`
+/// (0 side, 1 top, 2 bottom: area-weighted world normal within 60 degrees of the axis `up`).
+fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> (Vec<[f32; 4]>, Vec<u8>) {
+    let mut bb = vec![[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY]; nc];
+    let mut acc = vec![(0.0f32, 0.0f32); nc];
+    for (t, &ch) in chart.iter().enumerate() {
+        let b = &mut bb[ch as usize];
+        for uv in &g.uvc[t * 3..t * 3 + 3] {
+            *b = [b[0].min(uv[0]), b[1].min(uv[1]), b[2].max(uv[0]), b[3].max(uv[1])];
+        }
+        let (p, q, r) = (g.pcw[t * 3], g.pcw[t * 3 + 1], g.pcw[t * 3 + 2]);
+        let (e, f) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
+        // geometric normal (length = 2 x area), oriented like the vertex normal
+        let n = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+        let v = g.ncw[t * 3];
+        let sign = if n[0] * v[0] + n[1] * v[1] + n[2] * v[2] < 0.0 { -1.0 } else { 1.0 };
+        let a = &mut acc[ch as usize];
+        a.0 += sign * n[up];
+        a.1 += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    }
+    let kind = acc.iter().map(|&(u, a)| if u > 0.5 * a { 1 } else if u < -0.5 * a { 2 } else { 0 }).collect();
+    (bb, kind)
+}
+
+/// Atlas cell `(variant, face kind, aspect)` of each chart, given `(variant, face kind, aspect)`
+/// per chart. Plain `.ftex`: one cell per variant. With `by_face` the charts of a variant are
+/// split by face kind; with `by_aspect`, by aspect too: clusters of aspects within 15 % take
+/// their median (so the front, side and top of a box each get theirs); more than 4 clusters
+/// share the median of all. Only cells that occur are listed. Returns (cell per chart, cells).
+type CellPlan = (Vec<usize>, Vec<(usize, u8, f32)>);
+fn plan_cells(charts: &[(usize, u8, f32)], n_var: usize, by_face: bool, by_aspect: bool) -> CellPlan {
+    if !by_face && !by_aspect {
+        return (charts.iter().map(|c| c.0).collect(), (0..n_var).map(|v| (v, 1, 1.0)).collect());
+    }
+    let mut groups: std::collections::BTreeMap<(usize, u8), Vec<(f32, usize)>> = Default::default();
+    for (i, &(v, kind, a)) in charts.iter().enumerate() {
+        let a = if a.is_finite() && a > 0.0 { a } else { 1.0 };
+        groups.entry((v, if by_face { kind } else { 1 })).or_default().push((a, i));
+    }
+    let (mut cell_of, mut cells) = (vec![0; charts.len()], vec![]);
+    for ((v, kind), mut g) in groups {
+        g.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut starts = vec![0];
+        if by_aspect {
+            for i in 1..g.len() {
+                if g[i].0 > g[starts[starts.len() - 1]].0 * 1.15 {
+                    starts.push(i);
+                }
+            }
+            if starts.len() > 4 {
+                starts.truncate(1);
+            }
+        }
+        for (k, &lo) in starts.iter().enumerate() {
+            let hi = starts.get(k + 1).copied().unwrap_or(g.len());
+            for &(_, i) in &g[lo..hi] {
+                cell_of[i] = cells.len();
+            }
+            cells.push((v, kind, if by_aspect { g[(lo + hi) / 2].0 } else { 1.0 }));
+        }
+    }
+    (cell_of, cells)
+}
+
 /// Bakes every material carrying `extras.sculta_tex` (a [`TexRef`]) of a Sculta GLB:
 /// compiles its `.ftex` (file under `base_dir` or inline), renders the variants, rewrites
 /// `TEXCOORD_0`, adds `TANGENT`, embeds base (JPEG) + ORM + normal (PNG) images, strips `_INST`
@@ -512,7 +575,9 @@ fn charts(g: &Geo) -> (Vec<u32>, usize) {
 /// - several variants (`variants=`, per-instance params): atlas, one cell per variant; each UV
 ///   chart of an instance shows a random window of its cell at the metric scale (`tile` metres
 ///   per cell, shrunk uniformly when the chart is larger);
-/// - non-tileable `.ftex`: the whole texture is stretched on each UV chart of each instance.
+/// - non-tileable `.ftex`: the whole texture is stretched on each UV chart of each instance;
+/// - `.ftex` reading the inputs `face` / `aspect`: one atlas cell per (variant, face kind,
+///   aspect cluster) in use, see `plan_cells`; each chart takes the cell of its kind and aspect.
 ///
 /// Instances: `_INST` ids (param index = id - 1); faces without id are split in connected
 /// components numbered by `order`.
@@ -638,8 +703,13 @@ fn bake_material(
     let (var, variants) = plan_variants(&per, &inst_idx, &seed_var, n_seed);
     let n_var = variants.len();
 
+    // Inputs `face` / `aspect` the .ftex reads and the material does not set itself.
+    let free_input = |n: &str| !tex.set.iter().any(|x| x.0 == n) && !tex.per.iter().any(|x| x.0 == n);
+    let by_face = c0.uses_face && free_input("face");
+    let by_aspect = c0.uses_aspect && !c0.tile && free_input("aspect");
+
     type Baked = (Maps, Vec<Vec<[f32; 2]>>, u32, String);
-    let (maps, uvs, wrap, info): Baked = if c0.tile && n_var <= 1 {
+    let (maps, uvs, wrap, info): Baked = if c0.tile && n_var <= 1 && !by_face {
         let img = crate::render(&c0, size, c0.aa);
         let n = output::normals(&img);
         let mut m = Maps::new(size, size);
@@ -647,10 +717,28 @@ fn bake_material(
         let uvs = geo.iter().map(|g| g.uvc.iter().map(|uv| [uv[0] / tile_m, uv[1] / tile_m]).collect()).collect();
         (m, uvs, REPEAT, format!("tile {size}px = {tile_m} m"))
     } else {
-        // atlas: grid of `size` squares, one per variant
+        // charts of every primitive: (chart per triangle, metric UV box per chart, first chart index)
+        let up = if is_yup { 1 } else { 2 };
+        let mut per_geo: Vec<(Vec<u32>, Vec<[f32; 4]>, usize)> = vec![];
+        let mut all: Vec<(usize, u8, f32)> = vec![];
+        for g in &geo {
+            let (chart, nc) = charts(g);
+            let (bb, kind) = chart_info(g, &chart, nc, up);
+            let mut variant = vec![0usize; nc];
+            for (t, &ch) in chart.iter().enumerate() {
+                variant[ch as usize] = var[g.lab[t * 3] as usize];
+            }
+            let off = all.len();
+            all.extend((0..nc).map(|k| (variant[k], kind[k], (bb[k][2] - bb[k][0]) / (bb[k][3] - bb[k][1]))));
+            per_geo.push((chart, bb, off));
+        }
+        let n_charts = all.len();
+        let (cell_of, cells) = plan_cells(&all, n_var, by_face, by_aspect);
+        let n_cells = cells.len();
+        // atlas: grid of `size` squares, one per cell
         let pad = 8u32;
-        let cols = (n_var as f32).sqrt().ceil().max(1.0) as u32;
-        let rows = (n_var as u32).div_ceil(cols).max(1);
+        let cols = (n_cells as f32).sqrt().ceil().max(1.0) as u32;
+        let rows = (n_cells as u32).div_ceil(cols).max(1);
         let size0 = size;
         while cols * (size + 2 * pad) > 8192 && size > 64 {
             size /= 2;
@@ -658,11 +746,18 @@ fn bake_material(
         let cell_px = size + 2 * pad;
         let (aw, ah) = (cols * cell_px, rows * cell_px);
         type Variant = Result<(Images, Vec<[f32; 3]>), String>;
-        let imgs: Vec<Variant> = variants
+        let imgs: Vec<Variant> = cells
             .par_iter()
-            .map(|(over, sv)| {
+            .map(|&(v, kind, aspect)| {
+                let (over, sv) = &variants[v];
                 let mut s = set.clone();
                 s.extend(over.iter().cloned());
+                if by_face {
+                    s.push(("face".into(), Value::Num(kind as f32)));
+                }
+                if by_aspect {
+                    s.push(("aspect".into(), Value::Num(aspect)));
+                }
                 let c = build_set(seed.wrapping_add(*sv), &s)?;
                 let img = crate::render(&c, size, c.aa);
                 let n = output::normals(&img);
@@ -676,18 +771,10 @@ fn bake_material(
             m.paste(&img, &n, cx * cell_px + pad, cy * cell_px + pad, pad);
         }
         let half = 0.5 / size as f32;
-        let mut n_charts = 0usize;
         let uvs = geo
             .iter()
-            .map(|g| {
-                let (chart, nc) = charts(g);
-                n_charts += nc;
-                // metric UV bounding box of each chart
-                let mut bb = vec![[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY]; nc];
-                for (c, uv) in g.uvc.iter().enumerate() {
-                    let b = &mut bb[chart[c / 3] as usize];
-                    *b = [b[0].min(uv[0]), b[1].min(uv[1]), b[2].max(uv[0]), b[3].max(uv[1])];
-                }
+            .zip(&per_geo)
+            .map(|(g, (chart, bb, off))| {
                 g.uvc
                     .iter()
                     .enumerate()
@@ -707,7 +794,7 @@ fn bake_material(
                             );
                             u = [ox + u[0] * fx, oy + u[1] * fy];
                         }
-                        let v = var[l as usize] as u32;
+                        let v = cell_of[off + ch as usize] as u32;
                         let (x0, y0) = ((v % cols * cell_px + pad) as f32, (v / cols * cell_px + pad) as f32);
                         let (uu, vv) = (u[0].clamp(half, 1.0 - half), u[1].clamp(half, 1.0 - half));
                         [(x0 + uu * size as f32) / aw as f32, (y0 + vv * size as f32) / ah as f32]
@@ -716,9 +803,10 @@ fn bake_material(
             })
             .collect();
         let info = format!(
-            "{n_inst} instance{}, {n_var} variant{}, atlas {aw}x{ah}{}, {}",
+            "{n_inst} instance{}, {n_var} variant{}{}, atlas {aw}x{ah}{}, {}",
             if n_inst == 1 { "" } else { "s" },
             if n_var == 1 { "" } else { "s" },
+            if by_face || by_aspect { format!(" ({n_cells} cells by face/aspect)") } else { String::new() },
             if size != size0 { format!(" (size {size0}->{size})") } else { String::new() },
             if c0.tile { format!("{tile_m} m per cell") } else { format!("stretched on {n_charts} faces") }
         );
@@ -983,8 +1071,14 @@ mod tests {
 
     /// Mean base colour (0..1) seen by the vertices near x = `x`.
     fn tint_at(g: &Glb, x: f32) -> [f32; 3] {
+        tint_where(g, |p, _| (p[0] - x).abs() < 0.2)
+    }
+
+    /// Mean base colour (0..1) seen by the vertices whose (position, normal) pass `keep`.
+    fn tint_where(g: &Glb, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f32; 3] {
         let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
         let (p, _) = g.accessor_f32(at["POSITION"].as_u64().unwrap() as usize).unwrap();
+        let (nrm, _) = g.accessor_f32(at["NORMAL"].as_u64().unwrap() as usize).unwrap();
         let uv = uvs(g);
         let img = &g.json["images"][0];
         let bytes = g.blob(img["bufferView"].as_u64().unwrap() as usize).unwrap();
@@ -994,7 +1088,7 @@ mod tests {
         let (w, h) = (info.width as usize, info.height as usize);
         let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
         for (i, t) in uv.iter().enumerate() {
-            if (p[i * 3] - x).abs() < 0.2 {
+            if keep(&p[i * 3..i * 3 + 3], &nrm[i * 3..i * 3 + 3]) {
                 let (px_x, px_y) = (((t[0] * w as f32) as usize).min(w - 1), ((t[1] * h as f32) as usize).min(h - 1));
                 for k in 0..3 {
                     acc[k] += px[(px_y * w + px_x) * 3 + k] as f32 / 255.0;
@@ -1046,6 +1140,67 @@ mod tests {
         // one 64 px cell with 8 px padding: [8.5, 71.5] / 80
         assert!((lo - 8.5 / 80.0).abs() < 1e-4 && (hi - 71.5 / 80.0).abs() < 1e-4, "{lo} {hi}");
         assert_eq!(uv.len(), 24, "4 corners per face, all at cell corners");
+    }
+
+    #[test]
+    fn plan_cells_groups_by_face_and_aspect() {
+        // one box: front/back 4:1, sides 2:1, top/bottom 2:1 (kinds 0 side, 1 top, 2 bottom)
+        let ch = [(0, 0, 4.0), (0, 0, 2.0), (0, 0, 4.02), (0, 0, 1.98), (0, 1, 2.0), (0, 2, 2.0)];
+        let (of, cells) = plan_cells(&ch, 1, false, false);
+        assert_eq!((of, cells), (vec![0; 6], vec![(0, 1, 1.0)]));
+        let (of, cells) = plan_cells(&ch, 1, true, false);
+        assert_eq!((of, cells), (vec![0, 0, 0, 0, 1, 2], vec![(0, 0, 1.0), (0, 1, 1.0), (0, 2, 1.0)]));
+        let (of, cells) = plan_cells(&ch, 1, false, true);
+        assert_eq!(of, [1, 0, 1, 0, 0, 0]);
+        assert_eq!(cells, [(0, 1, 2.0), (0, 1, 4.02)]);
+        let (of, cells) = plan_cells(&ch, 1, true, true);
+        assert_eq!(of, [1, 0, 1, 0, 2, 3]);
+        assert_eq!(cells.len(), 4);
+        // two variants never share a cell; more than 4 aspect clusters fall back to the median
+        let many: Vec<(usize, u8, f32)> = (0..7).map(|k| (k / 6, 0, 1.5f32.powi(k as i32 % 6))).collect();
+        let (of, cells) = plan_cells(&many, 2, false, true);
+        assert_eq!(of, [0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(cells, [(0, 1, 1.5f32.powi(3)), (1, 1, 1.0)]);
+    }
+
+    #[test]
+    fn bake_face_input_picks_a_cell_per_face_kind() {
+        // side red, top green, bottom blue (glTF Y-up: top normal = +Y)
+        let src = "size 64\nbase = sel(face, #ff0000, #00ff00, #0000ff)";
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(src)));
+        assert_clean(&g, 3);
+        assert!(rep.lines[0].contains("1 variant (3 cells") && rep.lines[0].contains("on 6 faces"), "{}", rep.lines[0]);
+        let (top, bottom, side) = (tint_where(&g, |_, n| n[1] > 0.9), tint_where(&g, |_, n| n[1] < -0.9), tint_where(&g, |_, n| n[1].abs() < 0.1));
+        assert!(top[1] > 0.8 && top[0] < 0.2, "{top:?}");
+        assert!(bottom[2] > 0.8 && bottom[1] < 0.2, "{bottom:?}");
+        assert!(side[0] > 0.8 && side[1] < 0.2, "{side:?}");
+        // tileable: the three kinds still get their own cell (atlas instead of REPEAT)
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(&src.replace("64", "64 tile"))));
+        assert!(rep.lines[0].contains("3 cells"), "{}", rep.lines[0]);
+        assert_eq!(g.json["samplers"][0]["wrapS"].as_u64(), Some(CLAMP_TO_EDGE as u64));
+        assert!(tint_where(&g, |_, n| n[1] > 0.9)[1] > 0.8);
+        // cylinder (chip): the cap is not the side
+        let (g, _) = bake(&textured(make_cylinder(0.5, 0.2, 32, 1), tex(src)));
+        let (top, side) = (tint_where(&g, |_, n| n[1] > 0.9), tint_where(&g, |_, n| n[1].abs() < 0.1));
+        assert!(top[1] > 0.8 && top[0] < 0.2 && side[0] > 0.8 && side[1] < 0.2, "{top:?} {side:?}");
+        // `face=` given on the material: one constant cell
+        let fixed = TexRef { set: vec![("face".into(), TexVal::Num(2.0))], ..tex(src) };
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), fixed));
+        assert!(!rep.lines[0].contains("cells"), "{}", rep.lines[0]);
+        assert!(tint_where(&g, |_, n| n[1] > 0.9)[2] > 0.8);
+    }
+
+    #[test]
+    fn bake_aspect_input_follows_each_face() {
+        // 2 x 1 x 0.5 m box: front/back 4:1, left/right and top/bottom 2:1 -> two cells
+        let src = "size 64\nbase = rgb(aspect/8, 0, 0)";
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(src)));
+        assert!(rep.lines[0].contains("(2 cells"), "{}", rep.lines[0]);
+        let (front, side, top) = (tint_where(&g, |_, n| n[2].abs() > 0.9)[0], tint_where(&g, |_, n| n[0].abs() > 0.9)[0], tint_where(&g, |_, n| n[1] > 0.9)[0]);
+        assert!((front - 0.5).abs() < 0.03 && (side - 0.25).abs() < 0.03 && (top - 0.25).abs() < 0.03, "{front} {side} {top}");
+        // a `param aspect` of the .ftex stays an ordinary param
+        let (_, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex("size 64\nparam aspect = 2\nbase = rgb(aspect/8)")));
+        assert!(!rep.lines[0].contains("cells"), "{}", rep.lines[0]);
     }
 
     #[test]
