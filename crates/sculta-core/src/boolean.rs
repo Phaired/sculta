@@ -45,6 +45,7 @@ struct Tri {
     tag_idx: u32,
     lineage: LineageId,
     mat_id: u16,
+    inst: u32,
     surface: Option<SurfaceRef>,
 }
 
@@ -80,6 +81,7 @@ impl Tri {
             tag_idx,
             lineage,
             mat_id,
+            inst: 0,
             surface,
         })
     }
@@ -117,6 +119,7 @@ impl Tri {
             tag_idx,
             lineage,
             mat_id,
+            inst: 0,
             surface: None,
         })
     }
@@ -884,6 +887,7 @@ struct OutTri {
     tag_idx: u32,
     lineage: LineageId,
     mat_id: u16,
+    inst: u32,
     surface: Option<SurfaceRef>,
 }
 
@@ -897,7 +901,7 @@ fn emit_poly_tris(
     flip: bool,
     tag_idx: u32,
     lineage: LineageId,
-    mat_id: u16,
+    (mat_id, inst): (u16, u32),
     surface: Option<SurfaceRef>,
     out: &mut Vec<OutTri>,
 ) {
@@ -947,7 +951,7 @@ fn emit_poly_tris(
         let area2 = (b - a).cross(c - a).len();
         let max_e = (b - a).len().max((c - b).len()).max((a - c).len()).max(1e-12);
         if area2 / max_e > 1e-8 {
-            out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id, surface });
+            out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id, inst, surface });
         }
         return;
     }
@@ -977,7 +981,7 @@ fn emit_poly_tris(
         let c = pts[(best_i + 1) % k];
         if best_h > 1e-8 {
             let v = if flip { [a, c, b] } else { [a, b, c] };
-            out.push(OutTri { v, tag_idx, lineage, mat_id, surface });
+            out.push(OutTri { v, tag_idx, lineage, mat_id, inst, surface });
         }
         pts.remove(best_i);
     }
@@ -985,7 +989,7 @@ fn emit_poly_tris(
     let area2 = (b - a).cross(c - a).len();
     let max_e = (b - a).len().max((c - b).len()).max((a - c).len()).max(1e-12);
     if area2 / max_e > 1e-8 {
-        out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id, surface });
+        out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id, inst, surface });
     }
 }
 
@@ -1039,7 +1043,8 @@ fn extract_tris(
         };
         let surf = f.surface.map(|sr| SurfaceRef::new(sr.id + surf_offset, sr.same_sense));
         for [a, b, c] in mesh.triangulate_face(fi) {
-            if let Some(tri) = Tri::from_verts(mesh.verts[a], mesh.verts[b], mesh.verts[c], tid, f.lineage, mid, surf) {
+            if let Some(mut tri) = Tri::from_verts(mesh.verts[a], mesh.verts[b], mesh.verts[c], tid, f.lineage, mid, surf) {
+                tri.inst = f.inst;
                 out.push(tri);
             }
         }
@@ -1068,7 +1073,7 @@ fn process_csg_side(
             if let Some(flip) = keep_decision(op, is_a, Loc::Outside) {
                 let v = if flip { [t.v[0], t.v[2], t.v[1]] } else { t.v };
                 let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, inst: t.inst, surface });
             }
             continue;
         }
@@ -1082,7 +1087,7 @@ fn process_csg_side(
             if let Some(flip) = keep_decision(op, is_a, loc) {
                 let v = if flip { [t.v[0], t.v[2], t.v[1]] } else { t.v };
                 let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, inst: t.inst, surface });
             }
             continue;
         }
@@ -1093,7 +1098,7 @@ fn process_csg_side(
             if let Some(flip) = keep_decision(op, is_a, loc) {
                 let v = if flip { [t.v[0], t.v[2], t.v[1]] } else { t.v };
                 let surface = if flip { t.surface.map(SurfaceRef::flipped) } else { t.surface };
-                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, surface });
+                out_tris.push(OutTri { v, tag_idx: t.tag_idx, lineage: t.lineage, mat_id: t.mat_id, inst: t.inst, surface });
             }
             continue;
         }
@@ -1105,7 +1110,7 @@ fn process_csg_side(
             c = c / (poly.len() as f64);
             let loc = classify_point_vs_mesh(c, t.normal, other_tris, other_bvh, &coplanar_cands);
             if let Some(flip) = keep_decision(op, is_a, loc) {
-                emit_poly_tris(poly, t.normal, flip, t.tag_idx, t.lineage, t.mat_id, t.surface, &mut out_tris);
+                emit_poly_tris(poly, t.normal, flip, t.tag_idx, t.lineage, (t.mat_id, t.inst), t.surface, &mut out_tris);
             }
         }
     }
@@ -1237,6 +1242,7 @@ fn assemble_clean_mesh(out_tris: Vec<OutTri>, tag_table: &[SmallVec<[String; 2]>
         m.verts.push(ot.v[2]);
         let mut f = Face::new(SmallVec::from_slice(&[base, base + 1, base + 2]), ot.lineage, ot.tag_idx);
         f.mat_id = ot.mat_id;
+        f.inst = ot.inst;
         f.surface = ot.surface;
         m.faces.push(f);
     }
@@ -1370,6 +1376,7 @@ fn seal_micro_tri_holes(mesh: &mut PolyMesh) -> bool {
             let src = &mesh.faces[src_fi];
             let mut nf_face = Face::new(SmallVec::from_slice(&[a, c, b]), src.lineage, src.op_id);
             nf_face.mat_id = src.mat_id;
+            nf_face.inst = src.inst;
             nf_face.surface = src.surface;
             mesh.faces.push(nf_face);
             used[i0] = true;

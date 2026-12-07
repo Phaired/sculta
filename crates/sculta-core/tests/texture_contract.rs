@@ -1,0 +1,376 @@
+//! Texture interface contract (contribute/sculta-tex.md): instance ids, metric UVs, GLB attributes.
+use sculta_core::boolean::{boolean_op, BoolOp};
+use sculta_core::math::Vec3;
+use sculta_core::mesh::{Material, PolyMesh, TexRef, TexVal};
+use sculta_core::ops;
+use sculta_core::primitives::*;
+use sculta_core::selector::{EdgeSelector, FaceSelector};
+use sculta_core::texuv::metric_uvs;
+use sculta_core::units::Unit;
+use std::collections::BTreeSet;
+use std::f64::consts::PI;
+
+fn insts(m: &PolyMesh) -> BTreeSet<u32> {
+    m.faces.iter().map(|f| f.inst).collect()
+}
+
+fn tagged(mut m: PolyMesh, inst: u32) -> PolyMesh {
+    for f in &mut m.faces {
+        f.inst = inst;
+    }
+    m
+}
+
+/// Every core operation must carry a uniform instance id to every output face.
+#[test]
+fn inst_survives_every_core_op() {
+    let b = tagged(make_box(2.0, 1.0, 0.5, 1), 7);
+    let c = tagged(make_cylinder(0.5, 1.0, 16, 1), 7);
+    let seven: BTreeSet<u32> = [7].into();
+    let mut rot = b.clone();
+    rot.translate(Vec3::new(1.0, 2.0, 3.0));
+    rot.rotate_deg(10.0, 20.0, 30.0);
+    rot.scale(Vec3::new(-1.0, 2.0, 1.0));
+    let mut app = b.clone();
+    app.append_mesh(&rot);
+    let trs = sculta_core::instancing::Trs::from_translation_rot_deg_scale(Vec3::X, Vec3::new(0.0, 0.0, 45.0), Vec3::new(2.0, 2.0, 2.0));
+    let cases: Vec<(&str, PolyMesh)> = vec![
+        ("triangulated", b.triangulated()),
+        ("transform", rot),
+        ("append", app),
+        ("trs", trs.transform_mesh(&b)),
+        ("union", boolean_op(&b, &c, BoolOp::Union, None, 2).unwrap()),
+        ("cut", boolean_op(&b, &c, BoolOp::Difference, None, 2).unwrap()),
+        ("intersect", boolean_op(&b, &c, BoolOp::Intersect, None, 2).unwrap()),
+        ("extrude", ops::extrude_faces(&b, &FaceSelector::parse_simple("top").unwrap(), 0.3, None, 2).unwrap()),
+        ("pocket", ops::extrude_faces(&b, &FaceSelector::parse_simple("top").unwrap(), -0.2, None, 2).unwrap()),
+        ("inset", ops::inset_faces(&b, &FaceSelector::parse_simple("top").unwrap(), 0.1, -0.05, 2).unwrap()),
+        ("bevel_vertical", ops::bevel_edges(&b, &EdgeSelector::parse_simple("vertical").unwrap(), 0.1, 3, 2).unwrap()),
+        ("bevel_top", ops::bevel_edges(&b, &EdgeSelector::parse_simple("top").unwrap(), 0.1, 2, 2).unwrap()),
+        ("bevel_all", ops::bevel_edges(&b, &EdgeSelector::All, 0.05, 1, 2).unwrap()),
+        ("bevel_cyl", ops::bevel_edges(&c, &EdgeSelector::parse_simple("top").unwrap(), 0.05, 2, 2).unwrap()),
+        ("subsurf", ops::subsurf_catmull_clark(&b, 2, 2)),
+        ("shell", ops::shell_solid(&b, 0.05, true, 2).unwrap()),
+        ("shell_closed", ops::shell_solid(&c, 0.05, false, 2).unwrap()),
+        ("mirror", ops::mirror_mesh(&b, 'x', true, 2).unwrap()),
+        ("decimate", ops::decimate_mesh(&make_sphere(1.0, 16, 8, 1).pipe(|m| tagged(m, 7)), 0.5, None, 2).unwrap()),
+        ("subdivide_for_deform", sculta_core::deform::subdivide_for_deform(&b, 'x', 4, 2)),
+        ("solidify", sculta_core::deform::solidify_mesh(&b, 0.05, -1.0, false, 2).unwrap()),
+        ("deform", sculta_core::deform::deform_simple(&b, "twist", 'x', 30.0, 1.0, 4, 2).unwrap()),
+        ("bisect", sculta_core::remesh::bisect_mesh(&b, Vec3::X, 0.2, true, 2).unwrap()),
+    ];
+    let bad: Vec<_> = cases.iter().filter(|(_, m)| insts(m) != seven).map(|(n, m)| (*n, insts(m))).collect();
+    assert!(bad.is_empty(), "inst not propagated: {bad:?}");
+    // A voxel remesh destroys face identity: documented as inst 0.
+    let vox = sculta_core::remesh::remesh_voxel(&b, 0.1, 2).unwrap();
+    assert!(insts(&vox).is_subset(&[0, 7].into()));
+}
+
+trait Pipe: Sized {
+    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
+        f(self)
+    }
+}
+impl Pipe for PolyMesh {}
+
+#[test]
+fn copies_are_numbered_and_survive_a_boolean() {
+    let b = make_box(2.0, 1.0, 0.5, 1);
+    // Three touching copies along X (unioned), then a cylinder along X drilled through all of them.
+    let row = ops::array_linear(&b, 3, Vec3::new(2.0, 0.0, 0.0), true, 2).unwrap();
+    assert_eq!(insts(&row), [1, 2, 3].into());
+    let mut drill = make_cylinder(0.15, 10.0, 16, 3);
+    drill.rotate_deg(0.0, 90.0, 0.0);
+    let cut = boolean_op(&row, &drill, BoolOp::Difference, None, 4).unwrap();
+    // The drill is untagged: its walls keep inst 0 (like its material), the copies keep theirs.
+    assert_eq!(insts(&cut), [0, 1, 2, 3].into());
+    for (fi, f) in cut.faces.iter().enumerate().filter(|(_, f)| f.inst != 0) {
+        let k = (f.inst - 1) as f64;
+        let x = cut.face_centroid(fi).x;
+        assert!(x >= 2.0 * k - 1.0 - 1e-6 && x <= 2.0 * k + 1.0 + 1e-6, "face {fi} inst {} at x={x}", f.inst);
+    }
+    assert_eq!(insts(&cut.triangulated()), [0, 1, 2, 3].into());
+    // Nested copies number row-major (outer copy major): 2 rows of 3 -> 1..=6.
+    let grid = ops::array_linear(&row, 2, Vec3::new(0.0, 3.0, 0.0), false, 5).unwrap();
+    assert_eq!(insts(&grid), (1..=6).collect());
+    let far = grid.faces.iter().position(|f| f.inst == 6).unwrap();
+    let c = grid.face_centroid(far);
+    assert!(c.x > 2.9 && c.y > 2.4, "inst 6 is the last copy of the last row, got {c:?}");
+    let ring = ops::array_radial_ex(&b, 5, 4.0, 'z', false, 6).unwrap();
+    assert_eq!(insts(&ring), (1..=5).collect());
+    // A single copy is not an instance set.
+    assert_eq!(insts(&ops::array_linear(&b, 1, Vec3::X, true, 7).unwrap()), [0].into());
+}
+
+fn span(uv: &[[f32; 2]], k: usize) -> f64 {
+    let (lo, hi) = uv.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
+    (hi - lo) as f64
+}
+
+fn face_with_tag(m: &PolyMesh, tag: &str) -> usize {
+    m.faces.iter().position(|f| f.has_tag(tag)).unwrap_or_else(|| panic!("no face tagged {tag}: {:?}", m.tag_histogram()))
+}
+
+#[test]
+fn metric_uvs_follow_the_surface_in_metres() {
+    let b = make_box(2.0, 1.0, 0.5, 1);
+    let top = face_with_tag(&b, "top");
+    let uv = metric_uvs(&b, top, 1.0);
+    assert!((span(&uv, 0) - 2.0).abs() < 1e-6 && (span(&uv, 1) - 1.0).abs() < 1e-6, "{uv:?}");
+    // +Z face: u along +X, v along +Y.
+    for (ci, &vi) in b.faces[top].verts.iter().enumerate() {
+        let p = b.verts[vi];
+        assert!((uv[ci][0] as f64 - p.x).abs() < 1e-6 && (uv[ci][1] as f64 - p.y).abs() < 1e-6);
+    }
+    // Front (-Y) face: u along +X, v along +Z (upright).
+    let front = face_with_tag(&b, "front");
+    let uv = metric_uvs(&b, front, 1.0);
+    for (ci, &vi) in b.faces[front].verts.iter().enumerate() {
+        let p = b.verts[vi];
+        assert!((uv[ci][0] as f64 - p.x).abs() < 1e-6 && (uv[ci][1] as f64 - p.z).abs() < 1e-6, "{uv:?}");
+    }
+    // Millimetre scenes export metres.
+    let uv = metric_uvs(&b, top, Unit::Millimeter.meters_per_unit());
+    assert!((span(&uv, 0) - 0.002).abs() < 1e-9);
+    // The frame follows the part: a plank turned 90 degrees keeps u along its length.
+    let mut turned = b.clone();
+    turned.rotate_deg(0.0, 0.0, 90.0);
+    turned.translate(Vec3::new(5.0, 6.0, 7.0));
+    let uv = metric_uvs(&turned, face_with_tag(&turned, "top"), 1.0);
+    let (su, sv) = (span(&uv, 0), span(&uv, 1));
+    assert!((su.max(sv) - 2.0).abs() < 1e-6 && (su.min(sv) - 1.0).abs() < 1e-6);
+    assert!(uv.iter().all(|p| p[0].abs() < 1.01 && p[1].abs() < 1.01), "UVs stay centred on the part: {uv:?}");
+
+    // Cylinder r=0.5: the side unrolls to its circumference (pi) by its height.
+    let c = make_cylinder(0.5, 1.0, 32, 1);
+    let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+    for fi in (0..c.faces.len()).filter(|&fi| c.face_normal(fi).z.abs() < 0.5) {
+        let uv = metric_uvs(&c, fi, 1.0);
+        assert!((span(&uv, 0) - PI / 32.0).abs() < 1e-5, "one facet = 1/32 of the circumference");
+        assert!((span(&uv, 1) - 1.0).abs() < 1e-6);
+        lo = lo.min(uv.iter().map(|p| p[0] as f64).fold(f64::MAX, f64::min));
+        hi = hi.max(uv.iter().map(|p| p[0] as f64).fold(f64::MIN, f64::max));
+    }
+    assert!((hi - lo - PI).abs() < 1e-5, "side spans pi, got {}", hi - lo);
+
+    // A stale surface reference (verts moved without the surface) falls back to triplanar.
+    let moved = sculta_core::instancing::Trs::from_translation(Vec3::new(0.0, 0.0, 9.0)).transform_mesh(&b);
+    let uv = metric_uvs(&moved, top, 1.0);
+    assert!((span(&uv, 0) - 2.0).abs() < 1e-6 && (span(&uv, 1) - 1.0).abs() < 1e-6);
+}
+
+/// `u x v` is the outward normal on every face (textures never mirrored), no seam inside a face.
+#[test]
+fn metric_uvs_are_never_mirrored() {
+    let mut bore = boolean_op(&make_box(2.0, 2.0, 1.0, 1), &make_cylinder(0.5, 3.0, 32, 2), BoolOp::Difference, None, 3).unwrap();
+    bore.rotate_deg(20.0, 30.0, 40.0);
+    let mut flipped = make_cone(0.6, 0.2, 1.0, 32, 1);
+    flipped.scale(Vec3::new(1.0, 1.0, -1.0));
+    let mut unwrapped = make_box(2.0, 1.0, 0.5, 1).triangulated();
+    unwrapped.clear_surfaces();
+    let parts: Vec<(&str, PolyMesh)> = vec![
+        ("box", make_box(2.0, 1.0, 0.5, 1)),
+        ("cyl", make_cylinder(0.5, 1.0, 32, 1)),
+        ("cone", make_cone(0.5, 0.0, 1.0, 32, 1)),
+        ("frustum", make_cone(0.3, 0.6, 1.0, 32, 1)),
+        ("flipped", flipped),
+        ("sphere", make_sphere(1.0, 32, 16, 1)),
+        ("torus", make_torus(2.0, 0.5, 32, 16, 1)),
+        ("revolve", make_revolve(&[(0.5, 0.0), (1.0, 0.0), (0.7, 1.0), (0.5, 1.0)], 32, 1).unwrap()),
+        ("extrude2d", make_extrude_2d(&[(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 2.0), (0.0, 1.0)], 0.0, 1.0, 1).unwrap()),
+        ("pipe", make_pipe(1.0, 0.6, 2.0, 32, 1).unwrap()),
+        ("text", make_text_3d("A8", 1.0, 0.2, 1).unwrap()),
+        ("bore", bore),
+        ("triplanar", unwrapped),
+    ];
+    for (name, m) in &parts {
+        let m = m.triangulated();
+        let mut analytic = 0usize;
+        for fi in 0..m.faces.len() {
+            let area = m.face_area(fi);
+            if area < 1e-9 {
+                continue;
+            }
+            analytic += m.faces[fi].surface.is_some() as usize;
+            let uv = metric_uvs(&m, fi, 1.0);
+            let d = |a: usize, b: usize, k: usize| (uv[b][k] - uv[a][k]) as f64;
+            let uv_area = 0.5 * (d(0, 1, 0) * d(0, 2, 1) - d(0, 2, 0) * d(0, 1, 1));
+            assert!(uv_area > 0.0, "{name}: face {fi} mirrored or degenerate (uv area {uv_area}, 3D {area})");
+            // No seam jump inside a face: its UV extent stays comparable to its 3D size.
+            let p: Vec<Vec3> = m.faces[fi].verts.iter().map(|&vi| m.verts[vi]).collect();
+            let diam = (p[1] - p[0]).len().max((p[2] - p[1]).len()).max((p[0] - p[2]).len());
+            assert!(span(&uv, 0).hypot(span(&uv, 1)) < 3.0 * diam, "{name}: face {fi} uv {uv:?} vs 3D size {diam}");
+        }
+        if !matches!(*name, "triplanar") {
+            assert!(analytic * 2 > m.faces.len(), "{name}: primitives should carry analytic surfaces");
+        }
+    }
+}
+
+fn glb_json(glb: &[u8]) -> (serde_json::Value, &[u8]) {
+    let jl = u32::from_le_bytes(glb[12..16].try_into().expect("glb header")) as usize;
+    (serde_json::from_slice(&glb[20..20 + jl]).expect("glb json"), &glb[20 + jl + 8..])
+}
+
+fn read_f32(json: &serde_json::Value, bin: &[u8], acc: &serde_json::Value) -> Vec<f32> {
+    let a = &json["accessors"][acc.as_u64().expect("accessor") as usize];
+    let bv = &json["bufferViews"][a["bufferView"].as_u64().expect("accessor") as usize];
+    assert_eq!(a["componentType"], 5126);
+    let off = bv["byteOffset"].as_u64().expect("accessor") as usize;
+    let comps = match a["type"].as_str().expect("accessor") { "SCALAR" => 1, "VEC2" => 2, _ => 3 };
+    let n = a["count"].as_u64().expect("accessor") as usize * comps;
+    assert_eq!(bv["byteLength"].as_u64().expect("accessor") as usize, n * 4);
+    (0..n).map(|i| f32::from_le_bytes(bin[off + 4 * i..off + 4 * i + 4].try_into().expect("accessor"))).collect()
+}
+
+fn tex_material() -> Material {
+    Material {
+        name: "oak".into(),
+        tex: Some(Box::new(TexRef {
+            src: "chene.ftex".into(),
+            seed: 3,
+            tile: 0.6,
+            set: vec![("usure".into(), TexVal::Num(0.4))],
+            per: vec![("teinte".into(), vec![TexVal::Str("#1a1a1a".into()), TexVal::Str("#b3121b".into())])],
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn textured_glb_carries_uvs_instances_and_texref() {
+    let mut planks = ops::array_linear(&make_box(2.0, 1.0, 0.5, 1), 3, Vec3::new(2.0, 0.0, 0.0), true, 2).unwrap();
+    planks.assign_material(tex_material(), None);
+    let check = |glb: &[u8]| {
+        let (json, bin) = glb_json(glb);
+        let tex: TexRef = serde_json::from_value(json["materials"][0]["extras"]["sculta_tex"].clone()).unwrap();
+        assert_eq!(Some(&tex), tex_material().tex.as_deref());
+        let attrs = &json["meshes"][0]["primitives"][0]["attributes"];
+        let inst = read_f32(&json, bin, &attrs["_INST"]);
+        let uv = read_f32(&json, bin, &attrs["TEXCOORD_0"]);
+        let pos = read_f32(&json, bin, &attrs["POSITION"]);
+        let nrm = read_f32(&json, bin, &attrs["NORMAL"]);
+        assert_eq!(inst.len() * 2, uv.len());
+        assert_eq!(inst.len() * 3, pos.len());
+        assert_eq!(inst.iter().map(|&i| i as u32).collect::<BTreeSet<_>>(), [1, 2, 3].into());
+        let mut tops = 0;
+        // Top faces (glTF +Y up, metres): each plank is centred on its own frame, u = +X.
+        for i in 0..inst.len() {
+            let (x, y) = (pos[3 * i], pos[3 * i + 1]);
+            if (y - 0.00025).abs() < 1e-7 && nrm[3 * i + 1] > 0.99 {
+                assert!(uv[2 * i].abs() < 0.001 + 1e-7 && uv[2 * i + 1].abs() < 0.0005 + 1e-7);
+                assert!((uv[2 * i] - (x - 0.002 * (inst[i] - 1.0))).abs() < 1e-7, "u follows +X within plank {}: u={} x={}", inst[i], uv[2 * i], x);
+                // glTF v runs down the image: TEXCOORD v = -(Sculta +Y) = glTF +Z.
+                assert!((uv[2 * i + 1] - pos[3 * i + 2]).abs() < 1e-7);
+                tops += 1;
+            }
+        }
+        assert_eq!(tops, 12);
+    };
+    check(&sculta_core::export::write_glb_bytes_with_unit(&planks, true, Unit::Millimeter).unwrap());
+    let arc = std::sync::Arc::new(planks);
+    check(&sculta_core::export::write_scene_glb_bytes_with_unit(&[("planks", &arc, [0.0; 3])], true, Unit::Millimeter).unwrap());
+}
+
+#[test]
+fn untextured_glb_is_unchanged_by_instance_ids() {
+    let mut tagged_mesh = ops::array_linear(&make_box(2.0, 1.0, 0.5, 1), 3, Vec3::new(2.0, 0.0, 0.0), true, 2).unwrap();
+    tagged_mesh.assign_material(Material { name: "steel".into(), ..Default::default() }, None);
+    let plain = tagged(tagged_mesh.clone(), 0);
+    assert_eq!(
+        sculta_core::export::write_glb_bytes(&tagged_mesh, true).unwrap(),
+        sculta_core::export::write_glb_bytes(&plain, true).unwrap()
+    );
+    let (json, _) = glb_json(&sculta_core::export::write_glb_bytes(&tagged_mesh, true).unwrap());
+    let text = json.to_string();
+    assert!(!text.contains("_INST") && !text.contains("TEXCOORD_0") && !text.contains("extras\":{\"sculta_tex"), "{text}");
+
+    // Scene export: identical untextured parts still share one mesh; textured ones never do.
+    let (a, b) = (std::sync::Arc::new(tagged_mesh.clone()), std::sync::Arc::new(plain));
+    let scene = |x: &std::sync::Arc<PolyMesh>, y: &std::sync::Arc<PolyMesh>| {
+        sculta_core::export::write_scene_glb_bytes(&[("a", x, [0.0; 3]), ("b", y, [9.0, 0.0, 0.0])], true).unwrap()
+    };
+    assert_eq!(scene(&a, &a), scene(&b, &b));
+    assert_eq!(glb_json(&scene(&a, &b)).0["meshes"].as_array().unwrap().len(), 1);
+    let mut t = tagged_mesh;
+    t.materials[0] = tex_material();
+    let (ta, tb) = (std::sync::Arc::new(t.clone()), std::sync::Arc::new(t));
+    assert_eq!(glb_json(&scene(&ta, &tb)).0["meshes"].as_array().unwrap().len(), 2);
+    assert_eq!(glb_json(&scene(&ta, &ta)).0["meshes"].as_array().unwrap().len(), 1);
+}
+
+fn row3() -> PolyMesh {
+    ops::array_linear(&make_box(2.0, 1.0, 0.5, 1), 3, Vec3::new(2.0, 0.0, 0.0), true, 2).expect("array")
+}
+
+/// Rebuild ops on a mesh with several instance ids: every face keeps the id of its own copy.
+#[test]
+fn mixed_instance_ids_stay_with_their_copy() {
+    let row = row3();
+    let top = FaceSelector::parse_simple("top").unwrap();
+    let cases: Vec<(&str, PolyMesh)> = vec![
+        ("bisect", sculta_core::remesh::bisect_mesh(&row, Vec3::Y, 0.1, true, 3).unwrap()),
+        ("extrude", ops::extrude_faces(&row, &top, 0.3, None, 3).unwrap()),
+        ("pocket", ops::extrude_faces(&row, &top, -0.1, None, 3).unwrap()),
+        ("inset", ops::inset_faces(&row, &top, 0.1, -0.05, 3).unwrap()),
+        ("bevel_top", ops::bevel_edges(&row, &EdgeSelector::parse_simple("top").unwrap(), 0.05, 2, 3).unwrap()),
+        ("shell", ops::shell_solid(&row, 0.05, true, 3).unwrap()),
+        ("subsurf", ops::subsurf_catmull_clark(&row.triangulated(), 1, 3)),
+    ];
+    for (name, m) in &cases {
+        assert_eq!(insts(m), [1, 2, 3].into(), "{name}");
+        // Bevel and shell rebuild whole faces: ids are then nearest-source-face, not exact.
+        for (fi, f) in m.faces.iter().enumerate().filter(|_| !matches!(*name, "bevel_top" | "shell")) {
+            // Copy k spans x in [2k-1, 2k+1]; subsurf shrinks the solid, nothing grows past it.
+            let (k, x) = ((f.inst - 1) as f64, m.face_centroid(fi).x);
+            assert!((x - 2.0 * k).abs() <= 1.0 + 1e-6, "{name}: face {fi} inst {} at x={x}", f.inst);
+        }
+    }
+}
+
+/// Instance ids never change the geometry of untextured parts: every op gives the same GLB
+/// whether the input copies are numbered or not.
+#[test]
+fn instance_ids_never_change_untextured_geometry() {
+    let glb = |m: &PolyMesh| sculta_core::export::write_glb_bytes(m, true).unwrap();
+    let row = row3();
+    let plain = tagged(row.clone(), 0);
+    // Arrays of surface-less solids (nothing but ids could keep coplanar copies apart): same
+    // result as plain unions of untagged copies, touching and overlapping.
+    let mut bare = make_box(2.0, 1.0, 0.5, 1);
+    bare.clear_surfaces();
+    for step in [2.0, 1.5] {
+        let arr = ops::array_linear(&bare, 3, Vec3::new(step, 0.0, 0.0), true, 2).unwrap();
+        let mut acc = bare.clone();
+        for i in 1..3 {
+            let mut c = bare.clone();
+            c.translate(Vec3::new(step * i as f64, 0.0, 0.0));
+            acc = boolean_op(&acc, &c, BoolOp::Union, None, 2).unwrap();
+        }
+        assert_eq!(glb(&arr), glb(&acc), "array step {step}");
+        assert_eq!(arr.faces.len(), acc.faces.len());
+    }
+    let top = FaceSelector::parse_simple("top").unwrap();
+    let drill = make_cylinder(0.2, 3.0, 16, 9);
+    type Op<'a> = (&'a str, Box<dyn Fn(&PolyMesh) -> PolyMesh + 'a>);
+    let bevel = |sel: &'static str, w: f64, segs: usize| -> Box<dyn Fn(&PolyMesh) -> PolyMesh> {
+        Box::new(move |m: &PolyMesh| ops::bevel_edges(m, &EdgeSelector::parse_simple(sel).unwrap(), w, segs, 3).unwrap())
+    };
+    let ops_list: Vec<Op> = vec![
+        ("bevel_top", bevel("top", 0.05, 2)),
+        ("bevel_vertical", bevel("vertical", 0.1, 3)),
+        ("bevel_all", bevel("all", 0.03, 1)),
+        ("shell", Box::new(|m| ops::shell_solid(m, 0.05, true, 3).unwrap())),
+        ("extrude", Box::new(|m| ops::extrude_faces(m, &top, 0.3, None, 3).unwrap())),
+        ("pocket", Box::new(|m| ops::extrude_faces(m, &top, -0.1, None, 3).unwrap())),
+        ("inset", Box::new(|m| ops::inset_faces(m, &top, 0.1, -0.05, 3).unwrap())),
+        ("bisect", Box::new(|m| sculta_core::remesh::bisect_mesh(m, Vec3::Y, 0.1, true, 3).unwrap())),
+        ("cut", Box::new(|m| boolean_op(m, &drill, BoolOp::Difference, None, 3).unwrap())),
+        ("union", Box::new(|m| boolean_op(m, &drill, BoolOp::Union, None, 3).unwrap())),
+        ("decimate", Box::new(|m| ops::decimate_mesh(&m.triangulated(), 0.6, None, 3).unwrap())),
+        ("subsurf", Box::new(|m| ops::subsurf_catmull_clark(m, 1, 3))),
+    ];
+    let differing: Vec<&str> = ops_list.iter().filter(|(_, op)| glb(&op(&row)) != glb(&op(&plain))).map(|(n, _)| *n).collect();
+    assert!(differing.is_empty(), "instance ids changed the geometry of: {differing:?}");
+}

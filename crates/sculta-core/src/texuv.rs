@@ -1,0 +1,177 @@
+//! Metric texture coordinates (metres) for faces of textured materials
+//! (`Material.tex`, see `contribute/sculta-tex.md`).
+//!
+//! Per face, in this order:
+//! 1. analytic `surface` (when the corners still lie on it): Plane → in-plane frame derived from
+//!    `ref_dir`; Cylinder → `(angle·r, axial)`; Cone → `(angle·r(z), slant)`; Sphere →
+//!    `(lon·R, lat·R)`; Torus → `(u·R, v·r)`. Angles are unwrapped around the face centroid, so a
+//!    face never straddles the ±π seam;
+//! 2. explicit `uvs` (from `unwrap()`), scaled to metres by the mesh-wide 3D/UV area ratio
+//!    (one factor per mesh keeps UV islands continuous);
+//! 3. triplanar projection on the dominant normal axis.
+//!
+//! Orientation (Sculta is Z-up): `u × v` is always the outward normal (textures are never
+//! mirrored) and `v` points "up" (+Z, else +Y, else +X). A +Z face has `u = +X, v = +Y`; a −Y
+//! (front) face has `u = +X, v = +Z`. Coordinates are locked to the surface frame, so they follow
+//! the part through rigid transforms.
+
+use crate::analytic::AnalyticSurface;
+use crate::math::Vec3;
+use crate::mesh::PolyMesh;
+use std::f64::consts::TAU;
+
+#[inline]
+fn up_score(d: Vec3) -> f64 {
+    d.z + 1e-3 * d.y + 1e-6 * d.x
+}
+
+/// In-plane frame `(u, v)` for outward normal `n` and in-plane direction `r`: `v` is whichever of
+/// `±r`, `±n×r` points most "up", and `u = v × n` (so `u × v = n`).
+fn plane_frame(n: Vec3, r: Vec3) -> (Vec3, Vec3) {
+    let s = n.cross(r);
+    let v = [s, -r, -s].into_iter().fold(r, |b, c| if up_score(c) > up_score(b) { c } else { b });
+    (v.cross(n), v)
+}
+
+/// Wraps an angle difference to `[-π, π]`.
+#[inline]
+fn wrap(a: f64) -> f64 {
+    a - TAU * (a / TAU).round()
+}
+
+/// Mesh-wide factor turning explicit `Face::uvs` into model units: `sqrt(Σ 3D area / Σ UV area)`.
+pub fn explicit_uv_scale(mesh: &PolyMesh) -> f64 {
+    let (mut a3, mut a2) = (0.0f64, 0.0f64);
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let n = f.verts.len();
+        if n < 3 || f.uvs.len() != n {
+            continue;
+        }
+        let mut s = 0.0f64;
+        for i in 0..n {
+            let (p, q) = (f.uvs[i], f.uvs[(i + 1) % n]);
+            s += p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64;
+        }
+        a2 += 0.5 * s.abs();
+        a3 += mesh.face_area(fi);
+    }
+    if a2 > 1e-18 && a3 > 0.0 { (a3 / a2).sqrt() } else { 1.0 }
+}
+
+/// Metric UVs (metres) of face `face_idx`, one per corner. `meters_per_unit` is the scene unit
+/// scale ([`crate::units::Unit::meters_per_unit`]).
+pub fn metric_uvs(mesh: &PolyMesh, face_idx: usize, meters_per_unit: f64) -> Vec<[f32; 2]> {
+    let f = &mesh.faces[face_idx];
+    let explicit = if f.uvs.len() == f.verts.len() { explicit_uv_scale(mesh) } else { 1.0 };
+    metric_uvs_scaled(mesh, face_idx, meters_per_unit, explicit)
+}
+
+/// [`metric_uvs`] with the [`explicit_uv_scale`] factor precomputed (whole-mesh export loops).
+pub fn metric_uvs_scaled(mesh: &PolyMesh, face_idx: usize, meters_per_unit: f64, explicit_scale: f64) -> Vec<[f32; 2]> {
+    let f = &mesh.faces[face_idx];
+    let pts: Vec<Vec3> = f.verts.iter().map(|&vi| mesh.verts[vi]).collect();
+    let n_out = mesh.face_normal(face_idx);
+    let k = meters_per_unit;
+    let out = |uv: Vec<(f64, f64)>| uv.into_iter().map(|(u, v)| [(u * k) as f32, (v * k) as f32]).collect();
+
+    if let Some((surf, sr)) = f.surface.and_then(|sr| mesh.surfaces.get(sr.id as usize).map(|s| (*s, sr))) {
+        if let Some(uv) = analytic_uvs(&surf, sr.same_sense, &pts, n_out) {
+            return out(uv);
+        }
+    }
+    if f.uvs.len() == f.verts.len() && !f.uvs.is_empty() {
+        return out(f.uvs.iter().map(|uv| (uv[0] as f64 * explicit_scale, uv[1] as f64 * explicit_scale)).collect());
+    }
+    // Triplanar: axis-aligned frame of the dominant normal axis, world origin.
+    let (ax, ay, az) = (n_out.x.abs(), n_out.y.abs(), n_out.z.abs());
+    let (axis, r) = if az >= ax && az >= ay {
+        (Vec3::Z * n_out.z.signum(), Vec3::X)
+    } else if ax >= ay {
+        (Vec3::X * n_out.x.signum(), Vec3::Z)
+    } else {
+        (Vec3::Y * n_out.y.signum(), Vec3::Z)
+    };
+    let (u, v) = plane_frame(axis, r);
+    out(pts.iter().map(|p| (p.dot(u), p.dot(v))).collect())
+}
+
+/// Surface parametrisation of the corners `pts`, or `None` when they no longer lie on `surf`
+/// (stale reference after a non-tracked transform or deformation).
+fn analytic_uvs(surf: &AnalyticSurface, same_sense: bool, pts: &[Vec3], n_out: Vec3) -> Option<Vec<(f64, f64)>> {
+    if pts.is_empty() {
+        return None;
+    }
+    let diam = pts.iter().map(|p| (*p - pts[0]).len()).fold(0.0, f64::max);
+    let on = |tol: f64| pts.iter().all(|p| surf.signed_distance(*p).abs() <= tol);
+    let (o, a, r) = match *surf {
+        AnalyticSurface::Plane { origin, normal, ref_dir } => {
+            let n = if same_sense { normal } else { -normal };
+            if !on(1e-9 + 1e-4 * diam) || (n_out.len_sq() > 0.5 && n_out.dot(n) < 0.99) {
+                return None;
+            }
+            let (u, v) = plane_frame(n, ref_dir);
+            return Some(pts.iter().map(|p| ((*p - origin).dot(u), (*p - origin).dot(v))).collect());
+        }
+        AnalyticSurface::Cylinder { origin, axis, ref_dir, .. }
+        | AnalyticSurface::Cone { origin, axis, ref_dir, .. } => (origin, axis, ref_dir),
+        AnalyticSurface::Sphere { center, axis, ref_dir, .. }
+        | AnalyticSurface::Torus { center, axis, ref_dir, .. } => (center, axis, ref_dir),
+    };
+    // Revolution surfaces: (angle about the axis, axial coordinate, radial distance) per corner.
+    let t = a.cross(r);
+    let polar = |p: Vec3| {
+        let d = p - o;
+        let z = d.dot(a);
+        let rad = d - a * z;
+        (rad.dot(t).atan2(rad.dot(r)), z, rad.len())
+    };
+    let cen = polar(pts.iter().fold(Vec3::ZERO, |s, p| s + *p) / pts.len() as f64);
+    let pc: Vec<(f64, f64, f64)> = pts
+        .iter()
+        .map(|&p| {
+            let (th, z, rho) = polar(p);
+            // Corners on the axis (cone apex, sphere poles) take the face's own angle.
+            (if rho > 1e-9 * (1.0 + diam) { cen.0 + wrap(th - cen.0) } else { cen.0 }, z, rho)
+        })
+        .collect();
+    // Keep `v` pointing up (flip both axes = half-turn), mirror `u` on inward-facing faces.
+    let sv = if up_score(a) < 0.0 { -1.0 } else { 1.0 };
+    let su = if same_sense { sv } else { -sv };
+    // Chord sagitta of the coarsest analytic tessellation (16 segments) is ~2% of the radius.
+    let uv: Vec<(f64, f64)> = match *surf {
+        AnalyticSurface::Cylinder { radius, .. } => {
+            if !on(0.03 * radius + 1e-9) {
+                return None;
+            }
+            pc.iter().map(|&(th, z, _)| (th * radius * su, z * sv)).collect()
+        }
+        AnalyticSurface::Cone { base_radius, semi_angle, .. } => {
+            let (ta, ca) = (semi_angle.tan(), semi_angle.cos().max(1e-9));
+            let rmax = pc.iter().map(|c| c.2).fold(0.0, f64::max);
+            if !on(0.03 * rmax + 1e-9) {
+                return None;
+            }
+            pc.iter().map(|&(th, z, _)| (th * (base_radius + z * ta).max(0.0) * su, z / ca * sv)).collect()
+        }
+        AnalyticSurface::Sphere { radius, .. } => {
+            if !on(0.03 * radius + 1e-9) {
+                return None;
+            }
+            pc.iter().map(|&(th, z, rho)| (th * radius * su, z.atan2(rho) * radius * sv)).collect()
+        }
+        AnalyticSurface::Torus { major_radius, minor_radius, .. } => {
+            if !on(0.03 * (major_radius + minor_radius) + 1e-9) {
+                return None;
+            }
+            let phi_c = cen.1.atan2(cen.2 - major_radius);
+            pc.iter()
+                .map(|&(th, z, rho)| {
+                    let phi = phi_c + wrap(z.atan2(rho - major_radius) - phi_c);
+                    (th * major_radius * su, phi * minor_radius * sv)
+                })
+                .collect()
+        }
+        AnalyticSurface::Plane { .. } => return None,
+    };
+    Some(uv)
+}

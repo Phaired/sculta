@@ -1241,6 +1241,11 @@ impl Scene {
         let a = Arc::clone(self.get_part(target)?);
         let b = Arc::clone(self.get_part(other)?);
         let op = self.next_op();
+        // A cut/intersect tool must not leak its instance ids onto the walls it leaves behind.
+        let mut b = b;
+        if op_kind != BoolOp::Union && b.max_inst() != 0 {
+            Arc::make_mut(&mut b).faces.iter_mut().for_each(|f| f.inst = 0);
+        }
         let res = boolean_op(&a, &b, op_kind, Some(other), op).map_err(SceneError::OpFailed)?;
         let inv = self.set_part(target, res)?;
         if !keep_other && target != other {

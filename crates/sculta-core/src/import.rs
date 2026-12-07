@@ -902,6 +902,7 @@ pub fn union_glb_parts(parts: Vec<(String, PolyMesh)>) -> Result<PolyMesh, Strin
                         }).collect::<SmallVec<[usize; 4]>>();
                         let fi = shell.add_face(ring, src.op_id, Some("imported"));
                         shell.faces[fi].mat_id = src.mat_id;
+                        shell.faces[fi].inst = src.inst;
                     }
                     if shell.signed_volume() <= 0.0 {
                         return Err(format!("cannot union inward or volume-less shell in '{name}'"));

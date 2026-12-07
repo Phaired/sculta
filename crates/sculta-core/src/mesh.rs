@@ -137,7 +137,9 @@ pub struct Face {
     #[serde(default)]
     pub surface: Option<SurfaceRef>,
     /// Instance id (1-based) set by `add(..., at=[...])` / array / radial copies; 0 = none.
-    /// Indexes per-instance texture parameters. Propagated like `mat_id`.
+    /// Indexes per-instance texture parameters. Propagated like `mat_id`, but strictly passive:
+    /// it never influences geometry or topology (faces of two instances may still be merged by
+    /// boolean clean-up, the surviving face keeps its own id).
     #[serde(default)]
     pub inst: u32,
 }
@@ -438,6 +440,36 @@ impl PolyMesh {
         }
     }
 
+    /// Restores instance ids on faces an operation rebuilt from scratch (bevel strips, shell rims,
+    /// caps): every face left at `inst == 0` takes the id of the nearest `src` face (centroid
+    /// distance, same-facing faces preferred). No-op when `src` carries no instance id.
+    pub fn inherit_inst(&mut self, src: &PolyMesh) {
+        let Some(first) = src.faces.first().map(|f| f.inst) else { return };
+        if src.max_inst() == 0 || self.faces.iter().all(|f| f.inst != 0) {
+            return;
+        }
+        if src.faces.iter().all(|f| f.inst == first) {
+            self.faces.iter_mut().for_each(|f| f.inst = first);
+            return;
+        }
+        let info: Vec<(Vec3, Vec3, u32)> =
+            (0..src.faces.len()).map(|fi| (src.face_centroid(fi), src.face_normal(fi), src.faces[fi].inst)).collect();
+        for fi in 0..self.faces.len() {
+            if self.faces[fi].inst != 0 {
+                continue;
+            }
+            let (c, n) = (self.face_centroid(fi), self.face_normal(fi));
+            let mut best = (f64::INFINITY, 0);
+            for &(sc, sn, inst) in &info {
+                let d = (sc - c).len_sq() * (2.0 - n.dot(sn));
+                if d < best.0 {
+                    best = (d, inst);
+                }
+            }
+            self.faces[fi].inst = best.1;
+        }
+    }
+
     pub fn alloc_lineage(&mut self) -> LineageId {
         let id = self.next_lineage;
         self.next_lineage += 1;
@@ -681,6 +713,7 @@ impl PolyMesh {
                     let mut nf = Face::new(SmallVec::from_slice(&tri), f.lineage, f.op_id);
                     nf.tags = f.tags.clone();
                     nf.mat_id = f.mat_id;
+                    nf.inst = f.inst;
                     nf.uvs = vec![f.uvs[ca], f.uvs[cb], f.uvs[cc]];
                     nf.surface = f.surface;
                     out.faces.push(nf);
@@ -690,6 +723,7 @@ impl PolyMesh {
                     let mut nf = Face::new(SmallVec::from_slice(&tri), f.lineage, f.op_id);
                     nf.tags = f.tags.clone();
                     nf.mat_id = f.mat_id;
+                    nf.inst = f.inst;
                     nf.surface = f.surface;
                     out.faces.push(nf);
                 }

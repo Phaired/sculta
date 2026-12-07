@@ -109,12 +109,15 @@ fn build_gltf_material(
     if !mat_exts.is_empty() {
         obj["extensions"] = serde_json::Value::Object(mat_exts);
     }
+    if let Some(tex) = &mat.tex {
+        obj["extras"] = serde_json::json!({ "sculta_tex": tex });
+    }
     obj
 }
 
 fn gltf_material_dedup_key(mat: &Material) -> String {
     format!(
-        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}",
+        "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}:{:?}",
         mat.name,
         mat.color,
         mat.metallic,
@@ -124,6 +127,7 @@ fn gltf_material_dedup_key(mat: &Material) -> String {
         mat.transmission,
         mat.ior,
         mat.double_sided,
+        mat.tex,
     )
 }
 
@@ -175,12 +179,19 @@ struct PackedGlbPrim {
     indices: Vec<u32>,
     bmin: [f32; 3],
     bmax: [f32; 3],
+    /// Per-vertex `Face::inst` (custom `_INST` attribute); only for textured materials.
+    insts: Vec<f32>,
 }
 
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
+///
+/// Groups whose material carries a procedural texture (`Material.tex`) instead get
+/// `TEXCOORD_0 = (u, -v)` from [`crate::texuv`] in metres (`uv_scale` = `scale` × node scale; `v`
+/// negated because glTF images run top-down, so the image stays upright and unmirrored) plus the
+/// per-vertex instance id, and their vertices are split on instance boundaries.
+fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64) -> Vec<PackedGlbPrim> {
     use std::collections::HashMap;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
@@ -200,13 +211,16 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             group_has_uvs[gid] = true;
         }
     }
+    let group_tex: Vec<bool> = (0..num_groups).map(|g| mesh.materials.get(g).is_some_and(|m| m.tex.is_some())).collect();
+    let explicit_uv_scale = if group_tex.contains(&true) { crate::texuv::explicit_uv_scale(mesh) } else { 1.0 };
     let corner_normals = mesh.compute_corner_normals();
 
-    type WeldKey = ([i64; 3], [i64; 3], [u32; 2]);
+    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u32);
     struct GroupBuilder {
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
+        insts: Vec<f32>,
         indices: Vec<u32>,
         bmin: [f32; 3],
         bmax: [f32; 3],
@@ -218,6 +232,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             positions: Vec::new(),
             normals: Vec::new(),
             uvs: Vec::new(),
+            insts: Vec::new(),
             indices: Vec::new(),
             bmin: [f32::INFINITY; 3],
             bmax: [f32::NEG_INFINITY; 3],
@@ -229,6 +244,8 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         let raw_n = mesh.face_normal(fi);
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
+        let tex_uvs = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale));
+        let inst_key = if tex_uvs.is_some() { f.inst } else { 0 };
         let grp = &mut groups[gid];
         let has_face_uvs = f.uvs.len() == f.verts.len();
         let cn = &corner_normals[fi];
@@ -257,7 +274,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 let v = mesh.verts[vi] * scale;
                 let p = conv(v);
                 let n = normalize_f32_unit(conv(cn[ci]), fallback_n, yup);
-                let uv_opt = if emit_group_uvs {
+                let uv_opt = if let Some(t) = &tex_uvs {
+                    Some([t[ci][0], 0.0 - t[ci][1]])
+                } else if emit_group_uvs {
                     let uv = if has_face_uvs {
                         let u = f.uvs[ci];
                         [
@@ -290,6 +309,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                         (n[2] as f64 * 1e4).round() as i64,
                     ],
                     uv_key,
+                    inst_key,
                 );
                 let idx = *grp.cache.entry(key).or_insert_with(|| {
                     let id = grp.positions.len() as u32;
@@ -301,6 +321,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     grp.normals.push(n);
                     if let Some(uv) = uv_opt {
                         grp.uvs.push(uv);
+                    }
+                    if tex_uvs.is_some() {
+                        grp.insts.push(inst_key as f32);
                     }
                     id
                 });
@@ -324,6 +347,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             indices: g.indices,
             bmin: g.bmin,
             bmax: g.bmax,
+            insts: g.insts,
         })
         .collect()
 }
@@ -347,7 +371,7 @@ pub(crate) fn write_named_glb_bytes(
     name: &str,
 ) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
-    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit());
+    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit(), unit.meters_per_unit());
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
     }
@@ -394,6 +418,11 @@ pub(crate) fn write_named_glb_bytes(
         } else {
             None
         };
+
+        let inst_off = bin.len();
+        for i in &p.insts {
+            bin.extend_from_slice(&i.to_le_bytes());
+        }
 
         let idx_off = bin.len();
         let use_u16 = p.positions.len() < u16::MAX as usize;
@@ -464,9 +493,24 @@ pub(crate) fn write_named_glb_bytes(
             p.indices.len(),
         ));
 
+        let inst_attr = if p.insts.is_empty() {
+            String::new()
+        } else {
+            bviews_json.push_str(&format!(
+                r#",{{"buffer":0,"byteOffset":{inst_off},"byteLength":{},"target":34962}}"#,
+                p.insts.len() * 4
+            ));
+            accs_json.push_str(&format!(
+                r#",{{"bufferView":{bv_idx},"componentType":5126,"count":{},"type":"SCALAR"}}"#,
+                p.insts.len(),
+            ));
+            bv_idx += 1;
+            acc_idx += 1;
+            format!(r#","_INST":{}"#, acc_idx - 1)
+        };
         let attrs = match uv_acc_opt {
-            Some(uv_acc) => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc},"TEXCOORD_0":{uv_acc}}}"#),
-            None => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}}}"#),
+            Some(uv_acc) => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc},"TEXCOORD_0":{uv_acc}{inst_attr}}}"#),
+            None => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}{inst_attr}}}"#),
         };
         if has_mats {
             prims_json.push_str(&format!(
@@ -631,7 +675,13 @@ pub fn write_scene_glb_bytes_with_options(
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        let packed = pack_glb_primitives(mesh, opts.yup, k);
+        // Metric UVs of textured materials include the (first) instance's node scale.
+        let node_scale = proto_clusters[pi]
+            .first()
+            .map(|&ii| instances[ii].trs.scale.iter().map(|s| s.abs()).product::<f64>().cbrt())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .unwrap_or(1.0);
+        let packed = pack_glb_primitives(mesh, opts.yup, k, k * node_scale);
         if packed.is_empty() {
             continue;
         }
@@ -662,6 +712,13 @@ pub fn write_scene_glb_bytes_with_options(
                 let uv_acc = accessors.len();
                 accessors.push(serde_json::json!({"bufferView":uv_bv,"componentType":5126,"count":p.uvs.len(),"type":"VEC2"}));
                 attrs["TEXCOORD_0"] = serde_json::json!(uv_acc);
+            }
+            if !p.insts.is_empty() {
+                let off = bin.len();
+                for i in &p.insts { bin.extend_from_slice(&i.to_le_bytes()); }
+                bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":p.insts.len()*4,"target":34962}));
+                accessors.push(serde_json::json!({"bufferView":bviews.len()-1,"componentType":5126,"count":p.insts.len(),"type":"SCALAR"}));
+                attrs["_INST"] = serde_json::json!(accessors.len() - 1);
             }
 
             let ioff = bin.len();
