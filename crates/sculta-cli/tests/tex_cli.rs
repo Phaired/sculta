@@ -150,10 +150,10 @@ fn preview_cam_takes_script_coordinates() {
         assert!(ok, "{err}");
         std::fs::read(dir.join(png)).expect("png")
     };
-    let script_cam = shot(&["--cam", "500,-1500,800:0,0,0:40"], "a.png");
-    assert_eq!(script_cam, shot(&["--cam-gltf", "0.5,0.8,1.5:0,0,0:40"], "b.png"));
+    let script_cam = shot(&["--cam", "500,-2000,800:0,0,0:40"], "a.png");
+    assert_eq!(script_cam, shot(&["--cam-gltf", "0.5,0.8,2:0,0,0:40"], "b.png"));
     // the same numbers in metres would put the camera 1000x farther: another image
-    assert_ne!(script_cam, shot(&["--cam", "500,-1500,800:0,0,0:40", "--unit", "m"], "c.png"));
+    assert_ne!(script_cam, shot(&["--cam", "500,-2000,800:0,0,0:40", "--unit", "m"], "c.png"));
     let (ok, _, err) = sculta(&dir, &["eval", "--render", "d.png", "--size", "64", "--view", "cam:500,-1500,800:0,0,0", "p.sculta"]);
     assert!(ok, "{err}");
     let _ = std::fs::remove_dir_all(&dir);
