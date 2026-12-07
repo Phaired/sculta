@@ -7,7 +7,7 @@ One .ftex is ONE material, rendered on CPU to base colour (sRGB), ORM (R=AO 1, G
 - Headers (optional): `size 1024 tile` (resolution; `tile` = seamless edges), `aa 2` (2x2 supersampling), `scale 4` (pos runs 0..4), `bump 1` (relief strength).
 - Params (constants, overridable from `mat(..., name=v)` or `--set name=v`): `param wear = 0.5 [0..1]`, `param tint = #c0392b` (colour), `param label = "17"` (string for `text`).
 - Assignment: `name = expression`. Names can be reassigned.
-- Function: `def f(a, b=1) = expression` (arguments of any type; no recursion).
+- Function: `def f(a, b=1) = expression` (arguments of any type; may return a string for `text`; no recursion).
 - Operators: `+ - * / ^` (power; a negative base needs an integer exponent), comparisons `< > <= >=` (→ 0 or 1), parentheses, unary minus.
 - Types: `float`, `vec2`, `vec3`. A float combines with a vector per component. Swizzles: `.x .y .z`, `.r .g .b`, `.xy`, `.yx`, `.rgb`…
 - Colours (vec3 like `rgb()`): `#rrggbb`, `#rgb`, names `red black white green blue yellow orange gold gray` (French aliases too).
@@ -15,12 +15,12 @@ One .ftex is ONE material, rendered on CPU to base colour (sRGB), ORM (R=AO 1, G
 - Optional named arguments: `fbm(pos*8, oct=6)`. They must be constant (number, param, `rand`, `pick`), except `at`/`p`/`rot`/`fit` of `text`.
 
 ## Outputs (variables to assign)
-`base` (rgb or grey float, REQUIRED), `rough` (default 0.5), `metal` (default 0), `height` (0..1, default 0.5, becomes the normal map), `alpha` (optional).
+`base` (rgb or grey float, REQUIRED), `rough` (default 0.5), `metal` (default 0), `height` (0..1, default 0.5, becomes the normal map), `alpha` (optional), `emit` (rgb glow, optional: emissive texture × `mat(emissive=)`, default 1).
 
 ## Functions
 Math: `rgb(r,g,b)` or `rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp(x[,lo,hi])`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract`, `floor`, `abs`, `sin`, `cos`, `sqrt`, `atan2(y,x)`, `min`, `max` (2+ arguments), `pow`, `mod(a,b)`, `length`, `dot`, `posterize(x, n)` (n flat levels, painted look), `lum(rgb)`, `hash(x)` → stable random in [0,1) for a value (e.g. `hash(b.id)`), `sel(i, a0, …, an)` → a_k, k = floor(i) clamped (floats, colours, or strings for `text`).
 
-Loops: `sum(i, 0..3, expr)`, `prod`, `min`, `max` — i = 0, 1, 2, constant (≤ 256 iterations): `max(k, 0..3, text(sel(k,"A","B","C"), at=vec(0.2+0.3*k, 0.5)))`.
+Loops: `sum(i, 0..3, expr)`, `prod`, `min`, `max` — `a..b` excludes b: i = 0, 1, 2, constant (≤ 256 iterations): `max(k, 0..3, text(sel(k,"A","B","C"), at=vec(0.2+0.3*k, 0.5)))`.
 
 Noises (output 0..1, centred on 0.5; frequency = the coordinate multiplier):
 - `noise(p)` value noise; `perlin(p)` gradient noise.
@@ -48,16 +48,16 @@ Per-seed variation (resolved once per seed, hence constant): `rand(a,b)` random 
 
 ## Example
 ```
-# Pyramid sandstone: big irregular blocks, strata, worn edges, sand in the joints
+# Sandstone blocks
 size 1024 tile
 aa 2
 scale 3
-c = rgb(rand(0.74,0.9), rand(0.6,0.73), rand(0.4,0.53))        # sandstone tint, per seed
+c = rgb(rand(0.74,0.9), rand(0.6,0.73), rand(0.4,0.53))
 b = bricks(warp(pos*rand(0.7,1.4), amount=0.04, freq=3), w=rand(1.3,2.6), h=rand(0.55,0.9), mortar=0.04, jitter=rand(0.3,1), bevel=0.01)
-e = fbm(pos*4, oct=6)                                          # erosion
-l = fbm(pos*vec(1,12) + b.id*9, oct=5)                         # horizontal strata
-g = fbm(pos*70, oct=2)                                         # sand grain
-m = smoothstep(0.02, rand(0.06,0.14), b.edge - 0.1*e + 0.04)   # rounded, eaten edges
+e = fbm(pos*4, oct=6)
+l = fbm(pos*vec(1,12) + b.id*9, oct=5)
+g = fbm(pos*70, oct=2)
+m = smoothstep(0.02, rand(0.06,0.14), b.edge - 0.1*e + 0.04)
 base = mix(c*(0.86 + 0.08*g), c*(0.98 + 0.3*(b.id-0.5) + 0.16*(l-0.5) + 0.25*(e-0.5) + 0.12*(g-0.5)), m)
 rough = 0.86 + 0.08*(1-m) - 0.06*g
 height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
@@ -67,7 +67,7 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 `mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", <param>=value | [one per instance])`, baked into the GLB by builds with feature `tex`; UVs are automatic (metric, upright, never mirrored).
 - Resolution: the header `size` is a minimum, raised automatically (up to 2048 px per variant) until the smallest text is 16 px tall and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material and `WARN tex: text in 'm' is 6 px tall (min 12)` when text stays illegible: raise `size=` or the text size. Masked text (`text(...)*step(face, 0.5)`, unused side of `mix`, unused variable) does not count.
 - `tile` .ftex: repeats every `tile` script units. With `variants=N` or per-instance lists, each instance (copy made by `add(at=[…])`, array, radial; else each separate solid) gets its own variant.
-- .ftex without `tile` (labels, decals, layouts): the whole image fills the main face of each instance (the largest; a top wins within 10 %) and the faces shaped like it (parallel, aspect within ×1.5: a slab's bottom); top faces: u → +X, v → +Y; round faces (cyl, cone, sphere, torus): u turns CCW seen from above from the seam at -X, front (-Y) at u=0.25; image top up. Other faces (a slab's thin sides, a chip's rim, a can's caps) are plain: `edge="#hex"`, default the average of the image border. `layout="all"` puts the image on every face, `"top"`, `"bottom"`, `"sides"` (comma list) on those kinds. A .ftex reading `face` draws every face itself (default `all`). Ignored with `tile`.
+- .ftex without `tile` (labels, decals, layouts): the whole image fills the main face of each instance (the largest; a top wins within 10 %) and the faces shaped like it (parallel, aspect within ×1.5: a slab's bottom); top faces: u → +X, v → +Y; round faces (cyl, cone, sphere, torus): u turns CCW seen from above from the seam at -X, front (-Y) at u=0.25; image top up. `cyl(axis=x)`: seam on top (+Z), u=0.25 front, 0.5 bottom, image top → +X; `axis=y`: seam -X, u=0.25 top, image top → +Y. Other faces (a slab's thin sides, a chip's rim, a can's caps) are plain: `edge="#hex"`, default the average of the image border. `layout="all"` puts the image on every face, `"top"`, `"bottom"`, `"sides"` (comma list) on those kinds. A .ftex reading `face` draws every face itself (default `all`). Ignored with `tile`.
 - Per-instance list: instance k (order of the copies; else `order`: default x then depth then height, `"x"`, `"-y"`, `"xy"` (last axis = major key), `"angle"` = counter-clockwise from +X seen from above) takes element k % len.
 
 ## Errors

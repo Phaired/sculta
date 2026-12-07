@@ -2531,6 +2531,50 @@ mod tests {
     }
 
     #[test]
+    fn bake_cylinder_uv_frame_per_axis() {
+        // Pins the SPEC: for cyl(axis=a) (rotations as in sculta-lang), the script direction
+        // at u = 0 (seam), 0.25, 0.5, and the end where the image top (v = 0) is.
+        // Script (Z up, front -Y) -> glTF: (x, y, z) -> (x, z, -y).
+        let gl = |v: [f32; 3]| [v[0], v[2], -v[1]];
+        let dot = |a: &[f32], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        type Dir = [f32; 3];
+        let (px, nx, py, ny, pz, nz): (Dir, Dir, Dir, Dir, Dir, Dir) = (
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        );
+        // (axis, rotation, u = 0, u = 0.25, u = 0.5, image top)
+        for (axis, r, u0, u25, u50, top) in [
+            ("z", [0.0, 0.0, 0.0], nx, ny, px, pz),
+            ("x", [0.0, 90.0, 0.0], pz, ny, nz, px),
+            ("y", [90.0, 0.0, 0.0], nx, pz, px, py),
+        ] {
+            let mut m = make_cylinder(0.17, 0.15, 32, 1);
+            m.rotate_deg(r[0], r[1], r[2]);
+            let (g, _) = bake(&textured(m, tex("size 64\nbase = rgb(uv.x, uv.y, 0)")));
+            let at = |d: Dir| tint_where(&g, |_, n| dot(n, gl(d)) > 0.97);
+            let (a, b) = (at(u25), at(u50));
+            assert!((a[0] - 0.25).abs() < 0.03, "axis {axis}: u {a:?}");
+            assert!((b[0] - 0.5).abs() < 0.03, "axis {axis}: u {b:?}");
+            // just past the seam: u near 0 on the side of u = 0.25
+            let s = [
+                u0[0] + 0.36 * u25[0],
+                u0[1] + 0.36 * u25[1],
+                u0[2] + 0.36 * u25[2],
+            ];
+            let l = dot(&s, s).sqrt();
+            let c = tint_where(&g, |_, n| dot(n, gl(s)) / l > 0.99);
+            assert!(c[0] < 0.1, "axis {axis}: seam {c:?}");
+            // image top (v = 0) at the `top` end of the axis
+            let v = tint_where(&g, |p, n| dot(n, gl(u25)) > 0.97 && dot(p, gl(top)) > 0.0);
+            assert!(v[1] < 0.05, "axis {axis}: v {v:?}");
+        }
+    }
+
+    #[test]
     fn bake_aspect_input_follows_each_face() {
         // 2 x 1 x 0.5 m box: front/back 4:1, left/right and top/bottom 2:1 -> two cells
         let src = TexRef {
