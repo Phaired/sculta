@@ -16,6 +16,7 @@ pub type CylinderUv = (Vec<u8>, Vec<[f32; 2]>, Vec<(f32, f32)>);
 /// Result of `compact`: (pos, nrm, uv, idx).
 pub type CompactMesh = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
 /// Best atlas layout found: ((criterion, criterion), positions, width, height).
+#[cfg(test)]
 type Packing = ((u64, u64), Vec<(u32, u32)>, u64, u64);
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -72,6 +73,7 @@ fn dominant(n: V3) -> (usize, bool) {
     (ax, n[ax] > 0.0)
 }
 
+#[cfg(test)]
 /// Bounding box (lo, hi) of each instance, from the per-corner labels.
 fn instance_bounds(pc: &[[f32; 3]], labels_c: &[u32], n_inst: usize) -> (Vec<V3>, Vec<V3>) {
     let mut lo = vec![[f64::INFINITY; 3]; n_inst];
@@ -191,6 +193,7 @@ pub fn uv_box_world(pc: &[[f32; 3]], nc: &[[f32; 3]], tile_m: f32) -> Vec<[f32; 
     out
 }
 
+#[cfg(test)]
 /// Per-instance box UV: each face of each instance fills [0,1]² of a named
 /// cell (0=+X,1=-X,2=+Y,3=-Y,4=+Z,5=-Z) in readable orientation (image top
 /// = world +Y for side faces). Returns (cell per corner, local uv per corner,
@@ -243,6 +246,7 @@ pub fn uv_box_instance(pc: &[[f32; 3]], nc: &[[f32; 3]], labels_c: &[u32], n_ins
     (cell, uv, sizes)
 }
 
+#[cfg(test)]
 /// Cylinder UV (axis = instance local Y): side u = angle/2π, v = height 0..1;
 /// caps (|n·axis| > cap_cos) use a centered planar projection 0..1. Returns
 /// (cell per corner: 0 = side, 1 = cap, local uv, (radius, height) per instance).
@@ -466,6 +470,7 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
     out
 }
 
+#[cfg(test)]
 /// Shelf packing of (w,h) px rectangles with margin `pad`, max width
 /// `max_w`, alignment `align` -> ((x,y) position per rect, atlas width, height).
 pub fn pack(sizes: &[(u32, u32)], pad: u32, max_w: u32, align: u32) -> (Vec<(u32, u32)>, u32, u32) {
@@ -973,12 +978,12 @@ mod tests {
     }
 
     /// Writes geometry + results for comparison with texturage/texlib/uv.py
-    /// (FORMA_UVGEN_DUMP=<file> cargo test --release uvgen_dump -- --ignored).
+    /// (SCULTA_UVGEN_DUMP=<file> cargo test --release uvgen_dump -- --ignored).
     #[test]
     #[ignore]
     fn uvgen_dump() {
         use std::fmt::Write;
-        let Ok(path) = std::env::var("FORMA_UVGEN_DUMP") else {
+        let Ok(path) = std::env::var("SCULTA_UVGEN_DUMP") else {
             return;
         };
         let mut s = String::new();

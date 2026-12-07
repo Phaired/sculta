@@ -17,7 +17,7 @@
 //! - BLEND materials: a single transparent layer (the nearest) blended over the opaque one;
 //! - every node instance is drawn (a mesh referenced by N nodes = N copies).
 //!
-//! Diagnostics: `FORMA_PREVIEW_TIMING=1` prints pass durations, `FORMA_PREVIEW_DEBUG=shadow`
+//! Diagnostics: `SCULTA_PREVIEW_TIMING=1` prints pass durations, `SCULTA_PREVIEW_DEBUG=shadow`
 //! or `=ao` replaces shading with key-light visibility or screen AO.
 //!
 //! Limitations: TEXCOORD_0 only, no KHR_texture_transform, alphaMode MASK treated
@@ -717,7 +717,7 @@ impl Scene {
     /// 3. screen-space ambient occlusion; 4. per-sample shading + tone mapping;
     /// 5. downsampling (Mitchell filter) then dithered sRGB.
     pub fn render_with(&self, w: u32, h: u32, view: View, o: &RenderOpts) -> Vec<u8> {
-        let timing = std::env::var_os("FORMA_PREVIEW_TIMING").is_some();
+        let timing = std::env::var_os("SCULTA_PREVIEW_TIMING").is_some();
         let t0 = std::time::Instant::now();
         let lap = |what: &str| {
             if timing {
@@ -876,7 +876,7 @@ impl Scene {
         };
         let fc = mul(add(lo, hi), 0.5);
         let fext = 0.5 * (hi[0] - lo[0]).hypot(hi[2] - lo[2]).max(1e-3);
-        let dbg = match std::env::var("FORMA_PREVIEW_DEBUG").as_deref() {
+        let dbg = match std::env::var("SCULTA_PREVIEW_DEBUG").as_deref() {
             Ok("shadow") => 1,
             Ok("ao") => 2,
             _ => 0,
@@ -2248,6 +2248,7 @@ pub fn cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 /// Loads `glb_path`, renders `view` at `w`×`h` and writes it as PNG to `out_png`
 /// (the parent directory is created). For several views of the same file, prefer
 /// `Scene::load` then `Scene::render` (textures are decoded only once).
@@ -2318,127 +2319,5 @@ mod tests {
         let inst = instances(&doc);
         assert!(inst.len() <= MAX_NODE_VISITS);
         assert!(t.elapsed().as_secs_f32() < 5.0);
-    }
-
-    /// Shelf check renders: `cargo test --release rendu_etagere -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn rendu_etagere() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let out = root.join("out/rendu_3d");
-        let t = Instant::now();
-        let sc = Scene::load(&root.join("out/etagere_ftex.glb")).unwrap();
-        println!(
-            "textured load: {:?} ({} triangles), bbox {:?}",
-            t.elapsed(),
-            sc.triangle_count(),
-            sc.bbox
-        );
-        let shot = |sc: &Scene, name: &str, w: u32, h: u32, v: View| {
-            let t = Instant::now();
-            let rgb = sc.render(w, h, v);
-            let dt = t.elapsed();
-            write_png(&out.join(name), w, h, &rgb).unwrap();
-            println!("{name}: {w}x{h} rendered in {dt:?}");
-        };
-        shot(&sc, "overview.png", 1000, 1500, View::Overview);
-        for (mat, name) in [
-            ("cereales", "gros_plan_cereales.png"),
-            ("conserve", "gros_plan_conserves.png"),
-        ] {
-            let (lo, hi) = sc.material_bbox(mat).unwrap();
-            println!("{mat}: bbox {lo:?} .. {hi:?}");
-            let target = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, hi[2]];
-            shot(&sc, name, 1200, 900, View::Closeup { target, dist: 0.75 });
-        }
-        shot(&sc, "vue_34_gauche.png", 1000, 1500, View::Auto34);
-        let (lo, hi) = sc.material_bbox("conserve").unwrap();
-        let c = [(lo[0] + hi[0]) * 0.5 - 0.3, hi[1], (lo[2] + hi[2]) * 0.5];
-        shot(
-            &sc,
-            "conserves_dessus.png",
-            1200,
-            900,
-            View::Orbit {
-                azimuth: 15.0,
-                elevation: 32.0,
-                target: Some(c),
-                dist: Some(0.3),
-            },
-        );
-        shot(
-            &sc,
-            "conserves_cote_arriere.png",
-            1200,
-            900,
-            View::Orbit {
-                azimuth: -120.0,
-                elevation: 15.0,
-                target: Some([lo[0], (lo[1] + hi[1]) * 0.5, lo[2] + 0.05]),
-                dist: Some(0.4),
-            },
-        );
-        let (lo, hi) = sc.material_bbox("cereales").unwrap();
-        shot(
-            &sc,
-            "cereales_une_boite.png",
-            1200,
-            900,
-            View::Orbit {
-                azimuth: 35.0,
-                elevation: 20.0,
-                target: Some([lo[0] + 0.12, (lo[1] + hi[1]) * 0.5, hi[2]]),
-                dist: Some(0.5),
-            },
-        );
-        shot(
-            &sc,
-            "montant_equerre.png",
-            1200,
-            900,
-            View::Orbit {
-                azimuth: -40.0,
-                elevation: 5.0,
-                target: Some([-0.47, 1.6, 0.0]),
-                dist: Some(0.8),
-            },
-        );
-        shot(
-            &sc,
-            "relief_cereales.png",
-            900,
-            900,
-            View::Orbit {
-                azimuth: 0.0,
-                elevation: 0.0,
-                target: Some([lo[0] + 0.095, (lo[1] + hi[1]) * 0.5 + 0.05, hi[2]]),
-                dist: Some(0.2),
-            },
-        );
-        shot(
-            &sc,
-            "relief_acier.png",
-            900,
-            900,
-            View::Orbit {
-                azimuth: 0.0,
-                elevation: 0.0,
-                target: Some([0.0, 1.75, -0.19]),
-                dist: Some(0.35),
-            },
-        );
-        let t = Instant::now();
-        render_glb(
-            &root.join("../etagere.glb"),
-            &out.join("avant_overview.png"),
-            1000,
-            1500,
-            View::Overview,
-        )
-        .unwrap();
-        println!(
-            "avant_overview.png: load + render + write in {:?}",
-            t.elapsed()
-        );
     }
 }

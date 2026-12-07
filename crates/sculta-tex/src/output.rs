@@ -391,7 +391,7 @@ mod tests {
 
     #[test]
     fn maps_and_sheet() {
-        let dir = std::env::var_os("FORMA_TEX_TEST_OUT")
+        let dir = std::env::var_os("SCULTA_TEX_TEST_OUT")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
                 std::env::temp_dir().join(format!("forma-tex-output-test-{}", std::process::id()))
