@@ -491,3 +491,20 @@ fn mat_tex_tuple_param_is_one_colour() {
     assert_eq!(t.set, vec![("edge_tint".to_string(), st("#ff8000")), ("tint".to_string(), st("#0000ff"))]);
     assert_eq!(t.per, vec![("wear".to_string(), vec![num(0.2), num(0.5), num(0.8)])]);
 }
+
+/// docs/how-to/textures.md "UV frames of round faces": `axis=x` / `axis=y` are the upright part
+/// turned by `rot(0, 90, 0)` / `rot(90, 0, 0)`, so their texture frame is that rotated frame.
+#[test]
+fn axis_x_y_round_faces_are_the_rotated_upright_frame() {
+    for (axis, rot) in [("x", "0, 90, 0"), ("y", "90, 0, 0")] {
+        for prim in ["cyl(1, 2, segs=16", "cone(1, 0.5, 2, segs=16"] {
+            let s = eval(&format!("a = {prim}, axis=\"{axis}\")\nb = {prim}) | rot({rot})"));
+            let (a, b) = (s.get_part("a").expect("a"), s.get_part("b").expect("b"));
+            assert_eq!(a.surfaces.len(), b.surfaces.len(), "{prim} axis={axis}");
+            for (sa, sb) in a.surfaces.iter().zip(&b.surfaces) {
+                let (da, db) = (format!("{sa:?}"), format!("{sb:?}"));
+                assert_eq!(da, db, "{prim} axis={axis}");
+            }
+        }
+    }
+}

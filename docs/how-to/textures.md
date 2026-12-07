@@ -52,6 +52,18 @@ sign  = box(600, 20, 400) | mat("sign", tex="sign.ftex", layout="sides")       #
 
 `uv` runs 0..1 over the image, `uv.y = 0` at its top. Vertical faces are upright (top of the image up); top faces have `u` along +X and `v` along +Y, turned with the copy. Round faces of `cyl`, `cone`, `sphere` and `torus` (and revolved profiles) wrap the image once around the axis: `u` turns counter-clockwise seen from above, starting at the seam on the part's -X side, so the front (-Y) is at `u = 0.25`, +X at 0.5 and the back (+Y) at 0.75; the top of the image is up (on a torus, `v` goes around the tube). To centre a can label on the front: `text("COLA", at=vec(0.25, 0.5), size=0.3, aspect=aspect)`. The frame turns with the part (`rot`, `radial` copies), so a can turned by 90° about Z shows `u = 0.25` on +X.
 
+#### UV frames of round faces
+
+Where `u` lands on an unrotated primitive, and where the top of the image (`uv.y = 0`) points. `axis=x` is the upright part turned by `rot(0, 90, 0)`, `axis=y` by `rot(90, 0, 0)`; `sphere` and `torus` have no `axis=` (turn them with `rot`, the frame follows).
+
+| Primitive | u = 0 (seam) | u = 0.25 | u = 0.5 | u = 0.75 | Image top |
+|---|---|---|---|---|---|
+| `cyl`, `cone` (`axis=z`, default), `sphere`, `torus` | -X | -Y (front) | +X | +Y | +Z |
+| `cyl`, `cone` with `axis=x` | +Z | -Y (front) | -Z | +Y | +X |
+| `cyl`, `cone` with `axis=y` | -X | +Z | +X | -Z | +Y |
+
+So on a horizontal reel `cyl(..., axis=x)` the front reads `u = 0.25` with the image turned a quarter-turn (top toward +X) and `u` growing downward; draw the symbols rotated by -90° in the `.ftex`, or build the reel upright and `rot(0, 90, 0)` it. On a torus `v` goes around the tube.
+
 ## Per-instance parameters
 
 Any `mat()` kwarg that is not a regular material kwarg (`color`, `roughness`, ...) sets a `.ftex` `param`. A scalar is constant; a list gives one value per instance (element `k % len`). Strings may be `"#rrggbb"`, a colour name, or text; `(r,g,b)` items in a list become colours.
@@ -107,7 +119,7 @@ sculta tex oak.ftex --seeds 1,4,7 --size 512 --set wear=0.8
 sculta tex --spec                                    # full .ftex language reference
 ```
 
-`--seeds` takes `a..b` or a comma list (default `1`), `--out` defaults to `./out`, `--size` is 16..8192, `--set name=value` is repeatable. Language reference: [`crates/sculta-tex/SPEC.md`](../../crates/sculta-tex/SPEC.md).
+In `.ftex` loops (`sum(i, a..b, expr)`, `prod`, `min`, `max`) the range excludes `b`: `0..3` gives i = 0, 1, 2. `--seeds` takes `a..b` (here `b` included: `1..4` = seeds 1 to 4) or a comma list (default `1`), `--out` defaults to `./out`, `--size` is 16..8192, `--set name=value` is repeatable. Language reference: [`crates/sculta-tex/SPEC.md`](../../crates/sculta-tex/SPEC.md).
 
 ## Preview a baked GLB
 
