@@ -458,9 +458,28 @@ fn parse_tex_ref(kw: &HashMap<String, Val>, regular: &[&str], meters_per_unit: f
             .map_err(|_| format!("{ctx}: order= expects a string (\"angle\", \"x\", \"-x\", \"y\", \"z\", \"xz\")"))?
             .to_string();
     }
+    if let Some(v) = kw.get("layout") {
+        let l = v.as_str(ctx).map_err(|_| format!("{ctx}: layout= expects a string (\"main\", \"all\", \"top\", \"sides\"...)"))?;
+        let ok = matches!(l.trim(), "" | "auto" | "main" | "all")
+            || l.split(',').all(|p| matches!(p.trim(), "top" | "bottom" | "sides"));
+        if !ok {
+            return Err(format!("{ctx}: layout=\"{l}\": use \"main\", \"all\", or a list of \"top\", \"bottom\", \"sides\" (e.g. \"top,bottom\")"));
+        }
+        t.layout = l.trim().to_string();
+    }
+    if let Some(v) = kw.get("edge") {
+        // "#rrggbb", a colour name or (r,g,b); the colour itself is checked by the bake
+        t.edge = match tex_val(v, true, "edge", ctx) {
+            Ok(TexVal::Str(s)) => s.trim().to_string(),
+            _ => return Err(format!("{ctx}: edge= expects a colour (\"#rrggbb\", a name or (r,g,b))")),
+        };
+    }
     let mut keys: Vec<&String> = kw
         .keys()
-        .filter(|k| !regular.contains(&k.as_str()) && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order"))
+        .filter(|k| {
+            !regular.contains(&k.as_str())
+                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge")
+        })
         .collect();
     keys.sort_unstable();
     for key in keys {

@@ -21,7 +21,11 @@ felt  = box(1000, 600, 3) | mat("tapis", tex="size 1024\nbase = rgb(0.05,0.35,0.
 `mat()` texture kwargs: `tex=` (path to `.ftex`, relative to the script directory, or inline
 source when it contains `=`; inline `\n` is a line break), `seed=` (int, default 1), `variants=`
 (1..4096, seed variants spread over instances), `tile=` (length of one tile), `size=` (px, 16..8192),
-`order=` (instance order when no instance ids: `"angle"|"-angle"|"x"|"-x"|"y"|"z"|"xz"…`).
+`order=` (instance order when no instance ids: `"angle"|"-angle"|"x"|"-x"|"y"|"z"|"xz"…`),
+`layout=` (`"main"|"all"|"top,bottom,sides"`, checked by the lang) and `edge=` (colour string or
+`(r,g,b)` → `"#rrggbb"`), stored in `TexRef.layout` / `TexRef.edge`. **Deviation:** the faces
+option is `layout=`, not `faces=`: `mat(faces=)` already selects the tagged faces that receive the
+material.
 Any OTHER kwarg of a `mat()` that has `tex=` is a texture param: scalar (number, string, bool→0/1)
 → `TexRef.set`; list → `TexRef.per` (per instance; `(r,g,b)` items become `"#rrggbb"`). Names sorted.
 Without `tex=`, unknown kwargs stay an error as before.
@@ -31,7 +35,8 @@ Without `tex=`, unknown kwargs stay an error as before.
 
 ## Core data (sculta-core)
 
-- `Material.tex: Option<Box<TexRef>>`, `TexRef { src, seed, variants, tile (m), size, order, set, per }`,
+- `Material.tex: Option<Box<TexRef>>`, `TexRef { src, seed, variants, tile (m), size, order, set, per, layout, edge }`
+  (`layout`/`edge`: `serde(default)`, skipped when empty, so older JSON and untextured output are unchanged),
   `TexVal::{Num(f64), Str(String)}`. The core never interprets them (serde only).
 - `Face.inst: u32` (1-based, 0 = none). Copies are tagged with `PolyMesh::tag_copy(k, stride)`:
   `inst = k*stride + max(inst,1)`, `stride = max(src.max_inst(),1)` → ids `1..n`, row-major when
@@ -78,13 +83,33 @@ then height), render one variant per distinct (seed, per-instance values) combin
 - tileable `.ftex`, one variant: `uv = metric/tile`, sampler REPEAT, no atlas.
 - several variants: atlas, one cell per variant; each UV chart (instance faces sharing corners, normals
   < 60° apart) shows a random window of its cell at metric scale (`tile` per cell; shrunk if larger).
-- non-tileable `.ftex`: whole image stretched on each chart of each instance.
+- non-tileable `.ftex`: the whole image fills each chart that *shows* it (`layout_charts`); the
+  others sample an 8x8 px constant swatch painted in the top-left padding corner of their
+  instance's cell (border average of the cell image in linear light, or `edge=`; mean rough/metal,
+  occlusion 1, flat normal), mapped isotropically 2 px across its centre (valid tangents, mip 0..2
+  inside the swatch). Default `layout` (`Main`): per instance, main chart = largest area (charts
+  within 10 % of it: top kind, then side, then bottom); a chart shows the image if it is the main
+  one or has its shape: UV aspect within x1.5 and both flat (`|Σa·n|/Σa ≥ 0.9`) and parallel
+  (normals within 30°, either sense) or both curved. Slab: top + bottom; chip: caps; can: side;
+  board: front + back; cube: top + bottom. `.ftex` reading `face` (not set by the material)
+  defaults to `All` (the author draws sides); `top`/`bottom`/`sides` select face kinds. Cells
+  are planned only for showing charts (plus one anchor chart per instance without any). Test
+  `bake_non_tile_never_smears_the_image`: every triangle samples the swatch isotropically or
+  maps the image with the anisotropy of the largest face within x1.5 (fails with `layout="all"`).
+  Tileable textures are unaffected (byte-identical bake).
+- Images: power-of-two sides, at most 4096 px (`MAX_IMAGE`; Apple Quick Look / RealityKit,
+  mobile GPUs): a tile is rendered at the next power of two of its size; an atlas is a grid of
+  `content + 2·8 px` cells padded to powers of two, or of exact power-of-two cells (content
+  = cell − 16 px, from 128 px) when that atlas is smaller (a single 2048 cell stays 2048, not 4096);
+  unused atlas area is filled with the mean swatch. Base colour JPEG (sRGB, always 4:4:4 so the swatches stay one colour),
+  ORM / normal PNG without colour-space chunks (linear), unit tangents (w = ±1), no
+  `extensionsRequired`.
 - built-in inputs `face` (chart kind from its mean normal: 0 side, 1 top, 2 bottom) and `aspect`
   (chart metric width/height; non-tile only), detected at compile (`uses_face`/`uses_aspect`, unless
   shadowed by a variable/param or set by the material): the atlas gets one cell per (variant, face kind,
   aspect cluster) in use (`plan_cells`: sorted aspects split where one exceeds the cluster start by 15 %,
   cell aspect = cluster median; > 4 clusters in a (variant, kind) group → one median cell). Cost grows
-  with cells: a slab's thin edges add cells, so single-face materials may prefer a fixed `param aspect`.
+  with cells: charts left out by `layout` (a slab's thin edges by default) get none.
 - `text(..., fit_ref="s")`: `fit` scales as if the text were `s` (uniform digit sizes).
 - Without `tex` in the GLB the bytes are returned unchanged.
 

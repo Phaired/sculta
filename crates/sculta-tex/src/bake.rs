@@ -237,7 +237,9 @@ fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
 
 fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    let enc = jpeg_encoder::Encoder::new(&mut out, q);
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, q);
+    // no chroma subsampling at any quality: the 8 px edge swatches stay one colour
+    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
     enc.encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
         .map_err(|e| e.to_string())?;
     Ok(out)
@@ -265,6 +267,18 @@ impl Maps {
             base: vec![0; n],
             orm: vec![255; n],
             nrm,
+        }
+    }
+    /// Fills a `w` x `h` rectangle at (x, y) with a constant colour (sRGB), roughness and
+    /// metalness, occlusion 1 and a flat normal (clipped to the image).
+    fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, (c, r, m): ([f32; 3], f32, f32)) {
+        for yy in y..(y + h).min(self.h) {
+            for xx in x..(x + w).min(self.w) {
+                let d = (yy as usize * self.w as usize + xx as usize) * 3;
+                self.base[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
+                self.orm[d..d + 3].copy_from_slice(&[255, q8(r), q8(m)]);
+                self.nrm[d..d + 3].copy_from_slice(&[128, 128, 255]);
+            }
         }
     }
     /// Pastes a rendered texture at (x, y) with a `pad` margin replicating its edges.
@@ -317,7 +331,7 @@ pub const TEXT_PX_TARGET: f32 = 16.0;
 pub const TEXT_PX_MIN: f32 = 12.0;
 /// Largest per-cell size the automatic increase reaches.
 pub const AUTO_SIZE_MAX: u32 = 2048;
-/// Texture pixels per metre of the largest face a non-tile texture is stretched on (1 px/mm).
+/// Texture pixels per metre of the largest face showing a non-tile texture (1 px/mm).
 const PX_PER_M: f32 = 1000.0;
 
 /// Size (power of two, `size..=limit`, never below `size`) such that the smallest text, drawn
@@ -613,9 +627,11 @@ fn charts(g: &Geo) -> (Vec<u32>, usize) {
     (out, n as usize)
 }
 
-/// Per chart: metric UV bounding box `[u0, v0, u1, v1]` and face kind, the `.ftex` input `face`
-/// (0 side, 1 top, 2 bottom: area-weighted world normal within 60 degrees of the axis `up`).
-fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> (Vec<[f32; 4]>, Vec<u8>) {
+/// Per chart: metric UV bounding box `[u0, v0, u1, v1]`, face kind, the `.ftex` input `face`
+/// (0 side, 1 top, 2 bottom: area-weighted world normal within 60 degrees of the axis `up`), and
+/// `(Σ area-weighted normal, area)` in world units (twice the area, as both sums).
+type ChartInfo = (Vec<[f32; 4]>, Vec<u8>, Vec<([f32; 3], f32)>);
+fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> ChartInfo {
     let mut bb = vec![
         [
             f32::INFINITY,
@@ -626,6 +642,7 @@ fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> (Vec<[f32; 4]>, V
         nc
     ];
     let mut acc = vec![(0.0f32, 0.0f32); nc];
+    let mut vec_area = vec![([0.0f32; 3], 0.0f32); nc];
     for (t, &ch) in chart.iter().enumerate() {
         let b = &mut bb[ch as usize];
         for uv in &g.uvc[t * 3..t * 3 + 3] {
@@ -653,9 +670,15 @@ fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> (Vec<[f32; 4]>, V
         } else {
             1.0
         };
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         let a = &mut acc[ch as usize];
         a.0 += sign * n[up];
-        a.1 += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        a.1 += len;
+        let va = &mut vec_area[ch as usize];
+        for (v, x) in va.0.iter_mut().zip(n) {
+            *v += sign * x;
+        }
+        va.1 += len;
     }
     let kind = acc
         .iter()
@@ -669,7 +692,243 @@ fn chart_info(g: &Geo, chart: &[u32], nc: usize, up: usize) -> (Vec<[f32; 4]>, V
             }
         })
         .collect();
-    (bb, kind)
+    (bb, kind, vec_area)
+}
+
+/// Faces of a non-tile texture that show its image (`mat(layout=)`); the others get the edge
+/// colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layout {
+    /// Every chart (tileable textures, `.ftex` reading `face`, `layout="all"`).
+    All,
+    /// The main chart of each instance and the charts shaped like it, see [`layout_charts`].
+    Main,
+    /// Charts of the given face kinds (bit `1 << kind`: 0 side, 1 top, 2 bottom).
+    Kinds(u8),
+}
+
+/// `layout=` value: `None` = automatic (`""` / `"auto"`).
+fn parse_layout(s: &str) -> Result<Option<Layout>, String> {
+    let s = s.trim();
+    let mut mask = 0u8;
+    match s {
+        "" | "auto" => return Ok(None),
+        "main" => return Ok(Some(Layout::Main)),
+        "all" => return Ok(Some(Layout::All)),
+        _ => {
+            for p in s.split(',') {
+                mask |= match p.trim() {
+                    "sides" | "side" => 1,
+                    "top" => 2,
+                    "bottom" => 4,
+                    _ => {
+                        return Err(format!(
+                            "layout=\"{s}\": use main, all, or a list of top, bottom, sides"
+                        ))
+                    }
+                };
+            }
+        }
+    }
+    Ok(Some(Layout::Kinds(mask)))
+}
+
+/// One UV chart, for [`layout_charts`].
+#[derive(Clone, Copy, Debug)]
+struct ChartStat {
+    inst: u32,
+    /// Area (any unit) and the sum of its area-weighted unit normals (same unit).
+    area: f32,
+    n: [f32; 3],
+    kind: u8,
+    /// Metric UV width / height.
+    aspect: f32,
+}
+
+/// A chart is flat when its normals agree: `|Σ a·n| / Σ a` above this (a cylinder side, a
+/// sphere, a chip rim drawn as one chart are curved).
+const FLAT: f32 = 0.9;
+/// Parallel charts: normals within 30 degrees (either sense).
+const PARALLEL_COS: f32 = 0.866;
+/// Largest ratio between the UV aspect of a chart and the main chart's for both to show the
+/// image: past it the same image would be squeezed differently.
+const SAME_SHAPE: f32 = 1.5;
+
+/// Whether each chart shows the image of a non-tile texture (`true`) or the edge colour.
+///
+/// `Main`: per instance, the main chart is the largest; among charts within 10 % of the largest
+/// area, a top beats a side, which beats a bottom (then the first wins). A chart shows the image when it is the main chart or has the same shape: its UV
+/// aspect within x1.5 of the main one, and both flat and parallel (normals within 30 degrees,
+/// either sense: the top and the bottom of a slab) or both curved. A slab's thin sides, a chip's
+/// rim facets, the caps of a can whose label wraps its side get the edge colour.
+fn layout_charts(st: &[ChartStat], mode: Layout) -> Vec<bool> {
+    match mode {
+        Layout::All => return vec![true; st.len()],
+        Layout::Kinds(mask) => return st.iter().map(|c| mask & (1 << c.kind) != 0).collect(),
+        Layout::Main => {}
+    }
+    let rank = |k: u8| match k {
+        1 => 0,
+        0 => 1,
+        _ => 2,
+    };
+    let mut largest: HashMap<u32, f32> = HashMap::new();
+    for c in st {
+        let a = largest.entry(c.inst).or_insert(0.0);
+        *a = a.max(c.area);
+    }
+    let mut main: HashMap<u32, usize> = HashMap::new();
+    for (i, c) in st.iter().enumerate() {
+        if c.area < 0.9 * largest[&c.inst] {
+            continue;
+        }
+        let m = main.entry(c.inst).or_insert(i);
+        let b = &st[*m];
+        if (rank(c.kind), -c.area) < (rank(b.kind), -b.area) {
+            *m = i;
+        }
+    }
+    let unit = |c: &ChartStat| {
+        let l = (c.n[0] * c.n[0] + c.n[1] * c.n[1] + c.n[2] * c.n[2]).sqrt();
+        let flat = c.area > 0.0 && l >= FLAT * c.area;
+        (
+            flat,
+            [
+                c.n[0] / l.max(1e-30),
+                c.n[1] / l.max(1e-30),
+                c.n[2] / l.max(1e-30),
+            ],
+        )
+    };
+    let aspect = |c: &ChartStat| {
+        if c.aspect.is_finite() && c.aspect > 0.0 {
+            c.aspect
+        } else {
+            1.0
+        }
+    };
+    st.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let m = main[&c.inst];
+            if i == m {
+                return true;
+            }
+            let b = &st[m];
+            let r = aspect(c) / aspect(b);
+            if r.max(1.0 / r) > SAME_SHAPE {
+                return false;
+            }
+            let ((fc, nc), (fb, nb)) = (unit(c), unit(b));
+            match (fc, fb) {
+                (true, true) => {
+                    (nc[0] * nb[0] + nc[1] * nb[1] + nc[2] * nb[2]).abs() >= PARALLEL_COS
+                }
+                (false, false) => true,
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// Average of the outer ring of a rendered texture (1/64 of its side, at least 1 px): base colour
+/// (sRGB, averaged in linear), roughness, metalness. The default colour of edge faces.
+fn border_average(img: &Images) -> ([f32; 3], f32, f32) {
+    let r = img.res as usize;
+    let w = (r / 64).max(1);
+    let (mut c, mut ro, mut me, mut n) = ([0.0f64; 3], 0.0f64, 0.0f64, 0.0f64);
+    for y in 0..r {
+        for x in 0..r {
+            if x >= w && y >= w && x + w < r && y + w < r {
+                continue;
+            }
+            let i = y * r + x;
+            for (acc, x) in c.iter_mut().zip(img.base[i]) {
+                *acc += srgb_to_linear(x) as f64;
+            }
+            ro += img.rough[i] as f64;
+            me += img.metal[i] as f64;
+            n += 1.0;
+        }
+    }
+    let n = n.max(1.0);
+    (
+        [
+            linear_to_srgb((c[0] / n) as f32),
+            linear_to_srgb((c[1] / n) as f32),
+            linear_to_srgb((c[2] / n) as f32),
+        ],
+        (ro / n) as f32,
+        (me / n) as f32,
+    )
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+/// Largest image side of a baked material (Apple Quick Look / RealityKit and most mobile GPUs).
+pub const MAX_IMAGE: u32 = 4096;
+
+/// Atlas of `cols` x `rows` square cells for a requested cell size `size`: returns
+/// `(content px, cell px, width, height)`, width and height powers of two at most `max`. Each cell
+/// is its content plus a `pad` margin; when the cell can be exactly the power of two
+/// (content = cell - 2 pad, from 128 px), the smaller atlas wins, ties to the larger content. The
+/// cell size is halved until the atlas fits.
+fn atlas_grid(cols: u32, rows: u32, size: u32, pad: u32, max: u32) -> (u32, u32, u32, u32) {
+    let mut s = size.max(16).next_power_of_two();
+    loop {
+        let mut best: Option<(u64, u32, u32, u32, u32)> = None;
+        for (content, cell) in [(s, s + 2 * pad), (s.saturating_sub(2 * pad), s)] {
+            if content < 16 || (cell == s && s < 128) {
+                continue;
+            }
+            let (w, h) = (
+                (cols * cell).next_power_of_two(),
+                (rows * cell).next_power_of_two(),
+            );
+            if w > max || h > max {
+                continue;
+            }
+            let area = w as u64 * h as u64;
+            if best.is_none_or(|b| area < b.0 || (area == b.0 && content > b.1)) {
+                best = Some((area, content, cell, w, h));
+            }
+        }
+        if let Some((_, content, cell, w, h)) = best {
+            return (content, cell, w, h);
+        }
+        if s <= 16 {
+            let cell = s + 2 * pad;
+            return (
+                s,
+                cell,
+                (cols * cell).next_power_of_two(),
+                (rows * cell).next_power_of_two(),
+            );
+        }
+        s /= 2;
+    }
+}
+
+/// Power of two nearest above `size`, at most the largest power of two <= `max`.
+fn pot_size(size: u32, max: u32) -> u32 {
+    let cap = 1u32 << (31 - max.max(1).leading_zeros());
+    size.max(1).next_power_of_two().min(cap)
 }
 
 /// Atlas cell `(variant, face kind, aspect)` of each chart, given `(variant, face kind, aspect)`
@@ -732,9 +991,13 @@ fn plan_cells(
 /// - several variants (`variants=`, per-instance params): atlas, one cell per variant; each UV
 ///   chart of an instance shows a random window of its cell at the metric scale (`tile` metres
 ///   per cell, shrunk uniformly when the chart is larger);
-/// - non-tileable `.ftex`: the whole texture is stretched on each UV chart of each instance;
+/// - non-tileable `.ftex`: the whole image fills each UV chart that shows it (`mat(layout=)`, see
+///   [`layout_charts`]: by default the main chart of each instance and the charts shaped like it,
+///   every chart when the `.ftex` reads `face`); the other charts sample a constant swatch in the
+///   cell's padding: border average of the image (or `edge=`), flat normal;
 /// - `.ftex` reading the inputs `face` / `aspect`: one atlas cell per (variant, face kind,
 ///   aspect cluster) in use, see `plan_cells`; each chart takes the cell of its kind and aspect.
+/// - images: power-of-two sides, at most [`MAX_IMAGE`] (Quick Look / RealityKit), no extension.
 ///
 /// Instances: `_INST` ids (param index = id - 1); faces without id are split in connected
 /// components numbered by `order`.
@@ -819,7 +1082,7 @@ fn bake_material(
     base_dir: &Path,
     opts: &BakeOpts,
     image_bytes: &mut usize,
-) -> Result<(String, Option<String>), String> {
+) -> Result<(String, Vec<String>), String> {
     let src = load_source(tex, base_dir, opts)?;
     let order = script_order(&tex.order)?;
     let set = tex_set(tex);
@@ -922,6 +1185,29 @@ fn bake_material(
         |n: &str| !tex.set.iter().any(|x| x.0 == n) && !tex.per.iter().any(|x| x.0 == n);
     let by_face = c0.uses_face && free_input("face");
     let by_aspect = c0.uses_aspect && !c0.tile && free_input("aspect");
+    // Faces that show the image of a non-tile texture; the others get the edge colour.
+    let layout = parse_layout(&tex.layout)?;
+    let edge_rgb = if tex.edge.is_empty() {
+        None
+    } else {
+        Some(crate::parse::parse_color(&tex.edge).ok_or_else(|| {
+            format!(
+                "edge=\"{}\": not a colour (use \"#rrggbb\" or a name)",
+                tex.edge
+            )
+        })?)
+    };
+    let mut warn: Vec<String> = vec![];
+    if c0.tile && (layout.is_some() || edge_rgb.is_some()) {
+        warn.push(format!(
+            "layout=/edge= of '{name}' ignored: the texture tiles (they apply to non-tile textures)"
+        ));
+    }
+    let mode = if c0.tile {
+        Layout::All
+    } else {
+        layout.unwrap_or(if by_face { Layout::All } else { Layout::Main })
+    };
 
     type Baked = (Maps, Vec<Vec<[f32; 2]>>, u32, String, Option<f32>);
     let (maps, uvs, wrap, info, text_px): Baked = if c0.tile && n_var <= 1 && !by_face {
@@ -933,6 +1219,8 @@ fn bake_material(
                 auto_limit,
             );
         }
+        // power of two: REPEAT textures and Quick Look / RealityKit
+        size = pot_size(size, max_size);
         let img = crate::render(&c0, size, c0.aa);
         let n = output::normals(&img);
         let mut m = Maps::new(size, size);
@@ -958,12 +1246,15 @@ fn bake_material(
         let up = if is_yup { 1 } else { 2 };
         let mut per_geo: Vec<(Vec<u32>, Vec<[f32; 4]>, usize)> = vec![];
         let mut all: Vec<(usize, u8, f32)> = vec![];
+        let mut stats: Vec<ChartStat> = vec![];
         for g in &geo {
             let (chart, nc) = charts(g);
-            let (bb, kind) = chart_info(g, &chart, nc, up);
+            let (bb, kind, va) = chart_info(g, &chart, nc, up);
             let mut variant = vec![0usize; nc];
+            let mut inst = vec![0u32; nc];
             for (t, &ch) in chart.iter().enumerate() {
                 variant[ch as usize] = var[g.lab[t * 3] as usize];
+                inst[ch as usize] = g.lab[t * 3];
             }
             let off = all.len();
             all.extend((0..nc).map(|k| {
@@ -973,12 +1264,44 @@ fn bake_material(
                     (bb[k][2] - bb[k][0]) / (bb[k][3] - bb[k][1]),
                 )
             }));
+            stats.extend((0..nc).map(|k| ChartStat {
+                inst: inst[k],
+                area: va[k].1,
+                n: va[k].0,
+                kind: kind[k],
+                aspect: all[off + k].2,
+            }));
             per_geo.push((chart, bb, off));
         }
         let n_charts = all.len();
-        let (cell_of, cells) = plan_cells(&all, n_var, by_face, by_aspect);
+        let shows = layout_charts(&stats, mode);
+        let n_edge = shows.iter().filter(|s| !**s).count();
+        // Cells are planned for the charts showing the image; the edge charts of an instance take
+        // the swatch of the cell of its largest such chart (or of its largest chart).
+        let mut anchor: HashMap<u32, usize> = HashMap::new();
+        for (i, c) in stats.iter().enumerate() {
+            let a = anchor.entry(c.inst).or_insert(i);
+            let b = (shows[*a], stats[*a].area);
+            if (shows[i], c.area) > b {
+                *a = i;
+            }
+        }
+        let planned: Vec<usize> = (0..n_charts)
+            .filter(|&i| shows[i] || anchor[&stats[i].inst] == i)
+            .collect();
+        let sub: Vec<(usize, u8, f32)> = planned.iter().map(|&i| all[i]).collect();
+        let (sub_cell, cells) = plan_cells(&sub, n_var, by_face, by_aspect);
+        let mut cell_of = vec![usize::MAX; n_charts];
+        for (&i, &c) in planned.iter().zip(&sub_cell) {
+            cell_of[i] = c;
+        }
+        for i in 0..n_charts {
+            if cell_of[i] == usize::MAX {
+                cell_of[i] = cell_of[anchor[&stats[i].inst]];
+            }
+        }
         let n_cells = cells.len();
-        // atlas: grid of `size` squares, one per cell
+        // atlas: grid of square cells, one per cell, power-of-two sides
         let pad = 8u32;
         let cols = (n_cells as f32).sqrt().ceil().max(1.0) as u32;
         let rows = (n_cells as u32).div_ceil(cols).max(1);
@@ -999,29 +1322,27 @@ fn bake_material(
             .collect();
         let compiled = compiled?;
         if auto {
-            // a stretched texture also follows the size of the largest face it covers
+            // a non-tile texture also follows the size of the largest face showing it
             let extent = if c0.tile {
                 0.0
             } else {
                 per_geo
                     .iter()
-                    .flat_map(|g| &g.1)
-                    .map(|b| (b[2] - b[0]).max(b[3] - b[1]))
+                    .flat_map(|g| g.1.iter().enumerate().map(move |(k, b)| (g.2 + k, b)))
+                    .filter(|(i, _)| shows[*i])
+                    .map(|(_, b)| (b[2] - b[0]).max(b[3] - b[1]))
                     .fold(0.0, f32::max)
             };
             let mut want = auto_size(size, text_fraction(&compiled), extent, auto_limit);
             // the automatic increase never makes the atlas exceed its limit
-            while want > size && cols * (want + 2 * pad) > 8192 {
+            while want > size && cols * want > MAX_IMAGE {
                 want /= 2;
             }
             size = want;
         }
         let size0 = size;
-        while cols * (size + 2 * pad) > 8192 && size > 64 {
-            size /= 2;
-        }
-        let cell_px = size + 2 * pad;
-        let (aw, ah) = (cols * cell_px, rows * cell_px);
+        let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE);
+        size = content;
         let imgs: Vec<(Images, Vec<[f32; 3]>)> = compiled
             .par_iter()
             .map(|c| {
@@ -1034,10 +1355,36 @@ fn bake_material(
             .iter()
             .filter_map(|c| c.text_px(size))
             .reduce(f32::min);
+        // Edge swatch of each cell: its border average (or `edge=`), flat normal, painted in the
+        // top-left corner of the cell's padding.
+        let swatch: Vec<([f32; 3], f32, f32)> = imgs
+            .iter()
+            .map(|(img, _)| {
+                let (c, r, mt) = border_average(img);
+                (edge_rgb.unwrap_or(c), r, mt)
+            })
+            .collect();
         let mut m = Maps::new(aw, ah);
+        // unused atlas area: mean swatch (keeps distant mip levels neutral)
+        let k = swatch.len().max(1) as f32;
+        let mean = swatch.iter().fold(([0.0f32; 3], 0.0f32, 0.0f32), |a, s| {
+            (
+                [
+                    a.0[0] + s.0[0] / k,
+                    a.0[1] + s.0[1] / k,
+                    a.0[2] + s.0[2] / k,
+                ],
+                a.1 + s.1 / k,
+                a.2 + s.2 / k,
+            )
+        });
+        m.fill(0, 0, aw, ah, mean);
         for (v, (img, n)) in imgs.into_iter().enumerate() {
             let (cx, cy) = (v as u32 % cols, v as u32 / cols);
             m.paste(&img, &n, cx * cell_px + pad, cy * cell_px + pad, pad);
+            if n_edge > 0 {
+                m.fill(cx * cell_px, cy * cell_px, pad, pad, swatch[v]);
+            }
         }
         let half = 0.5 / size as f32;
         let uvs = geo
@@ -1051,6 +1398,19 @@ fn bake_material(
                         let (l, ch) = (g.lab[c], chart[c / 3]);
                         let b = bb[ch as usize];
                         let (w, h) = ((b[2] - b[0]).max(1e-9), (b[3] - b[1]).max(1e-9));
+                        let cell = cell_of[off + ch as usize] as u32;
+                        if !shows[off + ch as usize] {
+                            // edge chart: isotropic, 2 px across, centred in the swatch
+                            let k = 2.0 / w.max(h);
+                            let (x0, y0) = (
+                                (cell % cols * cell_px) as f32 + pad as f32 * 0.5,
+                                (cell / cols * cell_px) as f32 + pad as f32 * 0.5,
+                            );
+                            return [
+                                (x0 + (uv[0] - 0.5 * (b[0] + b[2])) * k) / aw as f32,
+                                (y0 + (uv[1] - 0.5 * (b[1] + b[3])) * k) / ah as f32,
+                            ];
+                        }
                         let mut u = [(uv[0] - b[0]) / w, (uv[1] - b[1]) / h];
                         if c0.tile {
                             // window proportional to the real size, stable random offset per chart
@@ -1065,10 +1425,9 @@ fn bake_material(
                             );
                             u = [ox + u[0] * fx, oy + u[1] * fy];
                         }
-                        let v = cell_of[off + ch as usize] as u32;
                         let (x0, y0) = (
-                            (v % cols * cell_px + pad) as f32,
-                            (v / cols * cell_px + pad) as f32,
+                            (cell % cols * cell_px + pad) as f32,
+                            (cell / cols * cell_px + pad) as f32,
                         );
                         let (uu, vv) = (u[0].clamp(half, 1.0 - half), u[1].clamp(half, 1.0 - half));
                         [
@@ -1089,15 +1448,21 @@ fn bake_material(
                 String::new()
             },
             grown(size0),
-            if size != size0 {
+            // the content shrinks by the padding when the cell is the power of two
+            if size + 2 * pad < size0 {
                 format!(" (size {size0}->{size})")
             } else {
                 String::new()
             },
             if c0.tile {
                 format!("{tile_m} m per cell")
+            } else if n_edge > 0 {
+                format!(
+                    "image on {} of {n_charts} faces, edge colour on {n_edge}",
+                    n_charts - n_edge
+                )
             } else {
-                format!("stretched on {n_charts} faces")
+                format!("image on {n_charts} faces")
             }
         );
         (m, uvs, CLAMP_TO_EDGE, info, text_px)
@@ -1141,7 +1506,10 @@ fn bake_material(
             "{name}: {info}{text}, verts {nv0}->{nv1}, {} KB",
             bytes / 1024
         ),
-        text_px.and_then(|p| text_warning(name, p)),
+        {
+            warn.extend(text_px.and_then(|p| text_warning(name, p)));
+            warn
+        },
     ))
 }
 
@@ -1418,7 +1786,7 @@ mod tests {
         let fit = "size 64\ng = grid(uv, 2, 2)\nbase = rgb(text(g.id + 1, at=g.center, fit=g.cell*vec(0.4, 0.05)))";
         let rep = bake_auto(&textured(make_box(0.1, 0.1, 0.1, 1), tex(fit)));
         assert!(
-            rep.lines[0].contains("(auto size 64->1024)") && rep.lines[0].contains("text 23 px"),
+            rep.lines[0].contains("(auto size 64->1024)") && rep.lines[0].contains("text 22 px"),
             "{}",
             rep.lines[0]
         );
@@ -1437,7 +1805,7 @@ mod tests {
             tex(&SMALL_TEXT.replace("0.02", "0.5")),
         ));
         assert!(
-            rep.lines[0].contains("atlas 272x272, ") && rep.lines[0].contains("text 128 px"),
+            rep.lines[0].contains("atlas 256x256, ") && rep.lines[0].contains("text 120 px"),
             "{}",
             rep.lines[0]
         );
@@ -1454,7 +1822,7 @@ mod tests {
             },
         ));
         assert!(
-            rep.lines[0].contains("atlas 272x272, ") && rep.lines[0].contains("text 5 px"),
+            rep.lines[0].contains("atlas 256x256, ") && rep.lines[0].contains("text 5 px"),
             "{}",
             rep.lines[0]
         );
@@ -1484,7 +1852,7 @@ mod tests {
 
     #[test]
     fn bake_auto_size_follows_the_physical_size() {
-        // stretched texture: 1 px/mm of the largest face, at least 256 px; tiles keep their size
+        // non-tile texture: 1 px/mm of the largest face, at least 256 px; tiles keep their size
         let line = |w: f64, src: &str| {
             bake_auto(&textured(make_box(w, 0.1, 0.1, 1), tex(src))).lines[0].clone()
         };
@@ -1624,12 +1992,16 @@ mod tests {
     }
 
     #[test]
-    fn bake_non_tile_fills_each_face() {
-        // Every face of the box maps the whole image: its UVs span the full cell.
-        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(LABEL)));
+    fn bake_layout_all_fills_each_face() {
+        // `layout="all"`: every face of the box maps the whole image, its UVs span the full cell.
+        let all = TexRef {
+            layout: "all".into(),
+            ..tex(LABEL)
+        };
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), all));
         assert_clean(&g, 3);
         assert!(
-            rep.lines[0].contains("stretched on 6 faces"),
+            rep.lines[0].contains("image on 6 faces"),
             "{}",
             rep.lines[0]
         );
@@ -1637,9 +2009,9 @@ mod tests {
         let (lo, hi) = uv
             .iter()
             .fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[0]), h.max(p[0])));
-        // one 64 px cell with 8 px padding: [8.5, 71.5] / 80
+        // one 64 px cell with 8 px padding, in a 128 px atlas: [8.5, 71.5] / 128
         assert!(
-            (lo - 8.5 / 80.0).abs() < 1e-4 && (hi - 71.5 / 80.0).abs() < 1e-4,
+            (lo - 8.5 / 128.0).abs() < 1e-4 && (hi - 71.5 / 128.0).abs() < 1e-4,
             "{lo} {hi}"
         );
         assert_eq!(uv.len(), 24, "4 corners per face, all at cell corners");
@@ -1734,8 +2106,11 @@ mod tests {
     #[test]
     fn bake_aspect_input_follows_each_face() {
         // 2 x 1 x 0.5 m box: front/back 4:1, left/right and top/bottom 2:1 -> two cells
-        let src = "size 64\nbase = rgb(aspect/8, 0, 0)";
-        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(src)));
+        let src = TexRef {
+            layout: "all".into(),
+            ..tex("size 64\nbase = rgb(aspect/8, 0, 0)")
+        };
+        let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), src));
         assert!(rep.lines[0].contains("(2 cells"), "{}", rep.lines[0]);
         let (front, side, top) = (
             tint_where(&g, |_, n| n[2].abs() > 0.9)[0],
@@ -1772,7 +2147,8 @@ mod tests {
             "{}",
             rep.lines[0]
         );
-        let (uv, w) = (uvs(&g), 160.0);
+        // 2 cells of 64 + 2 x 8 px: 160 px, in a 256 px wide atlas
+        let (uv, w) = (uvs(&g), 256.0);
         let span = uv[..4].iter().map(|p| p[0]).fold(f32::MIN, f32::max)
             - uv[..4].iter().map(|p| p[0]).fold(f32::MAX, f32::min);
         assert!((span * w - 32.0).abs() < 0.6, "{}", span * w);
@@ -1783,11 +2159,322 @@ mod tests {
         // Cylinder side (analytic UVs, 32 facets): one continuous chart, caps apart.
         let (_, rep) = bake(&textured(make_cylinder(0.5, 1.0, 32, 1), tex(LABEL)));
         assert!(
-            rep.lines[0].contains("stretched on 3 faces")
-                || rep.lines[0].contains("stretched on 4 faces"),
+            rep.lines[0].contains("of 3 faces") || rep.lines[0].contains("of 4 faces"),
             "{}",
             rep.lines[0]
         );
+    }
+
+    /// Per triangle of the baked mesh: (3D area, atlas footprint in px, singular values of the
+    /// 3D -> atlas px map, largest then smallest, in px per metre).
+    fn mapping(g: &Glb) -> Vec<(f64, f64, f64, f64)> {
+        let p = g.primitives()[0];
+        let (pos, _, idx) = g.read_primitive(p).unwrap();
+        let uv = uvs(g);
+        let img = &g.json["images"][0];
+        let mut dec = jpeg_decoder::Decoder::new(
+            g.blob(img["bufferView"].as_u64().unwrap() as usize)
+                .unwrap(),
+        );
+        dec.decode().unwrap();
+        let info = dec.info().unwrap();
+        let (w, h) = (info.width as f64, info.height as f64);
+        idx.chunks_exact(3)
+            .map(|t| {
+                let q = |i: u32| {
+                    let v = pos[i as usize];
+                    [v[0] as f64, v[1] as f64, v[2] as f64]
+                };
+                let px = |i: u32| [uv[i as usize][0] as f64 * w, uv[i as usize][1] as f64 * h];
+                let (a, b, c) = (q(t[0]), q(t[1]), q(t[2]));
+                let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let l1 = (e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2]).sqrt();
+                let x = [e1[0] / l1, e1[1] / l1, e1[2] / l1];
+                let (x2, cr) = (
+                    e2[0] * x[0] + e2[1] * x[1] + e2[2] * x[2],
+                    [
+                        e1[1] * e2[2] - e1[2] * e2[1],
+                        e1[2] * e2[0] - e1[0] * e2[2],
+                        e1[0] * e2[1] - e1[1] * e2[0],
+                    ],
+                );
+                let area2 = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+                let y2 = area2 / l1;
+                let (ua, ub, uc) = (px(t[0]), px(t[1]), px(t[2]));
+                let d1 = [ub[0] - ua[0], ub[1] - ua[1]];
+                let d2 = [uc[0] - ua[0], uc[1] - ua[1]];
+                // M * [(l1, 0), (x2, y2)] = [d1, d2]
+                let m = [
+                    [d1[0] / l1, (d2[0] - d1[0] / l1 * x2) / y2],
+                    [d1[1] / l1, (d2[1] - d1[1] / l1 * x2) / y2],
+                ];
+                let (p0, p1) = (
+                    m[0][0] * m[0][0] + m[1][0] * m[1][0],
+                    m[0][1] * m[0][1] + m[1][1] * m[1][1],
+                );
+                let r = m[0][0] * m[0][1] + m[1][0] * m[1][1];
+                let (tr, det) = (p0 + p1, p0 * p1 - r * r);
+                let disc = (tr * tr / 4.0 - det).max(0.0).sqrt();
+                let (s1, s2) = ((tr / 2.0 + disc).sqrt(), (tr / 2.0 - disc).max(0.0).sqrt());
+                let fp = [ua, ub, uc].iter().fold(0.0f64, |m, u| {
+                    m.max((u[0] - ua[0]).abs()).max((u[1] - ua[1]).abs())
+                });
+                (area2 / 2.0, fp, s1, s2)
+            })
+            .collect()
+    }
+
+    /// No face of a non-tile texture gets a degenerate or squeezed image: every triangle either
+    /// samples the edge swatch (footprint under 2.5 px, isotropic) or maps the image with the
+    /// anisotropy of the largest face within x1.5, and none collapses (smallest scale > 0).
+    fn assert_no_smear(g: &Glb, what: &str) -> Result<(), String> {
+        let tris = mapping(g);
+        let layout: Vec<_> = tris.iter().filter(|t| t.1 > 2.5).collect();
+        let main = layout
+            .iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .ok_or(format!("{what}: no face shows the image"))?;
+        let ref_anis = main.2 / main.3;
+        for t in &tris {
+            if !(t.3 > 1e-6 * t.2 && t.3 > 0.0) {
+                return Err(format!("{what}: degenerate mapping {t:?}"));
+            }
+            let anis = t.2 / t.3;
+            if t.1 <= 2.5 {
+                if anis > 1.01 {
+                    return Err(format!("{what}: edge face not isotropic {t:?}"));
+                }
+            } else if !(ref_anis / 1.5..=ref_anis * 1.5).contains(&anis) {
+                return Err(format!(
+                    "{what}: image squeezed x{:.1} against the main face ({t:?})",
+                    anis / ref_anis
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn non_tile_shapes() -> Vec<(&'static str, PolyMesh)> {
+        let wedge = sculta_core::primitives::make_extrude_2d(
+            &[
+                (0.150, -0.01),
+                (0.212, -0.015),
+                (0.212, 0.015),
+                (0.150, 0.01),
+            ],
+            0.0,
+            0.02,
+            1,
+        )
+        .unwrap();
+        vec![
+            ("slab", make_box(1.8, 0.9, 0.02, 1)),
+            ("board", make_box(0.6, 0.02, 0.4, 1)),
+            ("cube", make_box(0.1, 0.1, 0.1, 1)),
+            ("chip", make_cylinder(0.03, 0.01, 8, 1)),
+            ("can", make_cylinder(0.037, 0.11, 28, 1)),
+            (
+                "cone",
+                sculta_core::primitives::make_cone(0.036, 0.018, 0.08, 8, 1),
+            ),
+            ("wedge", wedge),
+        ]
+    }
+
+    #[test]
+    fn bake_non_tile_never_smears_the_image() {
+        for (what, m) in non_tile_shapes() {
+            let (g, rep) = bake(&textured(m, tex(LABEL)));
+            assert_no_smear(&g, what).unwrap_or_else(|e| panic!("{e}\n{}", rep.lines[0]));
+        }
+        // `layout="all"` (the former behaviour) does squeeze it on a slab's sides and a chip's rim
+        for what in ["slab", "chip"] {
+            let m = non_tile_shapes()
+                .into_iter()
+                .find(|s| s.0 == what)
+                .unwrap()
+                .1;
+            let all = TexRef {
+                layout: "all".into(),
+                ..tex(LABEL)
+            };
+            let (g, rep) = bake(&textured(m, all));
+            assert!(
+                assert_no_smear(&g, what).is_err(),
+                "{what}: {}",
+                rep.lines[0]
+            );
+            assert!(!rep.lines[0].contains("edge colour"), "{}", rep.lines[0]);
+        }
+    }
+
+    #[test]
+    fn layout_main_keeps_the_faces_shaped_like_the_main_one() {
+        let (g, rep) = bake(&textured(make_box(1.8, 0.9, 0.02, 1), tex(LABEL)));
+        assert!(
+            rep.lines[0].contains("image on 2 of 6 faces, edge colour on 4"),
+            "{}",
+            rep.lines[0]
+        );
+        // red label with a white "A": the sides take the border average, red
+        let side = tint_where(&g, |_, n| n[1].abs() < 0.1);
+        assert!(side[0] > 0.9 && side[1] < 0.1 && side[2] < 0.1, "{side:?}");
+        // chip: caps show the image, the 8 rim facets the edge colour
+        let (_, rep) = bake(&textured(make_cylinder(0.03, 0.01, 8, 1), tex(LABEL)));
+        assert!(rep.lines[0].contains("edge colour on"), "{}", rep.lines[0]);
+        // can (curved side larger than the caps): the label stays on the side
+        let (g, rep) = bake(&textured(
+            make_cylinder(0.037, 0.11, 28, 1),
+            tex("size 64\nbase = mix(#0000ff, #00ff00, step(0.5, uv.x))"),
+        ));
+        assert!(rep.lines[0].contains("image on 1 of 3"), "{}", rep.lines[0]);
+        let cap = tint_where(&g, |_, n| n[1] > 0.9);
+        assert!(
+            cap[1] > 0.3 && cap[2] > 0.3,
+            "cap = border average of blue and green: {cap:?}"
+        );
+        // pure decision on chart stats
+        let c = |inst, area, n: [f32; 3], kind, aspect| ChartStat {
+            inst,
+            area,
+            n: [n[0] * area, n[1] * area, n[2] * area],
+            kind,
+            aspect,
+        };
+        let st = [
+            c(0, 1.0, [0.0, 1.0, 0.0], 1, 2.0),   // top (main)
+            c(0, 1.05, [0.0, -1.0, 0.0], 2, 2.1), // bottom, a bit larger: the top still wins
+            c(0, 0.02, [0.0, 0.0, 1.0], 0, 90.0), // thin side
+            c(0, 0.3, [0.0, 1.0, 0.0], 1, 6.0),   // parallel but other shape
+            c(1, 0.5, [1.0, 0.0, 0.0], 0, 1.0),   // other instance: its own main
+        ];
+        assert_eq!(
+            layout_charts(&st, Layout::Main),
+            [true, true, false, false, true]
+        );
+        assert_eq!(layout_charts(&st, Layout::All), [true; 5]);
+        assert_eq!(
+            layout_charts(&st, parse_layout("top,sides").unwrap().unwrap()),
+            [true, false, true, true, true]
+        );
+        assert_eq!(parse_layout("").unwrap(), None);
+        assert!(parse_layout("front")
+            .unwrap_err()
+            .contains("top, bottom, sides"));
+    }
+
+    #[test]
+    fn layout_and_edge_options() {
+        let slab = || make_box(1.8, 0.9, 0.02, 1);
+        // edge= sets the colour of the faces left out
+        let (g, _) = bake(&textured(
+            slab(),
+            TexRef {
+                edge: "#00ff00".into(),
+                ..tex(LABEL)
+            },
+        ));
+        let side = tint_where(&g, |_, n| n[1].abs() < 0.1);
+        assert!(side[1] > 0.9 && side[0] < 0.1, "{side:?}");
+        // layout="sides": the top gets the edge colour, the 4 sides the image
+        let (g, rep) = bake(&textured(
+            slab(),
+            TexRef {
+                layout: "sides".into(),
+                edge: "blue".into(),
+                ..tex(LABEL)
+            },
+        ));
+        assert!(rep.lines[0].contains("image on 4 of 6"), "{}", rep.lines[0]);
+        let top = tint_where(&g, |_, n| n[1] > 0.9);
+        assert!(top[2] > 0.7 && top[0] < 0.2, "{top:?} {}", rep.lines[0]);
+        // a .ftex reading `face` draws every face itself
+        let (_, rep) = bake(&textured(
+            slab(),
+            tex("size 64\nbase = sel(face, #ff0000, #00ff00, #0000ff)"),
+        ));
+        assert!(!rep.lines[0].contains("edge colour"), "{}", rep.lines[0]);
+        // tileable: unchanged, layout/edge ignored with a warning
+        let (_, rep) = bake(&textured(
+            slab(),
+            TexRef {
+                tile: 0.5,
+                layout: "top".into(),
+                ..tex(TILE)
+            },
+        ));
+        assert!(rep.lines[0].contains("tile 64px"), "{}", rep.lines[0]);
+        assert!(rep.warnings[0].contains("ignored"), "{:?}", rep.warnings);
+        // bad colour
+        let m = textured(
+            slab(),
+            TexRef {
+                edge: "#zz".into(),
+                ..tex(LABEL)
+            },
+        );
+        let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+        let e = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap_err();
+        assert!(e.contains("edge=\"#zz\""), "{e}");
+    }
+
+    #[test]
+    fn baked_images_are_powers_of_two_with_valid_tangents() {
+        for (what, m) in non_tile_shapes() {
+            let (g, _) = bake(&textured(m, tex(LABEL)));
+            assert!(g.json.get("extensionsRequired").is_none(), "{what}");
+            for img in g.json["images"].as_array().unwrap() {
+                let b = g
+                    .blob(img["bufferView"].as_u64().unwrap() as usize)
+                    .unwrap();
+                let (w, h) = if img["mimeType"] == "image/png" {
+                    let r = png::Decoder::new(std::io::Cursor::new(b))
+                        .read_info()
+                        .unwrap();
+                    let i = r.info();
+                    assert!(
+                        i.source_gamma.is_none() && i.srgb.is_none() && i.icc_profile.is_none(),
+                        "{what}: linear data maps carry no colour-space chunk"
+                    );
+                    (i.width, i.height)
+                } else {
+                    let mut d = jpeg_decoder::Decoder::new(b);
+                    d.read_info().unwrap();
+                    let i = d.info().unwrap();
+                    (i.width as u32, i.height as u32)
+                };
+                assert!(
+                    w.is_power_of_two() && h.is_power_of_two() && w <= MAX_IMAGE && h <= MAX_IMAGE,
+                    "{what}: {w}x{h}"
+                );
+            }
+            let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
+            let (t, _) = g
+                .accessor_f32(at["TANGENT"].as_u64().unwrap() as usize)
+                .unwrap();
+            let (n, _) = g
+                .accessor_f32(at["NORMAL"].as_u64().unwrap() as usize)
+                .unwrap();
+            for (t, n) in t.chunks_exact(4).zip(n.chunks_exact(3)) {
+                let len = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt();
+                let d = t[0] * n[0] + t[1] * n[1] + t[2] * n[2];
+                assert!(
+                    (len - 1.0).abs() < 1e-3 && d.abs() < 1e-3 && t[3].abs() == 1.0,
+                    "{what}: tangent {t:?} normal {n:?}"
+                );
+            }
+        }
+        // grid sizes
+        assert_eq!(atlas_grid(1, 1, 2048, 8, 4096), (2032, 2048, 2048, 2048));
+        assert_eq!(atlas_grid(1, 1, 64, 8, 4096), (64, 80, 128, 128));
+        assert_eq!(atlas_grid(7, 6, 256, 8, 4096), (256, 272, 2048, 2048));
+        assert_eq!(atlas_grid(14, 14, 256, 8, 4096), (256, 272, 4096, 4096));
+        assert_eq!(atlas_grid(2, 2, 2048, 8, 4096), (2032, 2048, 4096, 4096));
+        assert_eq!(atlas_grid(8, 8, 2048, 8, 4096), (496, 512, 4096, 4096));
+        assert_eq!(pot_size(1000, 4096), 1024);
+        assert_eq!(pot_size(8192, 4096), 4096);
+        assert_eq!(pot_size(512, 1000), 512);
     }
 
     #[test]

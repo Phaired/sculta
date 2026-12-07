@@ -24,11 +24,28 @@ sculta eval --strict --out scene.glb --render scene.png --scene script.sculta
 ```
 
 - `tex=` is a path to a `.ftex` (relative to the script's directory, or the cwd for stdin) or an inline source. A string containing `=` is inline; `\n` or `;` separate lines.
-- `tile=` is the length of one texture tile in **script units** (after `units()`), default 0.5 m. Only for `.ftex` with the `tile` header. A `.ftex` without `tile` (labels, decals) is stretched over each face of each instance.
+- `tile=` is the length of one texture tile in **script units** (after `units()`), default 0.5 m. Only for `.ftex` with the `tile` header. A `.ftex` without `tile` (labels, decals, a betting layout) fills the main face of each instance, see [Where a non-tile image goes](#where-a-non-tile-image-goes).
 - `seed=` (default 1), `variants=` (seed variants spread over instances), `size=` (px, 16..8192, overrides the `.ftex` header), `order=` (see below).
 - UVs are automatic: metric, never mirrored; vertical faces are upright (`v` up). Horizontal faces use their own frame, which turns with the part: copy `k` of `radial(n)` (or any copy rotated about Z) shows the texture turned by its angle, so one upright design on copy 0 reads radially on every copy, with no per-copy `rot` list. Explicit `unwrap()` UVs are kept.
-- Output: `.glb` gets baked base colour (JPEG), ORM and normal maps (PNG) plus tangents. `--render` and MCP `export` PNG previews are textured too. `--no-fs` forbids reading `.ftex` files (inline only).
+- Output: `.glb` gets baked base colour (JPEG, sRGB), ORM and normal maps (PNG, linear) plus tangents; images have power-of-two sides of at most 4096 px and the file requires no glTF extension (opens in macOS Preview / Quick Look). `--render` and MCP `export` PNG previews are textured too. `--no-fs` forbids reading `.ftex` files (inline only).
 - Other formats (`.step`, `.3mf`, `.stl`, `.obj`) carry the flat `color=` of the material: set it close to the texture's mean colour. (`sculta_tex::average_color` exists but is not wired to these exporters yet.)
+
+## Where a non-tile image goes
+
+A tileable texture (wood, leather, metal) repeats at metric scale on every face. A non-tile image is drawn for one face: by default it goes on the **main face** of each instance (the largest; a top face wins among faces within 10 % of it) and on the faces shaped like it: parallel (either side) with an aspect within x1.5 (the bottom of a slab, the other cap of a chip). The other faces (a slab's thin sides, a chip's rim facets, the caps of a can whose label wraps the side) get a plain colour instead of a squeezed copy of the image: the average of the image's border, with its mean roughness and a flat normal.
+
+```
+tapis = box(1800, 900, 20) | mat("tapis", tex="tapis.ftex")                    # layout on top, green edges
+tapis = box(1800, 900, 20) | mat("tapis", tex="tapis.ftex", edge="#0d6a32")    # edge colour forced
+dice  = box(16, 16, 16) | mat("de", tex="face.ftex", layout="all")             # image on all 6 faces
+sign  = box(600, 20, 400) | mat("sign", tex="sign.ftex", layout="sides")       # every vertical face
+```
+
+- `layout=`: `"main"` (default), `"all"` (former behaviour: the whole image on every face), or a comma list of `"top"`, `"bottom"`, `"sides"` (face kind from the normal).
+- `edge=`: `"#rrggbb"`, a colour name or `(r,g,b)`; the colour of the faces left out.
+- A `.ftex` that reads `face` draws each kind of face itself, so it defaults to `"all"` (the chips of the roulette example).
+- `layout=` / `edge=` do nothing on a `tile` texture (a warning says so). They are not `.ftex` params. (`faces=` keeps its meaning: which tagged faces receive the material.)
+- The bake line reports `image on 2 of 6 faces, edge colour on 4`.
 
 ## Per-instance parameters
 
@@ -56,12 +73,12 @@ Faces with no id (a single solid, or several separate solids): connected compone
 
 ## Per-face inputs: `face`, `aspect`
 
-A non-`tile` `.ftex` is stretched over each face (UV chart). Two built-in inputs let one file adapt per face:
+A non-`tile` `.ftex` fills each face (UV chart) that shows it. Two built-in inputs let one file adapt per face (reading `face` puts the image on every face, see above):
 
 - `face`: 0 side, 1 top, 2 bottom (from the face normal). One `jeton.ftex` can draw the stripes of the rim and the disc of the top: `f = min(face, 1)` then `mix(side, top, f)`. No `==`: use `step(0.5, face)`.
 - `aspect`: measured width/height of the face (not with `tile`). Draw in `q = uv*vec(aspect, 1)` to stay unstretched, and pass `text(..., aspect=aspect)` when the text uses `p=uv`. A cereal box gets its front (0.68), sides (0.25) and top each laid out right.
 
-Each (variant, face kind, aspect cluster) in use renders its own atlas cell: aspects within 15 % share one cell, and more than 4 clusters in a group fall back to one median aspect (read `face` too to split groups). The bake line reports `N cells by face/aspect`. A `param aspect` / `param face` in the file, or a `mat()` kwarg of that name, replaces the input. For a single visible face (a felt slab) a fixed `param aspect` avoids cells for its thin edges.
+Each (variant, face kind, aspect cluster) in use renders its own atlas cell: aspects within 15 % share one cell, and more than 4 clusters in a group fall back to one median aspect (read `face` too to split groups). The bake line reports `N cells by face/aspect`. A `param aspect` / `param face` in the file, or a `mat()` kwarg of that name, replaces the input. Faces left out by `layout` (a felt slab's thin edges, by default) get no cell.
 
 `text(..., fit=vec(w,h), fit_ref="00")` scales every string as `"00"` would fit, so 7 and 36 get the same digit height.
 

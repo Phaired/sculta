@@ -75,6 +75,14 @@ pub struct TexRef {
     pub set: Vec<(String, TexVal)>,
     /// Per-instance parameter lists (list kwargs of `mat()`): instance k takes element k % len.
     pub per: Vec<(String, Vec<TexVal>)>,
+    /// Faces of a non-tile texture that receive its image (`layout=`): "" (auto) | "main" | "all" |
+    /// "top" | "bottom" | "sides" (comma list of the last three). The others get `edge`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub layout: String,
+    /// Colour of the faces left out by `layout` (`edge=`, "#rrggbb" or colour name); "" =
+    /// average of the texture's border.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub edge: String,
 }
 
 impl Default for TexRef {
@@ -88,6 +96,8 @@ impl Default for TexRef {
             order: String::new(),
             set: Vec::new(),
             per: Vec::new(),
+            layout: String::new(),
+            edge: String::new(),
         }
     }
 }

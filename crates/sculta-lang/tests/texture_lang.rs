@@ -110,10 +110,22 @@ fn mat_texture_kwarg_errors() {
         ("mat(\"m\", tex=\"a.ftex\", label=[])", "texture param 'label' is an empty list"),
         ("mat(\"m\", tex=\"a.ftex\", label=[[1,2]])", "texture param 'label' expects"),
         ("mat(\"m\", tex=\"a.ftex\", shape=box(1,1,1))", "texture param 'shape' expects"),
+        ("mat(\"m\", tex=\"a.ftex\", layout=\"front\")", "layout=\"front\": use"),
+        ("mat(\"m\", tex=\"a.ftex\", edge=3)", "edge= expects a colour"),
     ] {
         let e = eval_err(&format!("p = box(1,1,1) | {src}"));
         assert!(e.contains(needle), "{src}: {e}");
     }
+}
+
+#[test]
+fn mat_tex_layout_and_edge_are_not_params() {
+    let s = eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", layout=\"top, sides\", edge=(0, 1, 0), usure=1)");
+    let t = tex_of(&s, "p", "m");
+    assert_eq!((t.layout.as_str(), t.edge.as_str()), ("top, sides", "#00ff00"));
+    assert_eq!(t.set, vec![("usure".to_string(), num(1.0))]);
+    let s = eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", layout=\"all\", edge=\"#123456\")");
+    assert_eq!(tex_of(&s, "p", "m").edge, "#123456");
 }
 
 #[test]
