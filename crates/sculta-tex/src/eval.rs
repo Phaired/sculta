@@ -242,6 +242,10 @@ pub struct Compiled {
     /// tracking (see [`Ctx::ink`]); the others skip it.
     pub stmt_text: Vec<bool>,
     pub blur_text: Vec<bool>,
+    /// Per slot: computed on demand when read (see [`lazy_slots`]) rather than in statement
+    /// order, and the statement that computes it.
+    pub lazy: Vec<bool>,
+    pub slot_stmt: Vec<u32>,
 }
 
 impl Compiled {
@@ -568,12 +572,29 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         Some(v) => Some((v.slot, v.ty)),
     };
     let (stmt_text, blur_text) = text_flow(&cx.out, &cx.blurs, cx.nslots as usize);
+    let (rough, metal, height, alpha) = (
+        get("rough", true)?,
+        get("metal", true)?,
+        get("height", true)?,
+        get("alpha", true)?,
+    );
+    let roots: Vec<u16> = [Some(base.0), rough, metal, height, alpha, emit.map(|e| e.0)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
+    let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
+    for (k, (s, _)) in cx.out.iter().enumerate() {
+        slot_stmt[*s as usize] = k as u32;
+    }
     Ok(Compiled {
-        rough: get("rough", true)?,
-        metal: get("metal", true)?,
-        height: get("height", true)?,
-        alpha: get("alpha", true)?,
+        rough,
+        metal,
+        height,
+        alpha,
         emit,
+        lazy,
+        slot_stmt,
         base,
         stmts: cx.out,
         nslots: cx.nslots as usize,
@@ -590,6 +611,102 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         stmt_text,
         blur_text,
     })
+}
+
+/// Longest chain of on-demand slots computed inside one another (bounds the recursion).
+const LAZY_DEPTH: u16 = 32;
+
+/// Slots computed on demand: those no output, blur pass or other on-demand-free statement
+/// reads outside a `sel` choice. A `sel` evaluates only the choice each pixel picks, so the
+/// statements feeding the other choices (a symbol per reel cell, say) are skipped there
+/// instead of being computed for every sample. Unread statements are never computed.
+fn lazy_slots(stmts: &[(u16, N)], blurs: &[BlurPass], roots: &[u16], nslots: usize) -> Vec<bool> {
+    let mut eager = vec![false; nslots];
+    for &s in roots {
+        eager[s as usize] = true;
+    }
+    let mark = |eager: &mut Vec<bool>, n: &N| {
+        each_slot(n, false, &mut |r, cond| {
+            if !cond {
+                eager[r as usize] = true;
+            }
+        })
+    };
+    for bp in blurs {
+        mark(&mut eager, &bp.node);
+    }
+    // a statement reads only earlier slots: one backward pass settles every reader first
+    for (s, n) in stmts.iter().rev() {
+        if eager[*s as usize] {
+            mark(&mut eager, n);
+        }
+    }
+    let mut depth = vec![0u16; nslots];
+    for (s, n) in stmts {
+        let s = *s as usize;
+        if eager[s] {
+            continue;
+        }
+        let mut d = 0;
+        each_slot(n, false, &mut |r, _| d = d.max(depth[r as usize]));
+        if d >= LAZY_DEPTH {
+            eager[s] = true;
+        } else {
+            depth[s] = d + 1;
+        }
+    }
+    eager.into_iter().map(|e| !e).collect()
+}
+
+/// Calls `f(slot, in_choice)` for every slot `n` reads; `in_choice` when the read sits in a
+/// `sel` choice, evaluated only at the pixels that pick it.
+fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
+    match n {
+        N::Slot(s) => f(*s, cond),
+        N::Const(_) | N::Uv | N::Pos(_) | N::Gauss(_) | N::Blur(..) => {}
+        N::Noise(c, ..) | N::Vor(c, ..) | N::Brk(c, _) | N::Warp(c, ..) => each_slot(&c.p, cond, f),
+        N::Sel(i, o, _) => {
+            each_slot(i, cond, f);
+            for x in o {
+                each_slot(&x.0, true, f);
+            }
+        }
+        N::Un(_, a, _)
+        | N::Swz(a, ..)
+        | N::Length(a, _)
+        | N::Lum(a)
+        | N::Hash(a, ..)
+        | N::Grid(a, _)
+        | N::Stripes(a, ..) => each_slot(a, cond, f),
+        N::Bi(_, a, b, ..) | N::Dot(a, b, _) => {
+            each_slot(a, cond, f);
+            each_slot(b, cond, f);
+        }
+        N::Tri(_, a, ..) => {
+            for x in a.iter() {
+                each_slot(x, cond, f);
+            }
+        }
+        N::Gather(v) => {
+            for x in v {
+                each_slot(&x.0, cond, f);
+            }
+        }
+        N::Text(t) => {
+            match &t.src {
+                TextSrc::Fixed(..) => {}
+                TextSrc::Num(n) | TextSrc::Pick(n, _) => each_slot(n, cond, f),
+            }
+            each_slot(&t.p, cond, f);
+            each_slot(&t.at, cond, f);
+            if let Some(r) = &t.rot {
+                each_slot(r, cond, f);
+            }
+            if let Some((n, _)) = &t.fit {
+                each_slot(n, cond, f);
+            }
+        }
+    }
 }
 
 /// Which statements and blur passes may show text (conservative: a variable may show text if
@@ -678,16 +795,16 @@ impl Cx {
     fn fold(&self, n: N, ty: Ty, lin: Lin) -> R {
         // Constant folding: a tree that depends on neither the pixel nor a slot is evaluated now.
         if pure_const(&n) && !matches!(n, N::Const(_)) {
-            let mut slots: [V; 0] = [];
             let c = Ctx {
                 uv: [0.0; 2],
                 px: [0; 2],
-                slots: &mut slots,
+                slots: &[],
                 blurs: &[],
                 res: 1,
                 tile: false,
                 ink: &Cell::new(f32::INFINITY),
                 taint: &[],
+                lazy: None,
             };
             let v = ev(&n, &c);
             return Ok((N::Const(v), ty, LZ));
@@ -2011,7 +2128,7 @@ impl Buf {
 pub struct Ctx<'a> {
     pub uv: [f32; 2],
     pub px: [u32; 2],
-    pub slots: &'a [V],
+    pub slots: &'a [Cell<V>],
     pub blurs: &'a [Buf],
     pub res: u32,
     pub tile: bool,
@@ -2020,7 +2137,34 @@ pub struct Ctx<'a> {
     /// a `mix`, is dropped, so a masked-out label does not trip the legibility guard.
     pub ink: &'a Cell<f32>,
     /// Same, per slot, for the value each variable holds (read like the slot).
-    pub taint: &'a [f32],
+    pub taint: &'a [Cell<f32>],
+    /// On-demand slots (see [`Compiled::lazy`]); `None` while folding constants.
+    pub lazy: Option<Lazy<'a>>,
+}
+
+/// State of the on-demand slots of one sample: a slot is computed when `done` holds the
+/// current `pass` (each evaluation pass over a sample has its own number).
+#[derive(Clone, Copy)]
+pub struct Lazy<'a> {
+    pub c: &'a Compiled,
+    pub done: &'a [Cell<u32>],
+    pub pass: u32,
+}
+
+/// Computes on-demand slot `i` for the current pass, like its statement would in order.
+#[cold]
+fn force<const T: bool>(i: usize, l: Lazy, x: &Ctx) {
+    let k = l.c.slot_stmt[i] as usize;
+    let node = &l.c.stmts[k].1;
+    if T && l.c.stmt_text[k] {
+        let (v, t) = ev_ink(node, x);
+        x.slots[i].set(v);
+        x.taint[i].set(t);
+    } else {
+        x.slots[i].set(ev(node, x));
+        x.taint[i].set(f32::INFINITY);
+    }
+    l.done[i].set(l.pass);
 }
 
 /// Evaluates `n` and returns its value with the smallest text it shows (see [`Ctx::ink`]),
@@ -2072,10 +2216,16 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
     match n {
         N::Const(v) => *v,
         N::Slot(s) => {
-            if T {
-                show(x, x.taint[*s as usize]);
+            let i = *s as usize;
+            if let Some(l) = x.lazy {
+                if l.c.lazy[i] && l.done[i].get() != l.pass {
+                    force::<T>(i, l, x);
+                }
             }
-            x.slots[*s as usize]
+            if T {
+                show(x, x.taint[i].get());
+            }
+            x.slots[i].get()
         }
         N::Uv => {
             let mut o = Z;
@@ -3024,6 +3174,46 @@ mod tests {
         // atan2: quarter turn
         let img = gray("base = rgb(atan2(uv.y - 0.5, uv.x - 0.5)/3.14159265)", 64);
         assert!((px(&img, 0.5, 0.9)[0] - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn sel_computes_only_the_picked_choice() {
+        // choices are statements of their own: computed on demand, only where picked
+        let a = "rgb(noise(uv*9), 0.2, text(\"7\", at=vec(0.25,0.5), size=0.3))";
+        let b = "rgb(0.1, voronoi(uv*7).f1, text(\"BAR\", at=vec(0.75,0.5), size=0.2))";
+        let src = format!(
+            "a = {a}\nb = {b}\nunused = noise(uv*3)\nk = floor(uv.x*2)\nbase = sel(k, a, b)"
+        );
+        let c = build(&src, 1).unwrap();
+        let slot = |n: usize| c.stmts[n].0 as usize;
+        assert!(
+            c.lazy[slot(0)] && c.lazy[slot(1)] && c.lazy[slot(2)],
+            "a, b, unused on demand"
+        );
+        assert!(
+            !c.lazy[slot(3)] && !c.lazy[c.base.0 as usize],
+            "index and output in order"
+        );
+        // same statements (same noise seeds), both choices computed everywhere
+        let both = src.replace("sel(k, a, b)", "a*(1-k) + b*k");
+        assert!(!build(&both, 1).unwrap().lazy[slot(0)]);
+        let (sel, both) = (render(&c, 64, 2), render(&build(&both, 1).unwrap(), 64, 2));
+        assert!(sel.base == both.base && sel.height == both.height);
+        // a chain of on-demand statements longer than the depth bound still renders the same
+        let mut chain = String::from("v0 = noise(uv*5)\n");
+        for i in 1..200 {
+            chain += &format!("v{i} = v{} * 0.99 + 0.01\n", i - 1);
+        }
+        let lazy = gray(
+            &format!("{chain}base = rgb(sel(floor(uv.x*2), v199, 0.5))"),
+            32,
+        );
+        let plain = gray(&format!("{chain}base = rgb(v199)"), 32);
+        for (i, p) in lazy.base.iter().enumerate() {
+            if i % 32 < 16 {
+                assert_eq!(*p, plain.base[i], "pixel {i}");
+            }
+        }
     }
 
     #[test]

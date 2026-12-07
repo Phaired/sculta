@@ -33,9 +33,10 @@ pub mod preview;
 )]
 pub mod uvgen;
 
-use eval::{ev, ev_text, Buf, Compiled, Ctx, Ty, V};
+use eval::{ev, ev_text, Buf, Compiled, Ctx, Lazy, Ty, V};
 use output::Images;
 use rayon::prelude::*;
+use std::cell::Cell;
 use std::path::Path;
 
 pub use bake::{bake_glb, BakeOpts, Report};
@@ -59,23 +60,43 @@ pub fn build_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Compi
 
 /// Per-pixel variable values, and the smallest text each one shows (see `Ctx::ink`).
 struct Slots {
-    v: Vec<V>,
-    text: Vec<f32>,
-    ink: std::cell::Cell<f32>,
+    v: Vec<Cell<V>>,
+    text: Vec<Cell<f32>>,
+    ink: Cell<f32>,
+    /// Pass that last computed each on-demand slot, and the current pass.
+    done: Vec<Cell<u32>>,
+    pass: u32,
 }
 
 impl Slots {
     fn new(n: usize) -> Self {
         Slots {
-            v: vec![[0.0f32; 8]; n],
-            text: vec![f32::INFINITY; n],
-            ink: std::cell::Cell::new(f32::INFINITY),
+            v: vec![Cell::new([0.0f32; 8]); n],
+            text: vec![Cell::new(f32::INFINITY); n],
+            ink: Cell::new(f32::INFINITY),
+            done: vec![Cell::new(0); n],
+            pass: 0,
         }
+    }
+
+    /// Starts an evaluation pass: on-demand slots of the previous one are stale.
+    fn next_pass(&mut self) {
+        self.pass = self.pass.wrapping_add(1);
+        if self.pass == 0 {
+            for d in &self.done {
+                d.set(0);
+            }
+            self.pass = 1;
+        }
+    }
+
+    fn get(&self, s: u16) -> V {
+        self.v[s as usize].get()
     }
 
     fn ctx<'a>(
         &'a self,
-        c: &Compiled,
+        c: &'a Compiled,
         uv: [f32; 2],
         px: [u32; 2],
         res: u32,
@@ -90,6 +111,11 @@ impl Slots {
             tile: c.tile,
             ink: &self.ink,
             taint: &self.text,
+            lazy: Some(Lazy {
+                c,
+                done: &self.done,
+                pass: self.pass,
+            }),
         }
     }
 
@@ -97,7 +123,7 @@ impl Slots {
     fn text_of(&self, slots: impl IntoIterator<Item = u16>) -> f32 {
         slots
             .into_iter()
-            .map(|s| self.text[s as usize])
+            .map(|s| self.text[s as usize].get())
             .fold(f32::INFINITY, f32::min)
     }
 }
@@ -113,16 +139,26 @@ fn run(
 ) {
     // plain pass; `text()` notes in `ink` whether it drew anything at this sample
     slots.ink.set(f32::INFINITY);
+    slots.next_pass();
     for (slot, node) in &c.stmts[..upto] {
+        if c.lazy[*slot as usize] {
+            continue;
+        }
         let v = ev(node, &slots.ctx(c, uv, px, res, blurs));
-        slots.v[*slot as usize] = v;
+        slots.v[*slot as usize].set(v);
     }
-    slots.text.fill(f32::INFINITY);
+    for t in &slots.text {
+        t.set(f32::INFINITY);
+    }
     if slots.ink.get() == f32::INFINITY && !c.blur_text.iter().any(|&b| b) {
         return;
     }
     // some text has ink here: run again, tracking which variables show it (rarer, slower)
+    slots.next_pass();
     for ((slot, node), &text) in c.stmts[..upto].iter().zip(&c.stmt_text) {
+        if c.lazy[*slot as usize] {
+            continue;
+        }
         let cx = slots.ctx(c, uv, px, res, blurs);
         let v = if text {
             slots.ink.set(f32::INFINITY);
@@ -130,8 +166,8 @@ fn run(
         } else {
             ev(node, &cx)
         };
-        slots.v[*slot as usize] = v;
-        slots.text[*slot as usize] = if text { slots.ink.get() } else { f32::INFINITY };
+        slots.v[*slot as usize].set(v);
+        slots.text[*slot as usize].set(if text { slots.ink.get() } else { f32::INFINITY });
     }
 }
 
@@ -244,7 +280,7 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                         // only text that reaches an output map counts for legibility
                         text = text.min(slots.text_of(outputs.iter().copied()));
                         let rgb = |(s, t): (u16, Ty)| {
-                            let b = slots.v[s as usize];
+                            let b = slots.get(s);
                             if t == Ty::F {
                                 [b[0], b[0], b[0]]
                             } else {
@@ -253,8 +289,7 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                         };
                         let [br, bg, bb] = rgb(c.base);
                         let [er, eg, eb] = c.emit.map(rgb).unwrap_or([0.0; 3]);
-                        let g =
-                            |s: Option<u16>, d: f32| s.map(|s| slots.v[s as usize][0]).unwrap_or(d);
+                        let g = |s: Option<u16>, d: f32| s.map(|s| slots.get(s)[0]).unwrap_or(d);
                         let vals = [
                             br,
                             bg,
