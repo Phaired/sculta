@@ -37,7 +37,7 @@ fn print_help() {
          \n\
          KEY OPTIONS:\n\
            --scene               Export/render/draw ALL named parts together\n\
-                                 (default without --scene exports ONLY the last-modified part)\n\
+                                 (without --scene: ONLY the last-modified part, and a WARN names the rest)\n\
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
@@ -64,6 +64,56 @@ fn print_help() {
 
 #[cfg(feature = "tex")]
 mod tex;
+
+/// Warning of a write without `--scene` on a scene of several objects: what was written, the
+/// parts and instance sets left out (first 8 of each), and the same command with `--scene`.
+fn dropped_objects_note(scene: &Scene, written: &str, args: &[String]) -> String {
+    let last = scene.last_part_name().unwrap_or("last");
+    let list = |names: Vec<&str>| {
+        let n = names.len();
+        let mut s = names.into_iter().take(8).collect::<Vec<_>>().join(", ");
+        if n > 8 {
+            s.push_str(&format!(", ... {} more", n - 8));
+        }
+        s
+    };
+    let parts: Vec<String> = scene.part_names();
+    let other: Vec<&str> =
+        parts.iter().map(String::as_str).filter(|n| *n != last).collect();
+    let sets = scene.instance_set_names();
+    let mut left = vec![];
+    if !other.is_empty() {
+        left.push(format!("{} other part(s) [{}]", other.len(), list(other)));
+    }
+    if !sets.is_empty() {
+        left.push(format!(
+            "{} instance(s) in {} set(s) [{}]",
+            scene.total_instance_count(),
+            sets.len(),
+            list(sets)
+        ));
+    }
+    let quote = |a: &String| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=,+@%".contains(c);
+        if !a.is_empty() && a.chars().all(plain) {
+            a.clone()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    };
+    let cmd: Vec<String> = args
+        .first()
+        .map(quote)
+        .into_iter()
+        .chain(["--scene".to_string()])
+        .chain(args.iter().skip(1).map(quote))
+        .collect();
+    format!(
+        "WARN: {written} holds only the last part '{last}' (no --scene); left out: {}. To write the whole scene: sculta {}",
+        left.join(" and "),
+        cmd.join(" ")
+    )
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -480,12 +530,16 @@ fn main() {
             }
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = out_path.is_some() || render_path.is_some() || draw_path.is_some();
-            if !export_scene && wrote_any && total_objs > 1 {
-                let last = scene.last_part_name().unwrap_or("last");
-                eprintln!(
-                    "NOTE: scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
-                );
-            }
+            // Without --scene only the last part is written: say which objects were left out, last
+            // (after the observation, where it is seen), with the command that writes them all.
+            let dropped_note = (!export_scene && wrote_any && total_objs > 1).then(|| {
+                let written: Vec<String> = [&out_path, &render_path, &draw_path]
+                    .into_iter()
+                    .flatten()
+                    .map(|p| p.display().to_string())
+                    .collect();
+                dropped_objects_note(&scene, &written.join(", "), &args)
+            });
             if export_scene && wrote_any {
                 let helpers = scene.consumed_helper_names();
                 if !helpers.is_empty() {
@@ -610,6 +664,9 @@ fn main() {
                         println!("{crit}");
                     }
                 }
+            }
+            if let Some(note) = dropped_note {
+                eprintln!("{note}");
             }
             if strict && !obs.ok {
                 process::exit(3);

@@ -1159,6 +1159,11 @@ impl Scene {
         self.instances.values().map(Vec::len).sum()
     }
 
+    /// Names of the instance sets (`inst()`), sorted.
+    pub fn instance_set_names(&self) -> Vec<&str> {
+        self.instances.keys().map(String::as_str).collect()
+    }
+
     // --- High-level modeling commands ---
 
     pub fn add_box(&mut self, name: &str, sx: f64, sy: f64, sz: f64, at: Vec3) -> Result<MeshInvariants, SceneError> {
