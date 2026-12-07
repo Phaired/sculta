@@ -1,4 +1,4 @@
-# Chrome poli miroir
+# Mirror-polished chrome
 size 256 tile
 s = fbm(pos*vec(2,200), oct=3)
 base = rgb(0.95 + 0.03*s)

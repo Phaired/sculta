@@ -1,4 +1,4 @@
-# Feutre vert : fibres fines, marbrure
+# Green felt: fine fibres, mottling
 size 1024 tile
 scale 4
 m = fbm(pos*3, oct=4)
