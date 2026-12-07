@@ -2462,6 +2462,7 @@ impl<'a> Parser<'a> {
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
+                    tex: None,
                 };
                 mesh.assign_material(mat, tag_filter);
                 Ok(mesh)

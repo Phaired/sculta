@@ -42,6 +42,54 @@ pub struct Material {
     /// Render both sides of faces (emits glTF `doubleSided: true`).
     #[serde(default)]
     pub double_sided: bool,
+    /// Procedural texture (`mat(..., tex="bois.ftex")`), baked at export by the opt-in
+    /// `sculta-tex` crate; ignored (flat `color`) when that crate is not linked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tex: Option<Box<TexRef>>,
+}
+
+/// Texture parameter value: number, or text (string param, `#rrggbb` hex or named color).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum TexVal {
+    Num(f64),
+    Str(String),
+}
+
+/// Procedural texture reference carried by a [`Material`]. Plain data: the core never
+/// evaluates it. See `sculta-tex` for the `.ftex` language and baking.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TexRef {
+    /// Path to a `.ftex` file (resolved against the script directory) or inline `.ftex` source.
+    pub src: String,
+    /// Base seed (`seed=`), default 1.
+    pub seed: u32,
+    /// Seed variants spread over instances (`variants=`), default 1.
+    pub variants: u32,
+    /// Metres covered by one tile of a tileable texture (`tile=`); 0 = default (0.5 m).
+    pub tile: f32,
+    /// Texture resolution override (`size=`); 0 = `.ftex` header.
+    pub size: u32,
+    /// Instance order when faces carry no instance id (`order=`): "" (x,z,y) | "angle" | "x" | "-x" | ...
+    pub order: String,
+    /// Constant parameter overrides (scalar kwargs of `mat()`).
+    pub set: Vec<(String, TexVal)>,
+    /// Per-instance parameter lists (list kwargs of `mat()`): instance k takes element k % len.
+    pub per: Vec<(String, Vec<TexVal>)>,
+}
+
+impl Default for TexRef {
+    fn default() -> Self {
+        Self {
+            src: String::new(),
+            seed: 1,
+            variants: 1,
+            tile: 0.0,
+            size: 0,
+            order: String::new(),
+            set: Vec::new(),
+            per: Vec::new(),
+        }
+    }
 }
 
 impl Default for Material {
@@ -56,6 +104,7 @@ impl Default for Material {
             transmission: 0.0,
             ior: 1.5,
             double_sided: false,
+            tex: None,
         }
     }
 }
@@ -87,6 +136,10 @@ pub struct Face {
     pub uvs: Vec<[f32; 2]>,
     #[serde(default)]
     pub surface: Option<SurfaceRef>,
+    /// Instance id (1-based) set by `add(..., at=[...])` / array / radial copies; 0 = none.
+    /// Indexes per-instance texture parameters. Propagated like `mat_id`.
+    #[serde(default)]
+    pub inst: u32,
 }
 
 impl Face {
@@ -99,6 +152,7 @@ impl Face {
             mat_id: 0,
             uvs: Vec::new(),
             surface: None,
+            inst: 0,
         }
     }
 

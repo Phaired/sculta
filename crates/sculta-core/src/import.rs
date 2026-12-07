@@ -754,6 +754,7 @@ fn read_glb_geometry(
                         transmission,
                         ior,
                         double_sided,
+                        tex: None,
                     });
                     mat_map.insert(mi, slot);
                     Some(slot)
