@@ -529,6 +529,9 @@ pub fn assign_variants(
 ) -> Vec<usize> {
     let n = centers.len();
     let n_var = n_var.max(1);
+    if n_var == 1 {
+        return vec![0; n];
+    }
     // Deterministic generator (splitmix64) seeded by (seed, n, n_var).
     let mut state =
         (seed as u64) ^ ((n as u64) << 32) ^ (n_var as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -548,8 +551,15 @@ pub fn assign_variants(
     let mut count = vec![0usize; n_var];
     for i in 0..n {
         // nearest already-assigned neighbors (stable sort by distance)
-        let mut done: Vec<usize> = (0..i).collect();
-        done.sort_by(|&a, &b| dist2(i, a).total_cmp(&dist2(i, b)));
+        // (distance, index) keys: same order as a stable sort, but only the first ones sorted
+        let mut done: Vec<(f64, usize)> = (0..i).map(|j| (dist2(i, j), j)).collect();
+        let key = |a: &(f64, usize), b: &(f64, usize)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        if neighbors < done.len() {
+            done.select_nth_unstable_by(neighbors, key);
+            done.truncate(neighbors);
+        }
+        done.sort_unstable_by(key);
+        let done: Vec<usize> = done.into_iter().map(|d| d.1).collect();
         let mut banned = vec![false; n_var];
         for &j in done.iter().take(neighbors) {
             banned[out[j]] = true;
@@ -954,6 +964,11 @@ mod tests {
             }
         }
         assert_eq!(assign_variants(&centers, 1, 0, 6), vec![0; 44]);
+        // large instance counts: a single variant is immediate
+        let many: Vec<[f32; 3]> = (0..25_600).map(|i| [i as f32, 0.0, 0.0]).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(assign_variants(&many, 1, 0, 6), vec![0; 25_600]);
+        assert!(t.elapsed().as_secs_f32() < 0.5);
         assert!(assign_variants(&[], 4, 0, 6).is_empty());
     }
 

@@ -22,7 +22,7 @@
 //!
 //! Limitations: TEXCOORD_0 only, no KHR_texture_transform, alphaMode MASK treated
 //! as OPAQUE, triangles only, no inter-object reflections (IBL only).
-use crate::glb::{CLAMP_TO_EDGE, Glb, REPEAT};
+use crate::glb::{Glb, CLAMP_TO_EDGE, REPEAT};
 use rayon::prelude::*;
 use serde_json::Value;
 use std::path::Path;
@@ -46,7 +46,11 @@ pub enum View {
         dist: Option<f32>,
     },
     /// Placed camera: eye and target in metres (Y-up world), vertical fov in degrees.
-    LookAt { eye: [f32; 3], target: [f32; 3], fov: f32 },
+    LookAt {
+        eye: [f32; 3],
+        target: [f32; 3],
+        fov: f32,
+    },
 }
 
 const FOV_DEG: f32 = 35.0;
@@ -119,7 +123,11 @@ fn wrap_i(i: i64, n: usize, mode: u32) -> usize {
         CLAMP_TO_EDGE => i.clamp(0, n - 1),
         33648 => {
             let p = i.rem_euclid(2 * n);
-            if p < n { p } else { 2 * n - 1 - p }
+            if p < n {
+                p
+            } else {
+                2 * n - 1 - p
+            }
         }
         _ => i.rem_euclid(n),
     }) as usize
@@ -403,6 +411,9 @@ fn node_local(n: &Value) -> M4 {
     ]
 }
 
+/// Node visits when flattening the scene graph (instances included).
+const MAX_NODE_VISITS: usize = 1_000_000;
+
 /// All instances (world matrix, mesh index) of the default scene.
 fn instances(json: &Value) -> Vec<(M4, usize)> {
     let empty = Vec::new();
@@ -428,7 +439,13 @@ fn instances(json: &Value) -> Vec<(M4, usize)> {
     };
     let mut out = Vec::new();
     let mut stack: Vec<(usize, M4, usize)> = roots.into_iter().map(|r| (r, IDENT, 0)).collect();
+    // a node DAG (children shared between parents) can expand exponentially: bounded visits
+    let mut visits = 0usize;
     while let Some((i, parent, depth)) = stack.pop() {
+        visits += 1;
+        if visits > MAX_NODE_VISITS {
+            break;
+        }
         if i >= nodes.len() || depth > 64 {
             continue;
         }
@@ -546,7 +563,8 @@ impl Scene {
             .enumerate()
             .map(|(i, t)| -> Result<Tex, String> {
                 let Some(srgb) = tex_srgb[i] else {
-                    return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2])); // unused
+                    return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2]));
+                    // unused
                 };
                 let img = &j["images"][t["source"].as_u64().unwrap_or(u64::MAX) as usize];
                 let bv = &j["bufferViews"][img["bufferView"].as_u64().ok_or(format!(
@@ -838,7 +856,15 @@ impl Scene {
         lap("shadow");
 
         // --- screen ambient occlusion
-        let ao = ssao(&zo, &to, &stris, &cam, ws, hs, (0.05 * diag).min(cam.dist * 0.2));
+        let ao = ssao(
+            &zo,
+            &to,
+            &stris,
+            &cam,
+            ws,
+            hs,
+            (0.05 * diag).min(cam.dist * 0.2),
+        );
         lap("ao");
 
         // --- per-sample shading (colour after tone mapping, linear display space)
@@ -1148,7 +1174,8 @@ struct RTri {
 
 impl RTri {
     fn new(s: [[f64; 2]; 3], k: [f32; 3]) -> Option<RTri> {
-        let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]);
+        let area =
+            (s[1][0] - s[0][0]) * (s[2][1] - s[0][1]) - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]);
         if area.abs() < 1e-12 || !area.is_finite() {
             return None;
         }
@@ -1242,8 +1269,8 @@ fn raster(
                         if b0 < -1e-9 || b1 < -1e-9 || b2 < -1e-9 {
                             continue;
                         }
-                        let key = (b0 * t.k[0] as f64 + b1 * t.k[1] as f64 + b2 * t.k[2] as f64)
-                            as f32;
+                        let key =
+                            (b0 * t.k[0] as f64 + b1 * t.k[1] as f64 + b2 * t.k[2] as f64) as f32;
                         let k = row + x;
                         if key > z[k] {
                             z[k] = key;
@@ -1632,7 +1659,8 @@ fn panel(l: V3, c: V3, hu: f32, hv: f32, soft: f32) -> f32 {
     let cu = norm(cross(up, c));
     let cv = cross(c, cu);
     let (u, v) = (dot(l, cu) / cd, dot(l, cv) / cd);
-    let m = (1.0 - smooth(hu - soft, hu + soft, u.abs())) * (1.0 - smooth(hv - soft, hv + soft, v.abs()));
+    let m = (1.0 - smooth(hu - soft, hu + soft, u.abs()))
+        * (1.0 - smooth(hv - soft, hv + soft, v.abs()));
     // slight falloff towards the edges, like a real softbox
     m * (1.0 - 0.3 * (u / hu).powi(2) - 0.15 * (v / hv).powi(2)).max(0.3)
 }
@@ -1661,10 +1689,19 @@ fn sky(l: V3, key: bool) -> V3 {
     add_p(panel(l, FILL_L, 0.45, 0.30, 0.06), [1.3, 1.5, 1.9]);
     add_p(panel(l, RIM_L, 0.30, 0.22, 0.03), [2.0, 2.1, 2.3]);
     // long thin zenith strip (streak reflection on chrome)
-    add_p(panel(l, [0.0, 1.0, -0.12], 0.06, 0.9, 0.012), [7.0, 7.0, 7.3]);
+    add_p(
+        panel(l, [0.0, 1.0, -0.12], 0.06, 0.9, 0.012),
+        [7.0, 7.0, 7.3],
+    );
     // two vertical tubes on the sides, above the horizon
-    add_p(panel(l, [-0.95, 0.45, -0.3], 0.035, 0.3, 0.01), [4.0, 3.8, 3.5]);
-    add_p(panel(l, [0.9, 0.45, -0.45], 0.035, 0.3, 0.01), [3.2, 3.4, 3.8]);
+    add_p(
+        panel(l, [-0.95, 0.45, -0.3], 0.035, 0.3, 0.01),
+        [4.0, 3.8, 3.5],
+    );
+    add_p(
+        panel(l, [0.9, 0.45, -0.45], 0.035, 0.3, 0.01),
+        [3.2, 3.4, 3.8],
+    );
     c
 }
 
@@ -1779,7 +1816,11 @@ impl Env {
     fn spec(&self, d: V3, r: f32) -> V3 {
         let l = self.local(d);
         let r = r.clamp(0.0, 1.0);
-        let i = ENV_RS.iter().rposition(|&x| x <= r).unwrap_or(0).min(ENV_RS.len() - 2);
+        let i = ENV_RS
+            .iter()
+            .rposition(|&x| x <= r)
+            .unwrap_or(0)
+            .min(ENV_RS.len() - 2);
         let f = ((r - ENV_RS[i]) / (ENV_RS[i + 1] - ENV_RS[i])).clamp(0.0, 1.0);
         let a = self.spec[i].sample(l);
         if f < 1e-3 {
@@ -1822,7 +1863,8 @@ fn mitchell(x: f32) -> f32 {
     let x = x.abs();
     let (b, c) = (1.0 / 3.0, 1.0 / 3.0);
     if x < 1.0 {
-        ((12.0 - 9.0 * b - 6.0 * c) * x * x * x + (-18.0 + 12.0 * b + 6.0 * c) * x * x
+        ((12.0 - 9.0 * b - 6.0 * c) * x * x * x
+            + (-18.0 + 12.0 * b + 6.0 * c) * x * x
             + (6.0 - 2.0 * b))
             / 6.0
     } else if x < 2.0 {
@@ -1956,7 +1998,11 @@ impl Camera {
         // "top-left-front" whatever the view
         let hb = {
             let b = [back[0], 0.0, back[2]];
-            if dot(b, b) > 1e-6 { norm(b) } else { norm(cross([0.0, 1.0, 0.0], r)) }
+            if dot(b, b) > 1e-6 {
+                norm(b)
+            } else {
+                norm(cross([0.0, 1.0, 0.0], r))
+            }
         };
         let hr = norm(cross([0.0, 1.0, 0.0], hb));
         let hr = if dot(hr, r) < 0.0 { mul(hr, -1.0) } else { hr };
@@ -2113,7 +2159,10 @@ pub fn cli(args: &[String]) -> Result<(), String> {
         }
     }
     let usage = || format!("usage: {CLI_USAGE}");
-    let (inp, outp) = (*pos.first().ok_or_else(usage)?, *pos.get(1).ok_or_else(usage)?);
+    let (inp, outp) = (
+        *pos.first().ok_or_else(usage)?,
+        *pos.get(1).ok_or_else(usage)?,
+    );
     let (w, h) = match flag("--size") {
         Some(s) => s
             .split_once('x')
@@ -2249,6 +2298,26 @@ mod tests {
         let b = sc.render(48, 32, parse_cam("0.6,0.7,0.9:0,0,0:35").unwrap());
         let d = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max();
         assert!(d <= Some(2), "{d:?}");
+    }
+
+    #[test]
+    fn preview_node_dag_bounded() {
+        // node i has node i+1 twice as child: 2^40 paths, the walk must stop early
+        let n = 40;
+        let nodes: Vec<Value> = (0..n)
+            .map(|i| {
+                if i + 1 < n {
+                    serde_json::json!({"mesh": 0, "children": [i + 1, i + 1]})
+                } else {
+                    serde_json::json!({"mesh": 0})
+                }
+            })
+            .collect();
+        let doc = serde_json::json!({"nodes": nodes, "scenes": [{"nodes": [0]}]});
+        let t = Instant::now();
+        let inst = instances(&doc);
+        assert!(inst.len() <= MAX_NODE_VISITS);
+        assert!(t.elapsed().as_secs_f32() < 5.0);
     }
 
     /// Shelf check renders: `cargo test --release rendu_etagere -- --ignored --nocapture`

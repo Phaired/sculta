@@ -26,6 +26,8 @@ const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 const F32: u32 = 5126;
+/// Largest accessor without a bufferView (implicit zeros) accepted, in bytes.
+const MAX_ZERO_ACCESSOR: usize = 64 << 20;
 
 /// A mesh primitive (indices into the JSON).
 #[derive(Clone, Copy, Debug)]
@@ -305,6 +307,12 @@ impl Glb {
                 .ok_or(format!("accessor {i}: count too large"))?;
             let mut out = vec![0u8; 0];
             match gu(a, "bufferView") {
+                // all zeros (glTF), but bounded: the count comes from an untrusted file
+                None if size > MAX_ZERO_ACCESSOR => {
+                    return Err(format!(
+                        "accessor {i}: count too large without a bufferView"
+                    ));
+                }
                 None => out = vec![0u8; size],
                 Some(bvi) => {
                     let bv = views
@@ -466,6 +474,9 @@ impl Glb {
                 .ok_or(format!("indices: accessor {i} does not exist"))?,
             None => (0..pos.len() as u32).collect(),
         };
+        if nrm.as_ref().is_some_and(|n| n.len() != pos.len()) {
+            return Err("NORMAL and POSITION have different counts".into());
+        }
         if idx.len() % 3 != 0 {
             return Err("index count not a multiple of 3".into());
         }
@@ -1691,6 +1702,75 @@ mod tests {
         let dir = std::env::temp_dir().join("sculta_tex_glbcheck");
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)
+    }
+
+    /// Minimal GLB from a JSON document and a BIN chunk.
+    fn glb_bytes(json: &Value, bin: &[u8]) -> Vec<u8> {
+        let mut j = serde_json::to_vec(json).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = bin.to_vec();
+        while b.len() % 4 != 0 {
+            b.push(0);
+        }
+        let mut d = b"glTF".to_vec();
+        d.extend(2u32.to_le_bytes());
+        d.extend(((12 + 8 + j.len() + 8 + b.len()) as u32).to_le_bytes());
+        d.extend((j.len() as u32).to_le_bytes());
+        d.extend(CHUNK_JSON.to_le_bytes());
+        d.extend(j);
+        d.extend((b.len() as u32).to_le_bytes());
+        d.extend(CHUNK_BIN.to_le_bytes());
+        d.extend(b);
+        d
+    }
+
+    #[test]
+    fn glb_untrusted_accessors() {
+        // one triangle, 3 positions but a single normal
+        let mut bin = vec![];
+        for v in [
+            [0f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ] {
+            for x in v {
+                bin.extend(x.to_le_bytes());
+            }
+        }
+        let doc = |normal_count: usize, extra: Value| {
+            let mut j = json!({
+                "asset": {"version": "2.0"},
+                "buffers": [{"byteLength": bin.len()}],
+                "bufferViews": [
+                    {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                    {"buffer": 0, "byteOffset": 36, "byteLength": 12}
+                ],
+                "accessors": [
+                    {"bufferView": 0, "componentType": F32, "count": 3, "type": "VEC3",
+                     "min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 0.0]},
+                    {"bufferView": 1, "componentType": F32, "count": normal_count, "type": "VEC3"}
+                ],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}}]}],
+                "nodes": [{"mesh": 0}],
+                "scenes": [{"nodes": [0]}]
+            });
+            if !extra.is_null() {
+                j["accessors"].as_array_mut().unwrap().push(extra);
+            }
+            glb_bytes(&j, &bin)
+        };
+        let g = Glb::from_bytes(&doc(1, Value::Null)).unwrap();
+        let e = g.read_primitive(g.primitives()[0]).err().unwrap();
+        assert!(e.contains("NORMAL"), "{e}");
+        // an accessor without bufferView may not allocate gigabytes of zeros
+        let huge = json!({"componentType": F32, "count": 1u64 << 34, "type": "VEC3"});
+        let e = Glb::from_bytes(&doc(1, huge)).err().unwrap();
+        assert!(e.contains("count too large"), "{e}");
+        let small = json!({"componentType": F32, "count": 4, "type": "VEC3"});
+        assert!(Glb::from_bytes(&doc(1, small)).is_ok());
     }
 
     fn vertex_counts(g: &Glb) -> Vec<(usize, usize)> {
