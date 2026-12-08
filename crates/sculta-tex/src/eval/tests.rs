@@ -1936,3 +1936,46 @@ fn shadow_falls_along_dir_for_len_per_unit_of_height() {
     assert!(fails("size 64\nbase = rgb(shadow(uv.x, dir=vec(0,0)))").contains("zero"));
     assert!(fails("size 64\nbase = rgb(shadow(uv.x, len=uv.y))").contains("constant"));
 }
+
+#[test]
+fn rosettes_tile_and_draw_each_animal() {
+    for e in [
+        "rosettes(pos*5).ring",
+        "rosettes(pos.yx*vec(4, 6), dots=2).spot*4",
+        "rosettes(pos*6, open=0).inner",
+        "rosettes(pos*5, gap=0.1).patch",
+        "rosettes(pos*5).d*0.5",
+    ] {
+        let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
+    let mean = |e: &str| {
+        let img = gray(&format!("size 128 tile\nbase = rgb(clamp({e}, 0, 1))"), 128);
+        img.base.iter().map(|p| p[0]).sum::<f32>() / img.base.len() as f32
+    };
+    // leopard: a broken ring around a larger heart; a closed ring covers more
+    let (ring, inner) = (mean("rosettes(pos*5).ring"), mean("rosettes(pos*5).inner"));
+    assert!(ring > 0.04 && ring < 0.3 && inner > ring, "{ring} {inner}");
+    assert!(mean("rosettes(pos*5, open=0).ring") > ring);
+    // jaguar dots only with dots=
+    assert_eq!(mean("rosettes(pos*5).spot"), 0.0);
+    let dots = mean("rosettes(pos*5, dots=2).spot");
+    assert!(dots > 0.005 && dots < ring, "{dots}");
+    // giraffe: patches with thin borders
+    let patch = mean("rosettes(pos*5, gap=0.08).patch");
+    assert!(patch > 0.6 && patch < 0.95, "{patch}");
+    let id = mean("rosettes(pos*5).id");
+    assert!((id - 0.5).abs() < 0.2, "{id}");
+}
+
+/// A pattern of a hair's root repeats with the tile, as one of a cell centre does.
+#[test]
+fn strands_root_tiles_like_a_centre() {
+    for e in [
+        "voronoi(strands(pos*12, len=2, width=0.8).root*0.25).id",
+        "fbm(strands(pos.yx*vec(8, 12), width=0.8).root*0.3)",
+    ] {
+        let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
+}

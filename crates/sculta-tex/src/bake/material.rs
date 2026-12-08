@@ -1,12 +1,13 @@
 //! Baking one material: variants, atlas cells, images, glTF wiring.
+use super::cache;
 use super::extras::{self, constant};
 use super::{
-    atlas_grid, auto_size, bake_detail, border_average, chart_info, charts, fit_cells, grid_of,
-    instance_indices, jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes,
-    pot_size, q8, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
-    BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
-    PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
-    REPEAT, TEXT_PX_MIN,
+    atlas_grid, auto_size, bake_detail, chart_info, charts, fit_cells, grid_of, instance_indices,
+    jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes, pot_size, q8,
+    read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen, BakeOpts,
+    ChartStat, Geo, Glb, HashMap, IntoParallelRefIterator, Layout, Maps, Path, PrimRef, TexRef,
+    Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q, REPEAT,
+    TEXT_PX_MIN,
 };
 use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
@@ -306,10 +307,9 @@ pub(super) fn bake_material(
         }
         // power of two: REPEAT textures and Quick Look / RealityKit
         size = pot_size(size, max_size);
-        let img = crate::render(&c0, size, c0.aa);
-        let n = output::normals(&img);
+        let cell = cache::cell(&c0, size, c0.aa, &xs, opts.cache.as_deref());
         let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some(), &xs);
-        m.paste(&img, &n, 0, 0, 0);
+        m.paste_cell(&cell, 0, 0, 0);
         // `shift=1`: each instance shows the tile from its own random offset, keyed like the
         // variants (tagged instances by their list index, free ones by position order)
         let off = |l: u32| -> [f32; 2] {
@@ -507,17 +507,15 @@ pub(super) fn bake_material(
             .map(|(i, c)| *first.entry(c.render_key()).or_insert(i))
             .collect();
         let uniq: Vec<usize> = (0..compiled.len()).filter(|&i| src[i] == i).collect();
-        let done: Vec<(Images, Vec<[f32; 3]>)> = uniq
+        let done: Vec<cache::Cell> = uniq
             .par_iter()
             .map(|&i| {
                 let c = &compiled[i];
-                let img = crate::render(c, size, c.aa);
-                let n = output::normals(&img);
-                (img, n)
+                cache::cell(c, size, c.aa, &xs, opts.cache.as_deref())
             })
             .collect();
         let at: HashMap<usize, usize> = uniq.iter().enumerate().map(|(k, &i)| (i, k)).collect();
-        let imgs: Vec<&(Images, Vec<[f32; 3]>)> = src.iter().map(|i| &done[at[i]]).collect();
+        let imgs: Vec<&cache::Cell> = src.iter().map(|i| &done[at[i]]).collect();
         let text_px = compiled
             .iter()
             .filter_map(|c| c.text_px(size))
@@ -526,8 +524,8 @@ pub(super) fn bake_material(
         // top-left corner of the cell's padding.
         let swatch: Vec<([f32; 3], f32, f32)> = imgs
             .iter()
-            .map(|(img, _)| {
-                let (c, r, mt) = border_average(img);
+            .map(|cell| {
+                let (c, r, mt) = cell.swatch;
                 (edge_rgb.unwrap_or(c), r, mt)
             })
             .collect();
@@ -546,9 +544,9 @@ pub(super) fn bake_material(
             )
         });
         m.fill(0, 0, aw, ah, mean);
-        for (v, (img, n)) in imgs.into_iter().enumerate() {
+        for (v, cell) in imgs.into_iter().enumerate() {
             let (cx, cy) = (v as u32 % cols, v as u32 / cols);
-            m.paste(img, n, cx * cell_px + pad, cy * cell_px + pad, pad);
+            m.paste_cell(cell, cx * cell_px + pad, cy * cell_px + pad, pad);
             if n_edge > 0 {
                 m.fill(cx * cell_px, cy * cell_px, pad, pad, swatch[v]);
             }

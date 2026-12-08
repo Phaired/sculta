@@ -219,10 +219,15 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
-/// Feature `tex`: `.ftex` file policy of the scene (`allow_fs_import`, `fs_import_root`).
+/// Feature `tex`: `.ftex` file policy of the scene (`allow_fs_import`, `fs_import_root`, `--root`).
 #[cfg(feature = "tex")]
 fn tex_opts(scene: &Scene) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, fs_root: scene.fs_import_root.clone(), ..sculta_tex::BakeOpts::default().with_env_max() }
+    sculta_tex::BakeOpts {
+        allow_fs: scene.allow_fs_import,
+        fs_root: scene.fs_import_root.clone(),
+        fs_roots: scene.fs_import_roots().to_vec(),
+        ..sculta_tex::BakeOpts::default().with_env_max()
+    }
 }
 
 /// Feature `tex`: textured PNG preview (GLB export baked in memory, sources relative to the cwd).

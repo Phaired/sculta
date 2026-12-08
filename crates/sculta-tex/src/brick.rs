@@ -562,6 +562,61 @@ pub const BRICKS: &[Brick] = &[
         fold: None,
         eval: panels,
     },
+    Brick {
+        name: "rosettes",
+        params: &[
+            i("n", 5.0, 1.0, 12.0),
+            r("size", 0.3, 0.05, 0.6),
+            r("width", 0.55, 0.0, 1.0),
+            r("open", 0.4, 0.0, 0.9),
+            i("dots", 0.0, 0.0, 3.0),
+            r("gap", 0.08, 0.0, 0.5),
+        ],
+        fields: &[
+            ("ring", 0, 1),
+            ("inner", 1, 1),
+            ("spot", 2, 1),
+            ("id", 3, 1),
+            ("d", 4, 1),
+            ("center", 5, 2),
+            ("patch", 7, 1),
+        ],
+        vec2: true,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &[],
+        prep: None,
+        fold: None,
+        eval: |a, k, o| {
+            let v = noise::rosettes(
+                a.x,
+                a.y,
+                a.c.per,
+                a.seed,
+                noise::RosP {
+                    n: k[0],
+                    size: k[1],
+                    width: k[2],
+                    open: k[3],
+                    jitter: 0.6,
+                    dots: k[4],
+                    wobble: 0.5,
+                    gap: k[5],
+                },
+            );
+            o[..8].copy_from_slice(&[
+                v.ring,
+                v.inner,
+                v.spot,
+                v.id,
+                v.d,
+                v.cx / a.c.sc[0],
+                v.cy / a.c.sc[1],
+                v.patch,
+            ]);
+        },
+    },
 ];
 
 /// Recursive cuts of each unit cell (hull plating): each level halves the panel across its

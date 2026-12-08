@@ -126,10 +126,10 @@ In `.ftex` loops (`sum(i, a..b, expr)`, `prod`, `min`, `max`) the range excludes
 ```sh
 sculta eval --scene --out scene.glb scene.sculta
 sculta tex preview scene.glb shot.png --size 1400x900 --cam 1050,-1100,1750:-500,150,780:52
-sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52 scene.sculta
+sculta render --scene --camera cam.json --out shot.png scene.sculta
 ```
 
-`--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `--cam-gltf` (and `--view cam-gltf:`) keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
+`--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `sculta render --camera cam.json` takes the same JSON frame as for untextured scenes (`eye`, `target` in script coordinates, `width`, `height`, `fov_y_degrees`; perspective only). `--cam-gltf` keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
 
 ## What the GLB holds
 
@@ -143,6 +143,7 @@ sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52
 |---|---|
 | `SCULTA_TEX_MAX=1024` | Largest image side (default 2048; 4096 for close-ups). Text that would not stay legible may raise one atlas, with a warning. |
 | `SCULTA_TEX_NORMAL_PNG_KB=1024` | Size above which a normal map is written as JPEG (0: always JPEG). |
+| `SCULTA_TEX_CACHE=off` | Where `eval --out`, `render` and the MCP keep baked cells (default: the user cache, `~/Library/Caches/sculta/tex` or `~/.cache/sculta/tex`; a path moves it, `off` disables). The key is the compiled texture, its params, the size and the build, so a second export of an unchanged scene skips the bake (armchair: 9.0 s → 0.5 s, same bytes). Kept under 1 GiB, least recently used first. |
 | `SCULTA_TEX_MERGE=1` | Merges the opaque parts that share a material into one mesh, for fewer draw calls (777 machine: 71 → 12). A merged part is no longer a node, so an engine cannot move or animate it on its own; each vertex keeps its part in `_SCULTA_PART`, an index into the merged node's `extras.sculta_parts`. Off by default. |
 
 ## MCP and spec topics

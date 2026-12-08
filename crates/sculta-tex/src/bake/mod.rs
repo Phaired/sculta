@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::Instant;
 
 mod atlas;
+pub mod cache;
 mod charts;
 mod encode;
 mod extras;
@@ -21,10 +22,7 @@ mod tests;
 pub use {atlas::MAX_IMAGE, order::*};
 use {
     atlas::{atlas_grid, fit_cells, grid_of, pot_size},
-    charts::{
-        border_average, chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo,
-        Layout,
-    },
+    charts::{chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo, Layout},
     encode::{
         jpeg_bytes, mul_n, mul_p, png_bytes, q8, Maps, MAT_BYTES_WARN, NORMAL_JPEG_Q,
         NORMAL_PNG_BUDGET,
@@ -55,9 +53,15 @@ pub struct BakeOpts {
     /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
     /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
     pub fs_root: Option<std::path::PathBuf>,
+    /// The MCP's `--root` folders (`Scene::fs_import_roots`): with any set, `.ftex` files must
+    /// lie in one of them (or in `fs_root`), as for every other file a script reads.
+    pub fs_roots: Vec<std::path::PathBuf>,
     /// Raise the `.ftex` header size (never a `mat(size=)`) so that text is legible and small
     /// labelled objects get enough pixels, see [`auto_size`].
     pub auto_size: bool,
+    /// Directory of the persistent bake cache ([`cache`]); `None`: every bake renders.
+    /// Off by default; [`Self::with_env_max`] turns it on (see [`cache::default_dir`]).
+    pub cache: Option<std::path::PathBuf>,
 }
 
 /// Cap height in texture pixels the automatic size aims for, and below which the bake warns.
@@ -69,9 +73,11 @@ pub const DEFAULT_MAX_IMAGE: u32 = 2048;
 impl BakeOpts {
     /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]
     /// and [`Self::max_size`]; `SCULTA_TEX_NORMAL_PNG_KB` sets [`Self::normal_png_budget`]
-    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`]. An invalid value
-    /// is ignored.
+    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`];
+    /// `SCULTA_TEX_CACHE` (a directory, or `off`) sets [`Self::cache`], on by default. An
+    /// invalid value is ignored.
     pub fn with_env_max(mut self) -> Self {
+        self.cache = cache::default_dir();
         if let Ok(v) = std::env::var("SCULTA_TEX_MERGE") {
             self.merge = matches!(v.trim(), "1" | "true" | "yes");
         }
@@ -147,7 +153,9 @@ impl Default for BakeOpts {
             normal_png_budget: NORMAL_PNG_BUDGET,
             merge: false,
             fs_root: None,
+            fs_roots: Vec::new(),
             auto_size: true,
+            cache: None,
         }
     }
 }
@@ -188,7 +196,7 @@ impl Report {
 }
 
 /// `.ftex` source of a [`TexRef`]: inline when `src` contains `=`, else a `.ftex` file
-/// resolved against `base_dir`, subject to `opts.allow_fs` and `opts.fs_root`.
+/// resolved against `base_dir`, subject to `opts.allow_fs`, `opts.fs_root` and `opts.fs_roots`.
 pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<String, String> {
     if tex.src.contains('=') {
         return Ok(tex.src.clone());
@@ -205,25 +213,14 @@ pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<Str
             tex.src
         ));
     }
-    let mut path = base_dir.join(&tex.src);
-    if let Some(root) = &opts.fs_root {
-        let root_c = std::fs::canonicalize(root)
-            .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
-        path = std::fs::canonicalize(&path).map_err(|e| {
-            format!(
-                "tex=\"{}\": cannot resolve '{}': {e}",
-                tex.src,
-                path.display()
-            )
-        })?;
-        if !path.starts_with(&root_c) {
-            return Err(format!(
-                "tex=\"{}\": path escapes allowed directory '{}'",
-                tex.src,
-                root.display()
-            ));
-        }
-    }
+    // the same confinement as `load()`/`import()` (CLI --allow-import-dir, MCP --root)
+    let path = sculta_core::scene::resolve_confined_path(
+        &base_dir.join(&tex.src),
+        true,
+        opts.fs_root.as_deref(),
+        &opts.fs_roots,
+    )
+    .map_err(|e| format!("tex=\"{}\": {e}", tex.src))?;
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 

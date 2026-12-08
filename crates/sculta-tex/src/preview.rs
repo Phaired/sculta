@@ -94,21 +94,7 @@ fn mix(a: V3, b: V3, t: f32) -> V3 {
         a[2] + (b[2] - a[2]) * t,
     ]
 }
-fn srgb_to_lin(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn lin_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
+use sculta_core::export::{linear_to_srgb as lin_to_srgb, srgb_to_linear as srgb_to_lin};
 
 // ---------------------------------------------------------------- textures
 
@@ -2299,6 +2285,25 @@ pub fn parse_cam_script(s: &str, meters_per_unit: f32, yup: bool) -> Result<View
         }),
         v => Ok(v),
     }
+}
+
+/// A look-at view from script coordinates (Z up, script units) as the CLI's `--camera`
+/// frame gives them; `fov` in degrees.
+pub fn look_at_script(eye: V3, target: V3, fov: f32, meters_per_unit: f32) -> Result<View, String> {
+    let g = |p: V3| {
+        [
+            p[0] * meters_per_unit,
+            p[2] * meters_per_unit,
+            -p[1] * meters_per_unit,
+        ]
+    };
+    let (eye, target) = (g(eye), g(target));
+    if !(fov > 1.0 && fov < 170.0) || dot(sub(eye, target), sub(eye, target)) < 1e-12 {
+        return Err(format!(
+            "camera: eye must differ from target and fov lie in 1..170 (got {fov})"
+        ));
+    }
+    Ok(View::LookAt { eye, target, fov })
 }
 
 /// `--cam-gltf ex,ey,ez:tx,ty,tz[:fov]` (glTF: Y up, metres) -> `View::LookAt` (fov 40° by
