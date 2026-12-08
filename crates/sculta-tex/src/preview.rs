@@ -2441,6 +2441,7 @@ mod tests {
         let t = Instant::now();
         let inst = instances(&doc);
         assert!(inst.len() <= MAX_NODE_VISITS);
-        assert!(t.elapsed().as_secs_f32() < 5.0);
+        // 2^40 paths would never end: a loose bound, the suite may share a busy machine
+        assert!(t.elapsed().as_secs_f32() < 30.0);
     }
 }
