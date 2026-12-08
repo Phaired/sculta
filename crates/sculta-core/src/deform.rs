@@ -36,16 +36,25 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         }
     }
 
-    // Up to 4 uniform midpoint-refinement passes until longest edge <= target_len (capped at 40k tris)
+    // Up to 4 adaptive midpoint-refinement passes until longest edge <= target_len (capped at 40k
+    // tris). Only edges longer than the target are split (a triangle with 1, 2 or 3 long edges
+    // becomes 2, 3 or 4 triangles sharing the same edge midpoints, so no T-junction appears):
+    // splitting already-short edges would only scatter extra, nearly coplanar triangles over the
+    // surface, which the deformation then bends by tiny dihedral angles that later booleans cannot
+    // cut consistently.
+    let split_len = target_len * 1.15;
     for _pass in 0..4 {
-        let mut max_e = 0.0f64;
+        let mut long_edges = 0usize;
         for f in &cur.faces {
             if f.verts.len() != 3 { continue; }
             for &(a, b) in &[(f.verts[0], f.verts[1]), (f.verts[1], f.verts[2]), (f.verts[2], f.verts[0])] {
-                max_e = max_e.max((cur.verts[a] - cur.verts[b]).len());
+                if (cur.verts[a] - cur.verts[b]).len() > split_len {
+                    long_edges += 1;
+                }
             }
         }
-        if max_e <= target_len * 1.15 || cur.faces.len() * 4 > 40_000 {
+        // Each long edge is seen from both of its faces and adds at most 2 triangles to each.
+        if long_edges == 0 || cur.faces.len() + long_edges * 2 > 40_000 {
             break;
         }
         let mut next = PolyMesh::new();
@@ -54,23 +63,59 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         next.smooth_angle_deg = cur.smooth_angle_deg;
         next.weighted_normals = cur.weighted_normals;
         next.pivot = cur.pivot;
-        let mut mid_cache: HashMap<(usize, usize), usize> = HashMap::with_capacity(cur.faces.len() * 2);
-        let mut get_mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
-            let k = edge_key(a, b);
-            *mid_cache.entry(k).or_insert_with(|| {
-                let p = (verts[a] + verts[b]) * 0.5;
-                let id = verts.len();
-                verts.push(p);
-                id
-            })
-        };
+        let mut mid_cache: HashMap<(usize, usize), usize> = HashMap::with_capacity(long_edges);
         for f in &cur.faces {
             if f.verts.len() != 3 { continue; }
-            let (a, b, c) = (f.verts[0], f.verts[1], f.verts[2]);
-            let ab = get_mid(a, b, &mut next.verts);
-            let bc = get_mid(b, c, &mut next.verts);
-            let ca = get_mid(c, a, &mut next.verts);
-            for t in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
+            let v = [f.verts[0], f.verts[1], f.verts[2]];
+            let mut mids = [None; 3];
+            for i in 0..3 {
+                let (a, b) = (v[i], v[(i + 1) % 3]);
+                if (next.verts[a] - next.verts[b]).len() > split_len {
+                    let id = *mid_cache.entry(edge_key(a, b)).or_insert_with(|| {
+                        let p = (next.verts[a] + next.verts[b]) * 0.5;
+                        next.verts.push(p);
+                        next.verts.len() - 1
+                    });
+                    mids[i] = Some(id);
+                }
+            }
+            let mut tris: SmallVec<[[usize; 3]; 4]> = SmallVec::new();
+            match mids.iter().filter(|m| m.is_some()).count() {
+                0 => tris.push(v),
+                1 => {
+                    let i = mids.iter().position(Option::is_some).unwrap_or(0);
+                    let m = mids[i].unwrap_or(v[i]);
+                    let (a, b, c) = (v[i], v[(i + 1) % 3], v[(i + 2) % 3]);
+                    tris.push([a, m, c]);
+                    tris.push([m, b, c]);
+                }
+                2 => {
+                    // The short edge is `i`; split the quad left over by the shorter diagonal.
+                    let i = mids.iter().position(Option::is_none).unwrap_or(0);
+                    let (a, b, c) = (v[i], v[(i + 1) % 3], v[(i + 2) % 3]);
+                    let mbc = mids[(i + 1) % 3].unwrap_or(b);
+                    let mca = mids[(i + 2) % 3].unwrap_or(c);
+                    tris.push([mca, mbc, c]);
+                    let p = |k: usize| next.verts[k];
+                    if (p(a) - p(mbc)).len_sq() <= (p(b) - p(mca)).len_sq() {
+                        tris.push([a, b, mbc]);
+                        tris.push([a, mbc, mca]);
+                    } else {
+                        tris.push([a, b, mca]);
+                        tris.push([b, mbc, mca]);
+                    }
+                }
+                _ => {
+                    let (ab, bc, ca) = (
+                        mids[0].unwrap_or(v[0]),
+                        mids[1].unwrap_or(v[1]),
+                        mids[2].unwrap_or(v[2]),
+                    );
+                    let (a, b, c) = (v[0], v[1], v[2]);
+                    tris.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+                }
+            }
+            for t in tris {
                 let nf = next.add_face(SmallVec::from_slice(&t), op_id, None);
                 next.faces[nf].mat_id = f.mat_id;
                 next.faces[nf].tags = f.tags.clone();
