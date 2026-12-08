@@ -1,4 +1,5 @@
 //! Transforms, PNG/JPEG encoding and the per-material images.
+use super::extras::q_extra;
 use super::Images;
 
 pub(super) fn mul_p(m: &[f32; 16], p: [f32; 3]) -> [f32; 3] {
@@ -65,10 +66,13 @@ pub(super) struct Maps {
     pub(super) alpha: Option<Vec<u8>>,
     /// Emitted colour (sRGB, 3 bytes per pixel) when the `.ftex` sets `emit`.
     pub(super) emit: Option<Vec<u8>>,
+    /// Extension outputs the `.ftex` sets: (index in `EXTRAS`, 3 bytes per pixel, see
+    /// [`super::extras::q_extra`]).
+    pub(super) extra: Vec<(usize, Vec<u8>)>,
 }
 
 impl Maps {
-    pub(super) fn new(w: u32, h: u32, alpha: bool, emit: bool) -> Maps {
+    pub(super) fn new(w: u32, h: u32, alpha: bool, emit: bool, extra: &[usize]) -> Maps {
         let n = (w * h) as usize * 3;
         let mut nrm = vec![128u8; n];
         for p in nrm.chunks_mut(3) {
@@ -82,6 +86,7 @@ impl Maps {
             nrm,
             alpha: alpha.then(|| vec![255; n / 3]),
             emit: emit.then(|| vec![0; n]),
+            extra: extra.iter().map(|&i| (i, vec![0; n])).collect(),
         }
     }
     /// Fills a `w` x `h` rectangle at (x, y) with a constant colour (sRGB), roughness and
@@ -98,6 +103,10 @@ impl Maps {
                 }
                 if let Some(e) = &mut self.emit {
                     e[d..d + 3].fill(0);
+                }
+                for (i, p) in &mut self.extra {
+                    let x = crate::EXTRAS[*i].default;
+                    p[d..d + 3].copy_from_slice(&q_extra(*i, [x; 3]));
                 }
             }
         }
@@ -128,6 +137,14 @@ impl Maps {
                 if let Some(e) = &mut self.emit {
                     let c = img.emit.as_ref().map_or([0.0; 3], |p| p[s]);
                     e[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
+                }
+                for (i, p) in &mut self.extra {
+                    let v = img
+                        .extras
+                        .iter()
+                        .find(|x| x.0 == *i)
+                        .map_or_else(|| [crate::EXTRAS[*i].default; 3], |x| x.1[s]);
+                    p[d..d + 3].copy_from_slice(&q_extra(*i, v));
                 }
             }
         }

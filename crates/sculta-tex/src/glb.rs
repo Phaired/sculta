@@ -757,6 +757,26 @@ impl Glb {
         }
     }
 
+    /// Sets `materials[mat].extensions[ext] = value` and lists `ext` in `extensionsUsed`.
+    pub fn set_material_extension(&mut self, mat: usize, ext: &str, value: Value) {
+        if let Some(m) = self
+            .json
+            .get_mut("materials")
+            .and_then(|m| m.get_mut(mat))
+            .and_then(Value::as_object_mut)
+        {
+            let e = m.entry("extensions").or_insert_with(|| json!({}));
+            if !e.is_object() {
+                *e = json!({});
+            }
+            e[ext] = value;
+        }
+        let used = arr_mut(&mut self.json, "extensionsUsed");
+        if !used.iter().any(|x| x.as_str() == Some(ext)) {
+            used.push(json!(ext));
+        }
+    }
+
     pub fn set_alpha_blend(&mut self, mat: usize) {
         if let Some(m) = self
             .json

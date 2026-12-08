@@ -43,7 +43,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 pub use bake::{bake_glb, BakeOpts, Report};
-pub use eval::{builtins, compile, compile_with};
+pub use eval::{builtins, compile, compile_with, extra, Extra, EXTRAS};
 pub use parse::{parse, Error};
 pub use parse::{Param, Value};
 pub use sculta_core::{TexRef, TexVal};
@@ -259,7 +259,9 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
 
     let aa = aa.max(1);
     let inv = 1.0 / (aa * aa) as f32;
-    let rows: Vec<Vec<[f32; 10]>> = (0..r)
+    let nx = c.extras.len();
+    type Px = ([f32; 10], Vec<[f32; 3]>);
+    let rows: Vec<Vec<Px>> = (0..r)
         .into_par_iter()
         .map(|y| {
             let mut slots = Slots::new(c.nslots);
@@ -273,11 +275,13 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             ]
             .into_iter()
             .flatten()
+            .chain(c.extras.iter().map(|e| e.1))
             .collect();
             let mut text = f32::INFINITY;
             let mut out = Vec::with_capacity(r);
             for x in 0..r {
                 let mut acc = [0.0f32; 10];
+                let mut accx = vec![[0.0f32; 3]; nx];
                 for sy in 0..aa {
                     for sx in 0..aa {
                         let uv = [
@@ -321,19 +325,36 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                         for k in 0..10 {
                             acc[k] += vals[k];
                         }
+                        for (a, &e) in accx.iter_mut().zip(&c.extras) {
+                            let v = rgb((e.1, e.2));
+                            for k in 0..3 {
+                                a[k] += v[k];
+                            }
+                        }
                     }
                 }
-                for a in &mut acc {
+                for a in acc.iter_mut().chain(accx.iter_mut().flatten()) {
                     *a = if a.is_finite() { *a * inv } else { 0.0 };
                 }
-                out.push(acc);
+                out.push((acc, accx));
             }
             c.record_text(text);
             out
         })
         .collect();
-    let px: Vec<[f32; 10]> = rows.into_iter().flatten().collect();
+    let (px, pxx): (Vec<[f32; 10]>, Vec<Vec<[f32; 3]>>) = rows.into_iter().flatten().unzip();
+    let extras = c
+        .extras
+        .iter()
+        .enumerate()
+        .map(|(k, e)| {
+            let (lo, hi) = EXTRAS[e.0].range;
+            let plane = pxx.iter().map(|p| p[k].map(|v| v.clamp(lo, hi))).collect();
+            (e.0, plane)
+        })
+        .collect();
     Images {
+        extras,
         res,
         base: px.iter().map(|p| [p[0], p[1], p[2]]).collect(),
         alpha: c.alpha.map(|_| px.iter().map(|p| p[6]).collect()),

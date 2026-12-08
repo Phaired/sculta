@@ -1,0 +1,232 @@
+//! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`): 8-bit planes, constants
+//! detected across the programs of a material, and their glTF `KHR_materials_*` wiring (a
+//! constant becomes a factor, a varying output a lossless map).
+use super::encode::{png_bytes, q8, Maps};
+use super::Glb;
+use crate::eval::Ty;
+use crate::{extra, Compiled, EXTRAS};
+use serde_json::{json, Map, Value};
+
+/// 8-bit encoding of extension output `i`: a colour as is (sRGB), a float over its range.
+pub(super) fn q_extra(i: usize, v: [f32; 3]) -> [u8; 3] {
+    let x = &EXTRAS[i];
+    if x.color {
+        [q8(v[0]), q8(v[1]), q8(v[2])]
+    } else {
+        [q8((v[0] - x.range.0) / (x.range.1 - x.range.0)); 3]
+    }
+}
+
+/// Inverse of [`q_extra`] for a float output.
+fn dq(i: usize, b: u8) -> f32 {
+    let (lo, hi) = EXTRAS[i].range;
+    lo + (hi - lo) * b as f32 / 255.0
+}
+
+/// Value of extension output `i` when every program sets it to the same constant.
+pub(super) fn constant(cs: &[&Compiled], i: usize) -> Option<[f32; 3]> {
+    let x = &EXTRAS[i];
+    let mut out: Option<[f32; 3]> = None;
+    for c in cs {
+        let &(_, slot, ty) = c.extras.iter().find(|e| e.0 == i)?;
+        let v = c.const_slot(slot)?;
+        let v = if ty == Ty::F {
+            [v[0]; 3]
+        } else {
+            [v[0], v[1], v[2]]
+        };
+        let v = v.map(|y| y.clamp(x.range.0, x.range.1));
+        if out.is_some_and(|o| o != v) {
+            return None;
+        }
+        out = Some(v);
+    }
+    out
+}
+
+/// An extension output over the material: absent (default), one value, or a map (plane).
+enum Val<'a> {
+    Fixed([f32; 3]),
+    Map(&'a [u8]),
+}
+
+fn srgb_lin(c: f32) -> f32 {
+    super::charts::srgb_to_linear(c)
+}
+
+/// Writes the extensions of material `mi` from the planes of `maps` (`consts`: the constant
+/// value of each plane, if any). Returns (bytes of the images added, warnings).
+pub(super) fn wire(
+    glb: &mut Glb,
+    mi: usize,
+    name: &str,
+    maps: &Maps,
+    consts: &[Option<[f32; 3]>],
+    sampler: usize,
+) -> Result<(usize, Vec<String>), String> {
+    let (w, h) = (maps.w, maps.h);
+    let val = |i: usize| -> Val {
+        match maps.extra.iter().position(|p| p.0 == i) {
+            None => Val::Fixed([EXTRAS[i].default; 3]),
+            Some(k) => match consts.get(k).copied().flatten() {
+                Some(v) => Val::Fixed(v),
+                None => Val::Map(&maps.extra[k].1),
+            },
+        }
+    };
+    let set = |i: usize| maps.extra.iter().any(|p| p.0 == i);
+    let (mut bytes, mut warn) = (0usize, vec![]);
+    let mut image = |glb: &mut Glb, ch: u8, data: Vec<u8>, what: &str| -> Result<usize, String> {
+        let png = png_bytes(w, h, ch, &data)?;
+        bytes += png.len();
+        let im = glb.add_image(png, "image/png", &format!("{name}_{what}"));
+        Ok(glb.add_texture(im, sampler, &format!("{name}_{what}")))
+    };
+    // factor of a float output, or 1 and the texture's index
+    fn put(e: &mut Map<String, Value>, v: &Val, factor: &str, tex: &str, t: Option<usize>) {
+        match (v, t) {
+            (Val::Fixed(x), _) => {
+                e.insert(factor.into(), json!(x[0]));
+            }
+            (Val::Map(_), Some(t)) => {
+                e.insert(factor.into(), json!(1.0));
+                e.insert(tex.into(), json!({ "index": t }));
+            }
+            (Val::Map(_), None) => {}
+        }
+    }
+    let byte = |v: &Val, i: usize, k: usize| -> u8 {
+        match v {
+            Val::Map(p) => p[k * 3],
+            Val::Fixed(x) => q_extra(i, *x)[0],
+        }
+    };
+    let n = (w * h) as usize;
+
+    // clearcoat: R = coat, G = coat roughness
+    let (ic, icr) = (extra("coat"), extra("coat_rough"));
+    let (c, cr) = (val(ic), val(icr));
+    if set(ic) && !matches!(c, Val::Fixed(x) if x[0] == 0.0) {
+        let t = if matches!(c, Val::Map(_)) || matches!(cr, Val::Map(_)) {
+            let data = (0..n)
+                .flat_map(|k| [byte(&c, ic, k), byte(&cr, icr, k), 0])
+                .collect();
+            Some(image(glb, 3, data, "coat")?)
+        } else {
+            None
+        };
+        let mut e = Map::new();
+        put(&mut e, &c, "clearcoatFactor", "clearcoatTexture", t);
+        put(
+            &mut e,
+            &cr,
+            "clearcoatRoughnessFactor",
+            "clearcoatRoughnessTexture",
+            t,
+        );
+        glb.set_material_extension(mi, "KHR_materials_clearcoat", Value::Object(e));
+    }
+    // specular: strength of the dielectric reflection (A channel)
+    let is = extra("specular");
+    let sp = val(is);
+    if set(is) && !matches!(sp, Val::Fixed(x) if x[0] == 1.0) {
+        let t = match sp {
+            Val::Map(_) => {
+                let data = (0..n)
+                    .flat_map(|k| [255, 255, 255, byte(&sp, is, k)])
+                    .collect();
+                Some(image(glb, 4, data, "specular")?)
+            }
+            Val::Fixed(_) => None,
+        };
+        let mut e = Map::new();
+        put(&mut e, &sp, "specularFactor", "specularTexture", t);
+        glb.set_material_extension(mi, "KHR_materials_specular", Value::Object(e));
+    }
+    // ior: a material constant in glTF
+    let ii = extra("ior");
+    if set(ii) {
+        let v = match val(ii) {
+            Val::Fixed(x) => x[0],
+            Val::Map(p) => {
+                let m = p.iter().step_by(3).map(|&b| dq(ii, b)).sum::<f32>() / n.max(1) as f32;
+                warn.push(format!(
+                    "{name}: ior varies over the texture; its mean {m:.2} is used"
+                ));
+                m
+            }
+        };
+        if (v - 1.5).abs() > 1e-6 {
+            glb.set_material_extension(mi, "KHR_materials_ior", json!({ "ior": v }));
+        }
+    }
+    // sheen: RGB = colour (sRGB), A = roughness
+    let (ish, isr) = (extra("sheen"), extra("sheen_rough"));
+    let (sh, sr) = (val(ish), val(isr));
+    if set(ish) && !matches!(sh, Val::Fixed(x) if x == [0.0; 3]) {
+        let t = if matches!(sh, Val::Map(_)) || matches!(sr, Val::Map(_)) {
+            let data = (0..n)
+                .flat_map(|k| {
+                    let c = match sh {
+                        Val::Map(p) => [p[k * 3], p[k * 3 + 1], p[k * 3 + 2]],
+                        Val::Fixed(x) => q_extra(ish, x),
+                    };
+                    [c[0], c[1], c[2], byte(&sr, isr, k)]
+                })
+                .collect();
+            Some(image(glb, 4, data, "sheen")?)
+        } else {
+            None
+        };
+        let mut e = Map::new();
+        match (&sh, t) {
+            (Val::Fixed(x), _) => {
+                e.insert("sheenColorFactor".into(), json!(x.map(srgb_lin)));
+            }
+            (Val::Map(_), Some(t)) => {
+                e.insert("sheenColorFactor".into(), json!([1.0, 1.0, 1.0]));
+                e.insert("sheenColorTexture".into(), json!({ "index": t }));
+            }
+            (Val::Map(_), None) => {}
+        }
+        put(
+            &mut e,
+            &sr,
+            "sheenRoughnessFactor",
+            "sheenRoughnessTexture",
+            t,
+        );
+        glb.set_material_extension(mi, "KHR_materials_sheen", Value::Object(e));
+    }
+    // anisotropy: RG = direction in tangent space, B = strength
+    let (ia, iar) = (extra("aniso"), extra("aniso_rot"));
+    let (a, ar) = (val(ia), val(iar));
+    if set(ia) && !matches!(a, Val::Fixed(x) if x[0] == 0.0) {
+        let e = match (&a, &ar) {
+            (Val::Fixed(s), Val::Fixed(r)) => json!({
+                "anisotropyStrength": s[0],
+                "anisotropyRotation": r[0].to_radians(),
+            }),
+            _ => {
+                let data = (0..n)
+                    .flat_map(|k| {
+                        let r = match ar {
+                            Val::Map(p) => dq(iar, p[k * 3]),
+                            Val::Fixed(x) => x[0],
+                        }
+                        .to_radians();
+                        [
+                            q8(r.cos() * 0.5 + 0.5),
+                            q8(r.sin() * 0.5 + 0.5),
+                            byte(&a, ia, k),
+                        ]
+                    })
+                    .collect();
+                let t = image(glb, 3, data, "aniso")?;
+                json!({ "anisotropyStrength": 1.0, "anisotropyTexture": { "index": t } })
+            }
+        };
+        glb.set_material_extension(mi, "KHR_materials_anisotropy", e);
+    }
+    Ok((bytes, warn))
+}

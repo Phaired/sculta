@@ -1523,3 +1523,64 @@ fn script_order_maps_z_up_axes() {
     );
     assert!(script_order("w").is_err());
 }
+
+/// Extension outputs: a constant is a factor, a varying output a lossless map; the GLB stays valid.
+#[test]
+fn bake_extension_outputs() {
+    let src = "size 32 tile\nbase = rgb(0.5)\ncoat = 1\ncoat_rough = 0.1\nior = 1.45\n\
+               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(crate::glb::validate_bytes(&g.to_bytes().unwrap()).is_empty());
+    let x = &g.json["materials"][0]["extensions"];
+    assert_eq!(x["KHR_materials_clearcoat"]["clearcoatFactor"], 1.0);
+    assert!(
+        (x["KHR_materials_clearcoat"]["clearcoatRoughnessFactor"]
+            .as_f64()
+            .unwrap()
+            - 0.1)
+            .abs()
+            < 1e-6
+    );
+    assert!((x["KHR_materials_ior"]["ior"].as_f64().unwrap() - 1.45).abs() < 1e-6);
+    assert!(
+        (x["KHR_materials_specular"]["specularFactor"]
+            .as_f64()
+            .unwrap()
+            - 0.5)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(x["KHR_materials_sheen"]["sheenColorFactor"][0], 1.0);
+    let rot = x["KHR_materials_anisotropy"]["anisotropyRotation"]
+        .as_f64()
+        .unwrap();
+    assert!((rot - std::f64::consts::FRAC_PI_2).abs() < 1e-5);
+    // only the 3 core images: every extension output is a factor
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 3);
+    let used: Vec<&str> = g.json["extensionsUsed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(used.len(), 5, "{used:?}");
+
+    // a varying coat: clearcoat map (R = coat), roughness stays a factor
+    let src = "size 32 tile\nbase = rgb(0.5)\ncoat = uv.x\ncoat_rough = 0.2";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let cc = &g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"];
+    assert_eq!(cc["clearcoatFactor"], 1.0);
+    assert!(
+        cc["clearcoatTexture"]["index"].is_u64() && cc.get("clearcoatRoughnessTexture").is_none()
+    );
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 4);
+    // default values write nothing
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex("size 32\nbase = rgb(0.5)\ncoat = 0\nior = 1.5"),
+    ));
+    assert!(
+        g.json["materials"][0].get("extensions").is_none()
+            && g.json.get("extensionsUsed").is_none()
+    );
+}

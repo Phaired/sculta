@@ -264,6 +264,8 @@ pub struct Compiled {
     pub alpha: Option<u16>,
     /// `emit` output: emitted colour (rgb, or grey float), baked to an emissive texture.
     pub emit: Option<(u16, Ty)>,
+    /// Outputs of [`EXTRAS`] the source sets: (index in `EXTRAS`, slot, type).
+    pub extras: Vec<(usize, u16, Ty)>,
     pub size: u32,
     pub tile: bool,
     pub aa: u32,
@@ -292,11 +294,20 @@ pub struct Compiled {
 }
 
 impl Compiled {
+    /// Value of `slot` when the compiler folded it to a constant.
+    pub fn const_slot(&self, slot: u16) -> Option<V> {
+        let k = *self.slot_stmt.get(slot as usize)?;
+        match self.stmts.get(k as usize)?.1 {
+            N::Const(v) => Some(v),
+            _ => None,
+        }
+    }
+
     /// Everything a render depends on, as text: two programs with the same key draw the same
     /// images (inputs and parameters are folded into the tree), so one render serves both.
     pub fn render_key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
             self.stmts,
             self.blurs,
             self.nslots,
@@ -306,6 +317,7 @@ impl Compiled {
             self.height,
             self.alpha,
             self.emit,
+            self.extras,
             self.size,
             self.tile,
             self.aa,
@@ -605,8 +617,98 @@ fn suggest<'a>(w: &str, cands: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
+/// Material output beyond the core maps: a glTF extension property, written as a factor when
+/// constant over the texture, else as a map.
+pub struct Extra {
+    pub name: &'static str,
+    /// rgb (a grey float is accepted), else a float.
+    pub color: bool,
+    /// Value when unset (sRGB for colours), and the range it is clamped to.
+    pub default: f32,
+    pub range: (f32, f32),
+}
+
+/// Extension outputs, in a fixed order (bake and preview index this table):
+/// `coat`/`coat_rough` (KHR_materials_clearcoat), `specular` (KHR_materials_specular, 1 = the
+/// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
+/// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
+/// direction in degrees CCW from the image x axis).
+pub const EXTRAS: [Extra; 8] = [
+    Extra {
+        name: "coat",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "coat_rough",
+        color: false,
+        default: 0.03,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "specular",
+        color: false,
+        default: 1.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "ior",
+        color: false,
+        default: 1.5,
+        range: (1.0, 3.0),
+    },
+    Extra {
+        name: "sheen",
+        color: true,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "sheen_rough",
+        color: false,
+        default: 0.5,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "aniso",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "aniso_rot",
+        color: false,
+        default: 0.0,
+        range: (-360.0, 360.0),
+    },
+];
+
+/// Index of the extension output `name` in [`EXTRAS`].
+pub fn extra(name: &str) -> usize {
+    EXTRAS
+        .iter()
+        .position(|x| x.name == name)
+        .expect("extension output")
+}
+
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 6] = ["base", "rough", "metal", "height", "alpha", "emit"];
+pub const OUTPUTS: [&str; 14] = [
+    "base",
+    "rough",
+    "metal",
+    "height",
+    "alpha",
+    "emit",
+    "coat",
+    "coat_rough",
+    "specular",
+    "ior",
+    "sheen",
+    "sheen_rough",
+    "aniso",
+    "aniso_rot",
+];
 
 /// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
 const NOT_OUTPUTS: [&str; 16] = [
@@ -855,9 +957,33 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         get("height", true)?,
         get("alpha", true)?,
     );
+    let mut extras = vec![];
+    for (i, x) in EXTRAS.iter().enumerate() {
+        let Some(v) = cx.vars.get(x.name) else {
+            continue;
+        };
+        let ok = if x.color {
+            matches!(v.ty, Ty::F | Ty::V3)
+        } else {
+            v.ty == Ty::F
+        };
+        if !ok {
+            return err(
+                0,
+                format!(
+                    "output '{}' must be {}, it is a {}",
+                    x.name,
+                    if x.color { "rgb or float" } else { "a float" },
+                    v.ty.name()
+                ),
+            );
+        }
+        extras.push((i, v.slot, v.ty));
+    }
     let roots: Vec<u16> = [Some(base.0), rough, metal, height, alpha, emit.map(|e| e.0)]
         .into_iter()
         .flatten()
+        .chain(extras.iter().map(|e| e.1))
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
     let warnings = unread_outputs(&cx);
@@ -867,6 +993,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
     }
     Ok(Compiled {
         warnings,
+        extras,
         rough,
         metal,
         height,

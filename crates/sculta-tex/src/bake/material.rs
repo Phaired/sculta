@@ -1,4 +1,5 @@
 //! Baking one material: variants, atlas cells, images, glTF wiring.
+use super::extras::{self, constant};
 use super::{
     atlas_grid, auto_size, bake_detail, border_average, chart_info, charts, fit_cells, grid_of,
     instance_indices, jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes,
@@ -34,6 +35,8 @@ pub(super) fn bake_material(
         crate::build_with(&src, s, set).map_err(|e| e.to_string())
     };
     let c0 = build_set(seed, &set)?;
+    // extension outputs (`coat`, `sheen`...): a plane each in the maps
+    let xs: Vec<usize> = c0.extras.iter().map(|e| e.0).collect();
     let max_size = opts.max_size.clamp(16, 4096);
     let mut size = (if tex.size > 0 { tex.size } else { c0.size }).clamp(16, max_size);
     // `mat(size=)` is a forced choice; the `.ftex` header is a minimum.
@@ -165,8 +168,15 @@ pub(super) fn bake_material(
         layout.unwrap_or(if by_face { Layout::All } else { Layout::Main })
     };
 
-    pub(super) type Baked = (Maps, Vec<Vec<[f32; 2]>>, u32, String, Option<f32>);
-    let (maps, uvs, wrap, info, text_px): Baked = if one_tile {
+    pub(super) type Baked = (
+        Maps,
+        Vec<Vec<[f32; 2]>>,
+        u32,
+        String,
+        Option<f32>,
+        Vec<Option<[f32; 3]>>,
+    );
+    let (maps, uvs, wrap, info, text_px, consts): Baked = if one_tile {
         if auto {
             size = auto_size(
                 size,
@@ -179,7 +189,7 @@ pub(super) fn bake_material(
         size = pot_size(size, max_size);
         let img = crate::render(&c0, size, c0.aa);
         let n = output::normals(&img);
-        let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some());
+        let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some(), &xs);
         m.paste(&img, &n, 0, 0, 0);
         // `shift=1`: each instance shows the tile from its own random offset, keyed like the
         // variants (tagged instances by their list index, free ones by position order)
@@ -214,6 +224,7 @@ pub(super) fn bake_material(
             REPEAT,
             format!("tile {size}px = {tile_m} m{}", grown(size)),
             c0.text_px(size),
+            xs.iter().map(|&i| constant(&[&c0], i)).collect(),
         )
     } else {
         // charts of every primitive: (chart per triangle, metric UV box per chart, first chart index)
@@ -375,7 +386,7 @@ pub(super) fn bake_material(
                 (edge_rgb.unwrap_or(c), r, mt)
             })
             .collect();
-        let mut m = Maps::new(aw, ah, c0.alpha.is_some(), c0.emit.is_some());
+        let mut m = Maps::new(aw, ah, c0.alpha.is_some(), c0.emit.is_some(), &xs);
         // unused atlas area: mean swatch (keeps distant mip levels neutral)
         let k = swatch.len().max(1) as f32;
         let mean = swatch.iter().fold(([0.0f32; 3], 0.0f32, 0.0f32), |a, s| {
@@ -476,7 +487,9 @@ pub(super) fn bake_material(
                 format!("image on {n_charts} faces")
             }
         );
-        (m, uvs, CLAMP_TO_EDGE, info, text_px)
+        let all: Vec<&crate::Compiled> = compiled.iter().collect();
+        let consts = xs.iter().map(|&i| constant(&all, i)).collect();
+        (m, uvs, CLAMP_TO_EDGE, info, text_px, consts)
     };
 
     // --- detail: its normal map replaces the texture's own, on metric TEXCOORD_1
@@ -574,6 +587,9 @@ pub(super) fn bake_material(
         let te = glb.add_texture(ie, s, &format!("{name}_emit"));
         glb.set_emissive_texture(mi, te);
     }
+    let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
+    *image_bytes += xb;
+    warn.extend(xw);
     let text = text_px
         .map(|p| format!(", text {p:.0} px"))
         .unwrap_or_default();

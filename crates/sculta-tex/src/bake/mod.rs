@@ -13,6 +13,7 @@ use std::time::Instant;
 mod atlas;
 mod charts;
 mod encode;
+mod extras;
 mod material;
 mod order;
 #[cfg(test)]

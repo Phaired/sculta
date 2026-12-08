@@ -10,6 +10,9 @@ pub struct Images {
     pub alpha: Option<Vec<f32>>,
     /// Emitted colour (sRGB 0..1) when the `.ftex` sets `emit`.
     pub emit: Option<Vec<[f32; 3]>>,
+    /// Extension outputs the `.ftex` sets: (index in [`crate::EXTRAS`], plane; a float output
+    /// repeats its value in the 3 components), clamped to their range.
+    pub extras: Vec<(usize, Vec<[f32; 3]>)>,
     pub rough: Vec<f32>,
     pub metal: Vec<f32>,
     pub height: Vec<f32>, // 0..1
@@ -361,6 +364,7 @@ mod tests {
             }
         }
         Images {
+            extras: vec![],
             res,
             base,
             alpha: None,
@@ -378,6 +382,7 @@ mod tests {
         let res = 16u32;
         let r = res as usize;
         let flat = |f: &dyn Fn(usize, usize) -> f32| Images {
+            extras: vec![],
             res,
             base: vec![[0.5; 3]; r * r],
             alpha: None,
