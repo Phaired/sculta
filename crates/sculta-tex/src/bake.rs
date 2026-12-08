@@ -1150,6 +1150,54 @@ fn bake_glb_here(
     Ok((out, report))
 }
 
+/// Normal map of `mat(detail=)`: a tileable `.ftex` whose `height` is fine relief repeated every
+/// `detail_tile` metres on `TEXCOORD_1`. It takes the seed and the params it declares of the
+/// material. Returns (RGB bytes, side in pixels, metres per tile).
+fn bake_detail(
+    tex: &TexRef,
+    base_dir: &Path,
+    opts: &BakeOpts,
+    set: &[(String, Value)],
+    max_size: u32,
+) -> Result<(Vec<u8>, u32, f32), String> {
+    let r = TexRef {
+        src: tex.detail.clone(),
+        ..TexRef::default()
+    };
+    let src = load_source(&r, base_dir, opts).map_err(|e| format!("detail=: {e}"))?;
+    let prog = crate::parse(&src).map_err(|e| format!("detail=: {e}"))?;
+    let own: Vec<(String, Value)> = set
+        .iter()
+        .filter(|(k, _)| prog.params.iter().any(|q| &q.name == k))
+        .cloned()
+        .collect();
+    let c = crate::compile_with(&prog, tex.seed, &own).map_err(|e| format!("detail=: {e}"))?;
+    if !c.tile {
+        return Err("detail=: the .ftex must tile (header `size N tile`)".into());
+    }
+    if c.height.is_none() {
+        return Err("detail=: the .ftex sets no `height` (a detail is relief only)".into());
+    }
+    let size = pot_size(c.size.clamp(16, max_size), max_size);
+    let img = crate::render(&c, size, c.aa);
+    let rgb = output::normals(&img)
+        .iter()
+        .flat_map(|n| {
+            [
+                q8(n[0] * 0.5 + 0.5),
+                q8(n[1] * 0.5 + 0.5),
+                q8(n[2] * 0.5 + 0.5),
+            ]
+        })
+        .collect();
+    let tile = if tex.detail_tile > 0.0 {
+        tex.detail_tile
+    } else {
+        0.1
+    };
+    Ok((rgb, size, tile))
+}
+
 #[expect(clippy::too_many_arguments, reason = "internal step of bake_glb")]
 fn bake_material(
     glb: &mut Glb,
@@ -1584,13 +1632,26 @@ fn bake_material(
         (m, uvs, CLAMP_TO_EDGE, info, text_px)
     };
 
-    // --- geometry: weld + tangents (drops `_INST`)
+    // --- detail: its normal map replaces the texture's own, on metric TEXCOORD_1
+    let detail = if tex.detail.is_empty() {
+        None
+    } else {
+        Some(bake_detail(tex, base_dir, opts, &set, max_size)?)
+    };
+    // --- geometry: weld + tangents (drops `_INST`); tangents follow the normal map's UVs
     let mut nv1 = 0;
     for (g, uv) in geo.iter().zip(&uvs) {
-        let (pos, nrm, uv, idx) = uvgen::compact(&g.pc, &g.nc, uv);
-        let tan = uvgen::tangents(&pos, &nrm, &uv, &idx);
+        let uv1: Vec<[f32; 2]> = match &detail {
+            Some((_, _, dt)) => g.uvc.iter().map(|u| [u[0] / dt, u[1] / dt]).collect(),
+            None => vec![],
+        };
+        let (pos, nrm, uv, uv1, idx) = uvgen::compact2(&g.pc, &g.nc, uv, &uv1);
+        let tan = uvgen::tangents(&pos, &nrm, if detail.is_some() { &uv1 } else { &uv }, &idx);
         nv1 += pos.len();
         glb.set_geometry(g.p, &pos, &nrm, &idx, Some(&uv), Some(&tan));
+        if detail.is_some() {
+            glb.set_uv1(g.p, &uv1);
+        }
     }
     // --- images + material
     let q = opts.jpeg_quality.clamp(1, 100);
@@ -1613,7 +1674,10 @@ fn bake_material(
         || {
             rayon::join(
                 || jpeg_bytes(maps.w, maps.h, &maps.orm, q),
-                || jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q)),
+                || match &detail {
+                    Some((rgb, ds, _)) => jpeg_bytes(*ds, *ds, rgb, q.max(NORMAL_JPEG_Q)),
+                    None => jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q)),
+                },
             )
         },
     );
@@ -1643,8 +1707,13 @@ fn bake_material(
     let inn = glb.add_image(n, "image/jpeg", &format!("{name}_normal"));
     let tb = glb.add_texture(ib, s, &format!("{name}_base"));
     let to = glb.add_texture(io, s, &format!("{name}_orm"));
-    let tn = glb.add_texture(inn, s, &format!("{name}_normal"));
-    glb.set_pbr_textures(mi, Some(tb), Some(to), Some(tn));
+    let (sn, tc) = if detail.is_some() {
+        (glb.add_sampler(REPEAT), 1)
+    } else {
+        (s, 0)
+    };
+    let tn = glb.add_texture(inn, sn, &format!("{name}_normal"));
+    glb.set_pbr_textures(mi, Some(tb), Some(to), Some((tn, tc)));
     if maps.alpha.is_some() {
         glb.set_alpha_blend(mi);
     }
@@ -1658,7 +1727,11 @@ fn bake_material(
         .unwrap_or_default();
     Ok((
         format!(
-            "{name}: {info}{text}, verts {nv0}->{nv1}, {} KB",
+            "{name}: {info}{text}{}, verts {nv0}->{nv1}, {} KB",
+            detail
+                .as_ref()
+                .map(|(_, ds, dt)| format!(", detail {ds}px = {dt} m"))
+                .unwrap_or_default(),
             bytes / 1024
         ),
         {
@@ -1916,6 +1989,61 @@ mod tests {
             "{}",
             rep.summary()
         );
+    }
+
+    #[test]
+    fn bake_detail_normal_map_repeats_on_texcoord_1() {
+        // 2 x 1 x 0.5 m box: tile 0.5 m for the colour (TEXCOORD_0 spans 4), detail every 0.1 m
+        // for the relief (TEXCOORD_1 spans 20); the normal map is the detail's, read on UV 1.
+        let detail = "size 32 tile\nbase = rgb(0.5)\nheight = fbm(pos*4)";
+        for (src, layout) in [(TILE, ""), (LABEL, "main")] {
+            let m = textured(
+                make_box(2.0, 1.0, 0.5, 1),
+                TexRef {
+                    tile: 0.5,
+                    detail: detail.into(),
+                    detail_tile: 0.1,
+                    layout: layout.into(),
+                    ..tex(src)
+                },
+            );
+            let (g, rep) = bake(&m);
+            assert_clean(&g, 3);
+            assert!(
+                rep.lines[0].contains("detail 32px = 0.1 m"),
+                "{}",
+                rep.lines[0]
+            );
+            let nt = &g.json["materials"][0]["normalTexture"];
+            assert_eq!(nt["texCoord"].as_u64(), Some(1));
+            let t = &g.json["textures"][nt["index"].as_u64().unwrap() as usize];
+            let smp = &g.json["samplers"][t["sampler"].as_u64().unwrap() as usize];
+            assert_eq!(smp["wrapS"].as_u64(), Some(REPEAT as u64));
+            let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
+            let (v, _) = g
+                .accessor_f32(at["TEXCOORD_1"].as_u64().unwrap() as usize)
+                .unwrap();
+            let us: Vec<f32> = v.chunks_exact(2).map(|c| c[0]).collect();
+            let span = us.iter().fold(f32::MIN, |a, &b| a.max(b))
+                - us.iter().fold(f32::MAX, |a, &b| a.min(b));
+            assert!((span - 20.0).abs() < 1e-3, "{span}");
+        }
+        // a detail must tile and carry relief
+        for (d, msg) in [
+            ("size 32\nbase = rgb(0.5)\nheight = fbm(pos*4)", "must tile"),
+            ("size 32 tile\nbase = rgb(0.5)", "no `height`"),
+        ] {
+            let m = textured(
+                make_box(1.0, 1.0, 1.0, 1),
+                TexRef {
+                    detail: d.into(),
+                    ..tex(TILE)
+                },
+            );
+            let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+            let e = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap_err();
+            assert!(e.contains(msg), "{e}");
+        }
     }
 
     fn bake_auto(m: &PolyMesh) -> Report {

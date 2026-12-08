@@ -557,6 +557,24 @@ fn parse_tex_ref(
         }
         t.along = g.trim().to_string();
     }
+    if let Some(v) = kw.get("detail") {
+        let d = match v {
+            Val::Str(d) if !d.trim().is_empty() => d,
+            _ => return Err(format!("{ctx}: detail= expects a tileable .ftex path or inline source (e.g. detail=\"pores.ftex\")")),
+        };
+        t.detail = if d.contains('=') { d.replace("\\n", "\n") } else { d.clone() };
+    }
+    if let Some(v) = kw.get("detail_tile") {
+        let c = format!("{ctx}: detail_tile=");
+        let l = v.as_num(&c)?;
+        if !l.is_finite() || l <= 0.0 {
+            return Err(format!("{c}{l} must be a positive length per detail tile, in script units"));
+        }
+        if t.detail.is_empty() {
+            return Err(format!("{c} needs detail=\"f.ftex\""));
+        }
+        t.detail_tile = (l * meters_per_unit) as f32;
+    }
     if let Some(v) = kw.get("edge") {
         // "#rrggbb", a colour name or (r,g,b); the colour itself is checked by the bake
         t.edge = match tex_val(v, true, "edge", ctx) {
@@ -568,7 +586,7 @@ fn parse_tex_ref(
         .keys()
         .filter(|k| {
             !regular.contains(&k.as_str())
-                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along")
+                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along" | "detail" | "detail_tile")
         })
         .collect();
     keys.sort_unstable();

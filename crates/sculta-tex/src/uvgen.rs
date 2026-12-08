@@ -15,6 +15,14 @@ pub type BoxUv = (Vec<u8>, Vec<[f32; 2]>, Vec<[[f32; 2]; 6]>);
 pub type CylinderUv = (Vec<u8>, Vec<[f32; 2]>, Vec<(f32, f32)>);
 /// Result of `compact`: (pos, nrm, uv, idx).
 pub type CompactMesh = (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>);
+/// Result of `compact2`: (pos, nrm, uv, uv1, idx).
+pub type CompactMesh2 = (
+    Vec<[f32; 3]>,
+    Vec<[f32; 3]>,
+    Vec<[f32; 2]>,
+    Vec<[f32; 2]>,
+    Vec<u32>,
+);
 /// Best atlas layout found: ((criterion, criterion), positions, width, height).
 #[cfg(test)]
 type Packing = ((u64, u64), Vec<(u32, u32)>, u64, u64);
@@ -355,13 +363,27 @@ pub fn uv_cylinder(
 
 /// Re-welds identical corners (pos, nrm, uv within 1e-6) -> (pos, nrm, uv, idx).
 pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMesh {
+    let (pos, nrm, uv, _, idx) = compact2(pc, nc, uvc, &[]);
+    (pos, nrm, uv, idx)
+}
+
+/// [`compact`] with a second UV set `uv1` per corner (empty: none) that also splits vertices;
+/// returns (pos, nrm, uv, uv1, idx).
+pub fn compact2(
+    pc: &[[f32; 3]],
+    nc: &[[f32; 3]],
+    uvc: &[[f32; 2]],
+    uv1: &[[f32; 2]],
+) -> CompactMesh2 {
     let n = pc.len().min(nc.len()).min(uvc.len());
     let q = |v: f32| (v as f64 * 1e6).round() as i64;
-    let mut seen: HashMap<[i64; 8], u32> = HashMap::with_capacity(n);
-    let (mut pos, mut nrm, mut uv) = (Vec::new(), Vec::new(), Vec::new());
+    let mut seen: HashMap<[i64; 10], u32> = HashMap::with_capacity(n);
+    let (mut pos, mut nrm, mut uv, mut uvb) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut idx = Vec::with_capacity(n);
     for i in 0..n {
         let (p, nn, t) = (pc[i], nc[i], uvc[i]);
+        let t1 = uv1.get(i).copied();
+        let w = t1.unwrap_or([0.0; 2]);
         let key = [
             q(p[0]),
             q(p[1]),
@@ -371,6 +393,8 @@ pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMes
             q(nn[2]),
             q(t[0]),
             q(t[1]),
+            q(w[0]),
+            q(w[1]),
         ];
         // first-appearance order (better index locality)
         let next = pos.len() as u32;
@@ -378,11 +402,14 @@ pub fn compact(pc: &[[f32; 3]], nc: &[[f32; 3]], uvc: &[[f32; 2]]) -> CompactMes
             pos.push(p);
             nrm.push(nn);
             uv.push(t);
+            if let Some(t1) = t1 {
+                uvb.push(t1);
+            }
             next
         });
         idx.push(id);
     }
-    (pos, nrm, uv, idx)
+    (pos, nrm, uv, uvb, idx)
 }
 
 /// MikkTSpace-like tangents (accumulated, orthogonalized, w = ±1) for normal maps.

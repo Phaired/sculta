@@ -1,6 +1,6 @@
 # .ftex: procedural textures
 
-One .ftex = ONE material, rendered on CPU: base colour (sRGB), ORM (R=AO 1, G=rough, B=metal), normal map (from `height`, glTF). Each seed = a variant.
+One .ftex = ONE material: base colour (sRGB), ORM (R=AO 1, G=rough, B=metal), normal map (from `height`, glTF). Each seed = a variant.
 
 ## Syntax
 - One statement per line (or `;`); `# comment`.
@@ -27,7 +27,6 @@ Noises (0..1, mean 0.5; frequency = coordinate multiplier):
 - `voronoi(p, jitter=1)` → `.f1` (to centre), `.f2`, `.edge` (to border), `.id` (0..1), `.cell` (centre).
 - `warp(p, amount=0.3, oct=3, freq=1)` → p distorted by fbm (vec2), organic.
 - `gauss()` per-pixel noise; `blur(expr, r=0.01)` blurs over the image (r: fraction of width); `grad(x)` → vec2 per uv: `dot(grad(d), vec(-1,-1))` lights a bevel.
-- Fibres: `fbm(pos*vec(2,300))` = horizontal streaks.
 
 Patterns (p in pattern units):
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask` (1 brick, 0 joint), `.id` (0..1 per brick), `.edge` (dist. to joint), `.local` (vec2 0..1), `.cell` (column, row). `jitter` shifts vertical joints.
@@ -42,14 +41,14 @@ Natural (p vec2; constant args):
 
 Shapes → signed distance d (p units, <0 inside, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)` (centred, full size), `star(p, r, n=5, inner=0.5)` (point up), `poly(p, v1, v2, …)` (3..64 const vec2), `seg(p, a, b)`, `bez(p, a, b, c)` (control b; unsigned), `textd(…)` (text args: dist. to ink); n inner k soft constant. `min`/`max` union/inter., `smin(a, b, k=0.05)` smooth union; `rot(p, deg)` turns CCW; `radial(p, n)` repeats a shape drawn on the up axis n×. Masks: `fill(d, soft=auto)`, `stroke(d, w, soft=auto)` (band w wide), `bevel(d, w)` (0 at edge → 1 at depth w), `glow(d, r)` (1 inside → 0 at r out); auto soft = 1 px if p, d scaled by constants.
 
-Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask. `s`: string, string param or int; `at` centre (may vary per pixel); `size` cap height; `rot` deg CCW; `align` -1 left, 1 right; `aspect` face (or cell) width/height; `weight` stroke/size. `fit=vec(w,h)`: shrinks text into that box at `at` (no `size`: fills it); `fit_ref="00"`: scale as for that string (7 and 36 same size). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
+Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask. `s`: string, string param or int; `at` centre (may vary per pixel); `size` cap height; `rot` deg CCW; `align` -1 left, 1 right; `aspect` face (or cell) width/height; `weight` stroke/size. `fit=vec(w,h)`: shrinks text into that box at `at` (no `size`: fills it); `fit_ref="00"`: scale as for that string. Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
 
 Per seed (constant): `rand(a,b)`, `pick(a,b,c,…)` (picks one).
 
 ## Style
 - Colour = tint × multiplicative variations (`c * (0.8 + 0.3*n)`), then `mix` to a 2nd tint by a `smoothstep` mask.
 - With `tile`, scale `pos`/`uv` by constants (integers best): seams stay perfect.
-- Under ~15 lines: `def`, `grid`, loops. Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
+- Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
 
 ## Example
 ```
@@ -65,6 +64,7 @@ height = 0.5 - 0.25*w.pore
 
 ## In Sculta
 `mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", along="long", <param>=value | [one per instance])`, baked into the GLB by `tex` builds; UVs automatic (metric, upright, never mirrored). `mat(...)` alone declares a material for later `mat("name")`.
+- `detail="d.ftex", detail_tile=0.1`: tiling .ftex whose `height` alone makes the normal map, every `detail_tile` units (fine grain).
 - `along="x"|"y"|"z"|"long"`: the image x follows that axis on side faces (wood grain; `long` = each part's longest side).
 - Resolution: header `size` is a minimum, raised (≤ 2048 px per variant) until the smallest visible text is 16 px and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake warns on text < 12 px and on > 2 MB of images per material. Maps: JPEG, identical ones stored once.
 - `tile` .ftex: repeats every `tile` script units (`layout`, `edge` ignored). With `variants=N` or per-instance lists, each instance (copy by `add(at=[…])`, array, radial; else each separate solid) has its own variant.

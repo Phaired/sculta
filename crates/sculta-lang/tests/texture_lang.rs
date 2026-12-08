@@ -141,6 +141,17 @@ fn mat_texture_kwarg_errors() {
 }
 
 #[test]
+fn mat_detail_kwargs_are_not_params() {
+    let s = eval("units(\"mm\")\np = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", detail=\"d.ftex\", detail_tile=80, usure=1)");
+    let t = tex_of(&s, "p", "m");
+    assert_eq!(t.detail, "d.ftex");
+    assert!((t.detail_tile - 0.08).abs() < 1e-6, "detail_tile is in script units, stored in metres: {}", t.detail_tile);
+    assert_eq!(t.set, vec![("usure".to_string(), num(1.0))]);
+    assert!(eval_err("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", detail_tile=0.1)").contains("needs detail="));
+    assert!(eval_err("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", detail=\"d.ftex\", detail_tile=0)").contains("positive"));
+}
+
+#[test]
 fn mat_tex_layout_and_edge_are_not_params() {
     let s = eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", layout=\"top, sides\", edge=(0, 1, 0), usure=1)");
     let t = tex_of(&s, "p", "m");

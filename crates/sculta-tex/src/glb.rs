@@ -636,6 +636,13 @@ impl Glb {
         prim.remove("targets");
     }
 
+    /// Adds `TEXCOORD_1` to a primitive whose geometry was just set (same vertex count).
+    /// Panics if the primitive does not exist.
+    pub fn set_uv1(&mut self, p: PrimRef, uv: &[[f32; 2]]) {
+        let a = self.add_f32(uv, "VEC2", false);
+        self.json["meshes"][p.mesh]["primitives"][p.prim]["attributes"]["TEXCOORD_1"] = json!(a);
+    }
+
     /// Adds an embedded image (mime "image/png" or "image/jpeg") -> image index. An image with
     /// the same bytes already added (same texture on two materials) is reused.
     pub fn add_image(&mut self, data: Vec<u8>, mime: &str, name: &str) -> usize {
@@ -686,7 +693,7 @@ impl Glb {
     }
 
     /// Wires the textures into the material: baseColorTexture, metallicRoughnessTexture
-    /// (ORM: G=rough, B=metal), occlusionTexture (same ORM, R), normalTexture;
+    /// (ORM: G=rough, B=metal), occlusionTexture (same ORM, R), normalTexture (index, texCoord);
     /// sets baseColorFactor to [1,1,1,a] (keeps alpha), metallicFactor=1, roughnessFactor=1.
     ///
     /// Only the factors covered by an actually provided texture are reset to 1.
@@ -696,7 +703,7 @@ impl Glb {
         mat: usize,
         base: Option<usize>,
         orm: Option<usize>,
-        normal: Option<usize>,
+        normal: Option<(usize, u32)>,
     ) {
         let m = self
             .json
@@ -719,8 +726,13 @@ impl Glb {
             pbr["roughnessFactor"] = json!(1.0);
             m.insert("occlusionTexture".into(), json!({"index": o}));
         }
-        if let Some(n) = normal {
-            m.insert("normalTexture".into(), json!({"index": n}));
+        if let Some((n, tc)) = normal {
+            let info = if tc == 0 {
+                json!({"index": n})
+            } else {
+                json!({"index": n, "texCoord": tc})
+            };
+            m.insert("normalTexture".into(), info);
         }
     }
 
@@ -1932,7 +1944,7 @@ mod tests {
             json!([1.0, 1.0, 1.0, 0.5])
         );
         g.json["materials"][1] = Glb::load(&src()).unwrap().json["materials"][1].clone();
-        g.set_pbr_textures(p.material.unwrap(), Some(base), Some(orm), Some(base));
+        g.set_pbr_textures(p.material.unwrap(), Some(base), Some(orm), Some((base, 0)));
         g
     }
 
@@ -2035,7 +2047,7 @@ mod tests {
         let base = g.add_texture(ib, s, "base");
         let io = g.add_image(tiny_png(), "image/png", "orm");
         let orm = g.add_texture(io, s, "orm");
-        g.set_pbr_textures(0, Some(base), Some(orm), Some(base));
+        g.set_pbr_textures(0, Some(base), Some(orm), Some((base, 0)));
         g.set_alpha_blend(1);
         let good = g.to_bytes().unwrap();
         assert_eq!(validate_bytes(&good), Vec::<String>::new());

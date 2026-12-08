@@ -88,6 +88,18 @@ pub struct TexRef {
     /// whose `v` is closer to it get their (u, v) turned a quarter; end faces keep theirs.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub along: String,
+    /// Fine relief repeated over the faces (`detail=`): a tileable `.ftex` (path or inline source)
+    /// whose `height` gives the normal map, on its own UVs repeating every `detail_tile` metres;
+    /// "" = none (the texture's own `height` gives the normal map).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+    /// Metres covered by one tile of `detail` (`detail_tile=`); 0 = default (0.1 m).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub detail_tile: f32,
+}
+
+fn is_zero_f32(x: &f32) -> bool {
+    *x == 0.0
 }
 
 impl Default for TexRef {
@@ -104,6 +116,8 @@ impl Default for TexRef {
             layout: String::new(),
             edge: String::new(),
             along: String::new(),
+            detail: String::new(),
+            detail_tile: 0.0,
         }
     }
 }
