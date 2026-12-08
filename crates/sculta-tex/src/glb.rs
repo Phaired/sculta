@@ -170,12 +170,12 @@ fn visit_accessor_refs(g: &mut Value, f: &mut dyn FnMut(&mut Value)) {
     });
 }
 
-const IDENT: [f64; 16] = [
+pub(crate) const IDENT: [f64; 16] = [
     1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
 ];
 
 /// a * b, column-major.
-fn mat_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
+pub(crate) fn mat_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     let mut c = [0.0; 16];
     for col in 0..4 {
         for row in 0..4 {
@@ -194,7 +194,7 @@ fn floats(v: Option<&Value>, n: usize) -> Option<Vec<f64>> {
 }
 
 /// Local matrix of a node (matrix, else T * R * S), column-major.
-fn node_local(n: &Value) -> [f64; 16] {
+pub(crate) fn node_local(n: &Value) -> [f64; 16] {
     if let Some(m) = floats(n.get("matrix"), 16) {
         let mut o = [0.0; 16];
         o.copy_from_slice(&m);

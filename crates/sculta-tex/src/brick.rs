@@ -1030,13 +1030,7 @@ fn grid(a: &At, k: &[f32], o: &mut [f32]) {
     }
 }
 
-fn gcd(a: u32, b: u32) -> u32 {
-    if b == 0 {
-        a
-    } else {
-        gcd(b, a % b)
-    }
-}
+use crate::util::gcd;
 
 fn weave_p(k: &[f32]) -> WeaveP {
     WeaveP {

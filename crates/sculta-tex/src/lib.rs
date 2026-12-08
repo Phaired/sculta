@@ -36,6 +36,7 @@ pub mod surface;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod uvgen;
+mod util;
 
 use eval::{ev, ev_text, BlurPass, Buf, Compiled, Ctx, Lazy, Ty, N, V};
 use output::Images;
@@ -726,14 +727,7 @@ pub fn has_tex(glb: &[u8]) -> bool {
 }
 
 fn png_rgb(w: u32, h: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut e = png::Encoder::new(&mut out, w, h);
-    e.set_color(png::ColorType::Rgb);
-    e.set_depth(png::BitDepth::Eight);
-    let mut wr = e.write_header().map_err(|e| e.to_string())?;
-    wr.write_image_data(rgb).map_err(|e| e.to_string())?;
-    wr.finish().map_err(|e| e.to_string())?;
-    Ok(out)
+    util::png(w, h, 3, rgb, false)
 }
 
 /// Textured preview of a (baked, Y-up) GLB as PNG bytes, `size` x `size`, for the Sculta view

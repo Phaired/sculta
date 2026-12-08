@@ -70,19 +70,8 @@ pub struct Surface {
     pub overlap: usize,
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
+use crate::util::{cross, dot, sub, uf_find as find};
+
 fn norm(a: [f32; 3]) -> [f32; 3] {
     let l = dot(a, a).sqrt();
     if l > 1e-20 {
@@ -105,14 +94,6 @@ fn face_normal(t: &SurfTri) -> [f32; 3] {
     } else {
         g
     }
-}
-
-fn find(p: &mut [u32], mut a: u32) -> u32 {
-    while p[a as usize] != a {
-        p[a as usize] = p[p[a as usize] as usize];
-        a = p[a as usize];
-    }
-    a
 }
 
 /// Undirected edge: its two quantised end points, in order.

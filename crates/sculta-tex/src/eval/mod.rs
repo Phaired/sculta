@@ -650,11 +650,7 @@ fn tile_fit(row: [f32; 2], min_per: i32) -> Result<Option<(f32, i32)>, f32> {
 }
 
 fn gcd(a: i32, b: i32) -> i32 {
-    if b == 0 {
-        a.abs()
-    } else {
-        gcd(b, a % b)
-    }
+    crate::util::gcd(a.unsigned_abs(), b.unsigned_abs()) as i32
 }
 
 fn lev(a: &str, b: &str) -> usize {

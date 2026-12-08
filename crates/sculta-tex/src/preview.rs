@@ -60,24 +60,11 @@ type V3 = [f32; 3];
 fn add(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
 fn mul(a: V3, s: f32) -> V3 {
     [a[0] * s, a[1] * s, a[2] * s]
 }
 fn vmul(a: V3, b: V3) -> V3 {
     [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
-}
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn norm(a: V3) -> V3 {
     let l = dot(a, a).sqrt();
@@ -372,63 +359,8 @@ fn fnum(v: &Value, d: f32) -> f32 {
 }
 
 type M4 = [f64; 16];
-const IDENT: M4 = [
-    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-];
-fn mat_mul(a: &M4, b: &M4) -> M4 {
-    let mut o = [0.0; 16];
-    for c in 0..4 {
-        for r in 0..4 {
-            o[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
-        }
-    }
-    o
-}
-fn node_local(n: &Value) -> M4 {
-    if let Some(m) = n
-        .get("matrix")
-        .and_then(Value::as_array)
-        .filter(|m| m.len() == 16)
-    {
-        let mut o = IDENT;
-        for (i, v) in m.iter().enumerate() {
-            o[i] = v.as_f64().unwrap_or(IDENT[i]);
-        }
-        return o;
-    }
-    let get = |k: &str, d: &[f64]| -> Vec<f64> {
-        match n.get(k).and_then(Value::as_array) {
-            Some(a) if a.len() == d.len() => a
-                .iter()
-                .zip(d)
-                .map(|(v, d)| v.as_f64().unwrap_or(*d))
-                .collect(),
-            _ => d.to_vec(),
-        }
-    };
-    let t = get("translation", &[0.0, 0.0, 0.0]);
-    let q = get("rotation", &[0.0, 0.0, 0.0, 1.0]);
-    let s = get("scale", &[1.0, 1.0, 1.0]);
-    let (x, y, z, w) = (q[0], q[1], q[2], q[3]);
-    [
-        (1.0 - 2.0 * (y * y + z * z)) * s[0],
-        (2.0 * (x * y + z * w)) * s[0],
-        (2.0 * (x * z - y * w)) * s[0],
-        0.0,
-        (2.0 * (x * y - z * w)) * s[1],
-        (1.0 - 2.0 * (x * x + z * z)) * s[1],
-        (2.0 * (y * z + x * w)) * s[1],
-        0.0,
-        (2.0 * (x * z + y * w)) * s[2],
-        (2.0 * (y * z - x * w)) * s[2],
-        (1.0 - 2.0 * (x * x + y * y)) * s[2],
-        0.0,
-        t[0],
-        t[1],
-        t[2],
-        1.0,
-    ]
-}
+use crate::glb::{mat_mul, node_local, IDENT};
+use crate::util::{cross, dot, smoothstep, sub};
 
 /// Node visits when flattening the scene graph (instances included).
 const MAX_NODE_VISITS: usize = 1_000_000;
@@ -1004,7 +936,7 @@ impl Scene {
                     let a = ao[k];
                     let mut f = (1.0 - 0.6 * (1.0 - vis)) * a * a;
                     let r = (p[0] - fc[0]).hypot(p[2] - fc[2]) / fext;
-                    f = f + (1.0 - f) * smooth(1.0, 2.6, r);
+                    f = f + (1.0 - f) * smoothstep(1.0, 2.6, r);
                     c = mul(bgc(), f);
                 } else {
                     let (hc, _) = self.shade(
@@ -1458,11 +1390,6 @@ fn ign(x: f32, y: f32) -> f32 {
     f - f.floor()
 }
 
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
-    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 // ---------------------------------------------------------------- ambient occlusion
 
 /// Screen-space AO (SAO-style): spiral of samples in a disc of radius `radius`
@@ -1832,8 +1759,8 @@ fn panel(l: V3, c: V3, hu: f32, hv: f32, soft: f32) -> f32 {
     let cu = norm(cross(up, c));
     let cv = cross(c, cu);
     let (u, v) = (dot(l, cu) / cd, dot(l, cv) / cd);
-    let m = (1.0 - smooth(hu - soft, hu + soft, u.abs()))
-        * (1.0 - smooth(hv - soft, hv + soft, v.abs()));
+    let m = (1.0 - smoothstep(hu - soft, hu + soft, u.abs()))
+        * (1.0 - smoothstep(hv - soft, hv + soft, v.abs()));
     // slight falloff towards the edges, like a real softbox
     m * (1.0 - 0.3 * (u / hu).powi(2) - 0.15 * (v / hv).powi(2)).max(0.3)
 }
@@ -1847,9 +1774,9 @@ fn sky(l: V3, key: bool) -> V3 {
     let hor = [0.11, 0.10, 0.09];
     let gnd = [0.012, 0.011, 0.010];
     let gh = [0.045, 0.040, 0.034];
-    let up = mix(hor, zen, smooth(0.0, 0.5, y));
-    let dn = mix(gh, gnd, smooth(0.0, 0.3, -y));
-    let mut c = mix(dn, up, smooth(-0.025, 0.025, y));
+    let up = mix(hor, zen, smoothstep(0.0, 0.5, y));
+    let dn = mix(gh, gnd, smoothstep(0.0, 0.3, -y));
+    let mut c = mix(dn, up, smoothstep(-0.025, 0.025, y));
     let k = if key { 1.0 } else { 0.3 };
     let mut add_p = |m: f32, col: V3| {
         if m > 0.0 {
@@ -2015,13 +1942,17 @@ fn background(bg: Background, cam: &Camera, env: &Env, expo: f32, x: f64, y: f64
             // dark vertical gradient + soft vignette
             let top = [0.016, 0.018, 0.026];
             let bot = [0.004, 0.0042, 0.0055];
-            let c = mix(top, bot, smooth(0.0, 1.0, y));
+            let c = mix(top, bot, smoothstep(0.0, 1.0, y));
             let (dx, dy) = (x - 0.5, y - 0.45);
-            let v = 1.0 + 0.35 * (1.0 - smooth(0.0, 0.6, (dx * dx + dy * dy).sqrt()));
+            let v = 1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.6, (dx * dx + dy * dy).sqrt()));
             mul(c, v)
         }
         Background::Light => {
-            let c = mix([0.80, 0.79, 0.76], [0.62, 0.61, 0.59], smooth(0.0, 1.0, y));
+            let c = mix(
+                [0.80, 0.79, 0.76],
+                [0.62, 0.61, 0.59],
+                smoothstep(0.0, 1.0, y),
+            );
             c.map(srgb_to_lin)
         }
         Background::Env => {

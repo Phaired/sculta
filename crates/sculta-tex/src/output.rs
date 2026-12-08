@@ -67,11 +67,7 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
     out
 }
 
-#[inline]
-fn q8(v: f32) -> u8 {
-    // NaN -> 0 (the cast saturates), values clamped to 0..1.
-    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
+use crate::util::q8;
 
 fn invalid(msg: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, msg.to_string())
@@ -326,22 +322,9 @@ pub fn write_png(
     ch: u8,
     data: &[u8],
 ) -> std::io::Result<()> {
-    let color = match ch {
-        1 => png::ColorType::Grayscale,
-        3 => png::ColorType::Rgb,
-        4 => png::ColorType::Rgba,
-        _ => return Err(invalid("write_png: ch must be 1, 3 or 4")),
-    };
-    if w == 0 || h == 0 || data.len() != w as usize * h as usize * ch as usize {
-        return Err(invalid("write_png: zero dimensions or data size mismatch"));
-    }
-    let file = io::BufWriter::new(std::fs::File::create(path)?);
-    let mut enc = png::Encoder::new(file, w, h);
-    enc.set_color(color);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(io::Error::other)?;
-    writer.write_image_data(data).map_err(io::Error::other)?;
-    writer.finish().map_err(io::Error::other)
+    let bytes =
+        crate::util::png(w, h, ch, data, false).map_err(|e| invalid(&format!("write_png: {e}")))?;
+    std::fs::write(path, bytes)
 }
 
 #[cfg(test)]
