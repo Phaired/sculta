@@ -8,16 +8,16 @@ Not with `tile`, `blur`, `grad`, `dist`, `shadow`. `uv` still runs over each reg
 
 Low poly (`| flat()` part: `n` constant per facet): `filter nearest`, `base = mix(#6b4a2b, #6fae3c, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges: `mix(paint, steel, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`.
 Solid noise: `noise perlin fbm ridged` take a vec3 (`fbm(wpos*6)`), no seams. Triplanar: weights `pow(abs(n), vec(4,4,4))` (sum 1) on `f(wpos.yz)`, `f(wpos.xz)`, `f(wpos.xy)`.
-In a `tile` (no normal) light relief by its slope, per uv unit: `l = clamp(0.6 + 0.04*dot(grad(h), vec(1,1)))` (h 0..1 over ~0.05 uv; distance: `-1,-1`), facets from `h = panels(p).edge` or `voronoi(p).f1`, matcap: `ramp(posterize(l, 3), …)`.
+Tile relief without normals: `l = clamp(0.6 + 0.04*dot(grad(h), vec(1,1)))` (h 0..1 over ~0.05 uv), facets `h = panels(p).edge`, matcap `ramp(posterize(l, 3), …)`.
 
 ## Stylised patterns
 - `ramp(t, c0, c1, …)`: colour stops evenly over t 0..1; toon: `ramp(posterize(t, 4), …)`.
-- `hex(p, gap=0, bevel=0.05)`: hexagons one unit across → `.mask .id .edge .local .cell .center`.
+- `hex(p, gap=0, bevel=0.05)`: hexagons one unit across → `.mask`, `.id`, `.edge`, `.local`, `.cell`, `.center`.
 - `scatter(…)`: stamp `fill(ellipse(s.local, vec(0.9, 0.35)))`; `n` per cell, `size` ≤ 2 (overlaps stay whole), `cluster` 0..1 patches, `aspect` < 1 long spots.
-- `strands(p, len=3, width=0.12, angle=90, flow=0.35, freq=2, taper=0.8, n=2, field=0)`: fibres `len` long along `angle` (deg), bent by a flow noise (`flow` 0..1, `freq` per image; same `field`, same flow), `taper` to the tip → `.h`, `.t` (root 0 → tip 1), `.id .mask`, `.root` (p units), `.dir` (flow).
-- `panels(p, depth=4, min=0.12, gap=0.02, bevel=0.02)`: cells halved up to `depth` times, ≥ `min` (plating) → `.mask .id .edge .local .center .size` (p units) `.level`.
-- `rosettes(p, n=5, size=0.3, open=0.4, dots=0)`: leopard `.ring`, `.inner`; jaguar `.spot`; cheetah `.inner`; giraffe `.patch`; `.id`, `.center`.
-- `herringbone(p, n=4, mortar=0.04, bevel=0.04)`: planks n × 1 → `.mask .id .edge .local .center .dir`. `chevron(p, …)`: same, in a V.
+- `strands(p, len=3, width=0.12, angle=90, flow=0.35, freq=2, taper=0.8, n=2, field=0)`: fibres `len` long along `angle` (deg), bent by a flow noise (`flow` 0..1, `freq` per image; same `field`, same flow), `taper` to the tip → `.h`, `.t` (root 0 → tip 1), `.id`, `.mask`, `.root` (p units), `.dir` (flow).
+- `panels(p, depth=4, min=0.12, gap=0.02, bevel=0.02)`: cells halved up to `depth` times, ≥ `min` (plating) → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.size` (p units), `.level`.
+- `rosettes(p, n=5, size=0.3, width=0.55, open=0.4, dots=0, gap=0.08)`: leopard `.ring`, `.inner`; jaguar `.spot`; cheetah `.inner`; giraffe `.patch`; `.id`, `.d`, `.center`.
+- `herringbone(p, n=4, mortar=0.04, bevel=0.04)`: planks n × 1 → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.dir`. `chevron(p, …)`: same, in a V.
 - `dist(mask)`: signed distance (uv) to `mask > 0.5`; `outline(mask, w=0.004)`.
 - `shadow(h, dir=vec(1,1), len=0.1, soft=0.02)`: 0..1 shadow along `dir`, height 1 → `len` uv; cracks: `c*(1 - 0.6*shadow(h))`.
 - `dither(t, levels=2, cell=1)`: Bayer 8×8, `cell` px (pixel art).

@@ -569,9 +569,7 @@ pub const BRICKS: &[Brick] = &[
             r("size", 0.3, 0.05, 0.6),
             r("width", 0.55, 0.0, 1.0),
             r("open", 0.4, 0.0, 0.9),
-            r("jitter", 0.6, 0.0, 1.0),
             i("dots", 0.0, 0.0, 3.0),
-            r("wobble", 0.5, 0.0, 1.0),
             r("gap", 0.08, 0.0, 0.5),
         ],
         fields: &[
@@ -601,10 +599,10 @@ pub const BRICKS: &[Brick] = &[
                     size: k[1],
                     width: k[2],
                     open: k[3],
-                    jitter: k[4],
-                    dots: k[5],
-                    wobble: k[6],
-                    gap: k[7],
+                    jitter: 0.6,
+                    dots: k[4],
+                    wobble: 0.5,
+                    gap: k[5],
                 },
             );
             o[..8].copy_from_slice(&[
