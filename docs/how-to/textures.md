@@ -131,6 +131,19 @@ sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52
 
 `--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `--cam-gltf` (and `--view cam-gltf:`) keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
 
+## What the GLB holds
+
+- **Maps.** Base colour is a JPEG (a PNG with `alpha`). Roughness/metalness and normal maps are PNG: JPEG bends normals and leaks metalness into wood. A constant roughness or metalness becomes a material factor with no image, a flat relief writes no normal map, and a non-metal's varying roughness is a one-channel grey PNG. A normal map heavier than 1 MB as PNG falls back to a JPEG of quality 95 without chroma subsampling, which stays closer to the relief than a half-size PNG.
+- **Light.** `emit` above 1 becomes `KHR_materials_emissive_strength`; `transmission`, `coat`, `sheen`, `specular`, `ior` and `aniso` outputs become their `KHR_materials_*` extensions. They are listed in `extensionsUsed` only, so a viewer without them still shows the core material. Tangents are MikkTSpace, like Blender's.
+- **Detail.** `detail=` on a tile texture repeats on `TEXCOORD_0` through `KHR_texture_transform`; on an atlas it reads `TEXCOORD_1`.
+- **Settings** (environment of `sculta eval` and the MCP server):
+
+| Variable | Effect |
+|---|---|
+| `SCULTA_TEX_MAX=1024` | Largest image side (default 2048; 4096 for close-ups). Text that would not stay legible may raise one atlas, with a warning. |
+| `SCULTA_TEX_NORMAL_PNG_KB=1024` | Size above which a normal map is written as JPEG (0: always JPEG). |
+| `SCULTA_TEX_MERGE=1` | Merges the opaque parts that share a material into one mesh, for fewer draw calls (777 machine: 71 → 12). A merged part is no longer a node, so an engine cannot move or animate it on its own; each vertex keeps its part in `_SCULTA_PART`, an index into the merged node's `extras.sculta_parts`. Off by default. |
+
 ## MCP and spec topics
 
 `inspect({ topic: "tex" })` returns the `mat(tex=...)` syntax and, in a `tex` build, the full `.ftex` reference (0 base-prompt tokens). `export` to `.glb` bakes in place and reports `tex: N material baked`; `.png` is a textured preview. CLI: `sculta spec --topic tex`. `.ftex` paths in MCP resolve against the server's cwd.

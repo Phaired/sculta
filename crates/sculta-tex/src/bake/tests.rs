@@ -1766,3 +1766,107 @@ fn bake_surface_reads_mesh_inputs() {
         .all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
     assert_eq!(g.json["images"].as_array().unwrap().len(), 2);
 }
+
+/// `merge`: opaque parts sharing a material become one mesh in world space, each vertex
+/// keeping its part; a blended part stays a node; nothing is lost or moved.
+#[test]
+fn bake_merge_by_material_keeps_geometry_and_parts() {
+    use sculta_core::instancing::{GlbSceneOptions, SceneExportNode, Trs};
+    use std::sync::Arc;
+    let wood = textured(make_box(1.0, 1.0, 1.0, 1), tex(TILE));
+    let mut glass = make_box(1.0, 1.0, 1.0, 1);
+    glass.materials = vec![Material {
+        name: "glass".into(),
+        color: [0.8, 0.9, 1.0, 0.2],
+        ..Material::default()
+    }];
+    for f in &mut glass.faces {
+        f.mat_id = 0;
+    }
+    let (a, b, c) = (Arc::new(wood.clone()), Arc::new(wood), Arc::new(glass));
+    let nodes = [
+        SceneExportNode {
+            name: "a",
+            group: None,
+            mesh: &a,
+            trs: Trs::from_translation(Vec3::new(3.0, 0.0, 0.0)),
+        },
+        SceneExportNode {
+            name: "b",
+            group: None,
+            mesh: &b,
+            trs: Trs::from_translation(Vec3::new(-3.0, 0.0, 0.0)),
+        },
+        SceneExportNode {
+            name: "c",
+            group: None,
+            mesh: &c,
+            trs: Trs::from_translation(Vec3::new(0.0, 0.0, 0.0)),
+        },
+    ];
+    let glb = sculta_core::export::write_scene_glb_bytes_with_options(
+        &nodes,
+        sculta_core::units::Unit::Meter,
+        GlbSceneOptions {
+            deduplicate: false,
+            ..GlbSceneOptions::default()
+        },
+    )
+    .unwrap();
+    let run = |merge: bool| {
+        let (out, rep) = bake_glb(
+            &glb,
+            Path::new("."),
+            &BakeOpts {
+                merge,
+                ..BakeOpts::default()
+            },
+        )
+        .unwrap();
+        assert!(crate::glb::validate_bytes(&out).is_empty());
+        (Glb::from_bytes(&out).unwrap(), rep)
+    };
+    let (g0, _) = run(false);
+    let (g, rep) = run(true);
+    assert!(
+        rep.lines.iter().any(|l| l.contains("3 -> 2 draw calls")),
+        "{:?}",
+        rep.lines
+    );
+    let arr = |v: &serde_json::Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = arr(&g.json, "nodes")
+        .iter()
+        .filter_map(|n| n["name"].as_str().map(String::from))
+        .collect();
+    assert_eq!(names, ["c", "merged_wood"]);
+    let n = &g.json["nodes"][1];
+    assert_eq!(n["extras"]["sculta_parts"][0]["name"], "a");
+    let at = &g.json["meshes"][n["mesh"].as_u64().unwrap() as usize]["primitives"][0]["attributes"];
+    let (pos, _) = g
+        .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
+        .unwrap();
+    let (part, _) = g
+        .accessor_f32(at["_SCULTA_PART"].as_u64().unwrap() as usize)
+        .unwrap();
+    assert_eq!(pos.len() / 3, part.len());
+    // world space: part 0 around x = +3, part 1 around x = -3
+    for (p, k) in pos.chunks_exact(3).zip(&part) {
+        assert!(
+            (p[0] - if *k == 0.0 { 3.0 } else { -3.0 }).abs() <= 0.5 + 1e-5,
+            "{p:?} {k}"
+        );
+    }
+    // same vertices as the two separate meshes
+    let count = |g: &Glb| -> usize {
+        arr(&g.json, "meshes")
+            .iter()
+            .flat_map(|m| arr(m, "primitives"))
+            .map(|p| {
+                g.json["accessors"][p["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"]
+                    .as_u64()
+                    .unwrap() as usize
+            })
+            .sum()
+    };
+    assert_eq!(count(&g), count(&g0));
+}
