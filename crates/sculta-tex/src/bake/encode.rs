@@ -114,6 +114,42 @@ impl Maps {
             }
         }
     }
+    /// Pastes a cached cell (see [`super::cache`]) at (x, y) with a `pad` margin replicating
+    /// its edges; the same bytes as [`Self::paste`] of its render.
+    pub(super) fn paste_cell(&mut self, c: &super::cache::Cell, x: u32, y: u32, pad: u32) {
+        let r = c.res as i64;
+        for yy in -(pad as i64)..(r + pad as i64) {
+            for xx in -(pad as i64)..(r + pad as i64) {
+                let (dx, dy) = (x as i64 + xx, y as i64 + yy);
+                if dx < 0 || dy < 0 || dx >= self.w as i64 || dy >= self.h as i64 {
+                    continue;
+                }
+                let s = (yy.clamp(0, r - 1) * r + xx.clamp(0, r - 1)) as usize;
+                let d = (dy as usize * self.w as usize + dx as usize) * 3;
+                self.base[d..d + 3].copy_from_slice(&c.base[s * 3..s * 3 + 3]);
+                self.orm[d..d + 3].copy_from_slice(&c.orm[s * 3..s * 3 + 3]);
+                self.nrm[d..d + 3].copy_from_slice(&c.nrm[s * 3..s * 3 + 3]);
+                if let Some(a) = &mut self.alpha {
+                    a[d / 3] = c.alpha.as_ref().map_or(255, |p| p[s]);
+                }
+                if let Some(e) = &mut self.emit {
+                    match &c.emit {
+                        Some(p) => e[d..d + 3].copy_from_slice(&p[s * 3..s * 3 + 3]),
+                        None => e[d..d + 3].fill(0.0),
+                    }
+                }
+                for (i, p) in &mut self.extra {
+                    match c.extra.iter().find(|x| x.0 == *i) {
+                        Some((_, v)) => p[d..d + 3].copy_from_slice(&v[s * 3..s * 3 + 3]),
+                        None => {
+                            let x = crate::EXTRAS[*i].default;
+                            p[d..d + 3].copy_from_slice(&q_extra(*i, [x; 3]));
+                        }
+                    }
+                }
+            }
+        }
+    }
     /// Pastes a rendered texture at (x, y) with a `pad` margin replicating its edges.
     pub(super) fn paste(&mut self, img: &Images, nrm: &[[f32; 3]], x: u32, y: u32, pad: u32) {
         let r = img.res as i64;

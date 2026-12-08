@@ -143,6 +143,7 @@ sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52
 |---|---|
 | `SCULTA_TEX_MAX=1024` | Largest image side (default 2048; 4096 for close-ups). Text that would not stay legible may raise one atlas, with a warning. |
 | `SCULTA_TEX_NORMAL_PNG_KB=1024` | Size above which a normal map is written as JPEG (0: always JPEG). |
+| `SCULTA_TEX_CACHE=off` | Where `eval --out`, `render` and the MCP keep baked cells (default: the user cache, `~/Library/Caches/sculta/tex` or `~/.cache/sculta/tex`; a path moves it, `off` disables). The key is the compiled texture, its params, the size and the build, so a second export of an unchanged scene skips the bake (armchair: 9.0 s → 0.5 s, same bytes). Kept under 1 GiB, least recently used first. |
 | `SCULTA_TEX_MERGE=1` | Merges the opaque parts that share a material into one mesh, for fewer draw calls (777 machine: 71 → 12). A merged part is no longer a node, so an engine cannot move or animate it on its own; each vertex keeps its part in `_SCULTA_PART`, an index into the merged node's `extras.sculta_parts`. Off by default. |
 
 ## MCP and spec topics

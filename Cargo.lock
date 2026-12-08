@@ -351,6 +351,7 @@ dependencies = [
 name = "sculta-tex"
 version = "0.4.6"
 dependencies = [
+ "flate2",
  "jpeg-decoder",
  "jpeg-encoder",
  "png",

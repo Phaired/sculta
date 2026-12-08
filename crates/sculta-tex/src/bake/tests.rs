@@ -2083,3 +2083,58 @@ fn shells_close_over_sharp_edges_and_lean_with_comb() {
         .unwrap();
     assert!(e.to_string().contains("vec2"), "{e}");
 }
+
+#[test]
+fn bake_cache_gives_the_same_bytes_and_report() {
+    let dir = std::env::temp_dir().join(format!("sculta-tex-cache-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let m = textured(
+        make_box(1.0, 1.0, 0.5, 1),
+        TexRef {
+            tile: 0.25,
+            ..tex(LABEL)
+        },
+    );
+    let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+    let run = |cache: Option<&Path>| {
+        let (out, rep) = bake_glb(
+            &glb,
+            Path::new("."),
+            &BakeOpts {
+                cache: cache.map(Path::to_path_buf),
+                ..BakeOpts::default()
+            },
+        )
+        .unwrap();
+        // the summary minus its timing ("0.11 s")
+        let sum = rep.summary();
+        let w: Vec<&str> = sum.split(' ').collect();
+        let sum: Vec<&str> = (0..w.len())
+            .filter(|&i| !(w[i].parse::<f32>().is_ok() && w.get(i + 1) == Some(&"s")))
+            .map(|i| w[i])
+            .collect();
+        (out, sum.join(" "), rep.warnings)
+    };
+    let fresh = run(None);
+    let cold = run(Some(&dir));
+    let cells = || std::fs::read_dir(&dir).unwrap().count();
+    let stored = cells();
+    assert!(stored >= 1, "the cold bake stores its cells");
+    let warm = run(Some(&dir));
+    assert_eq!(
+        cells(),
+        stored,
+        "the warm bake reads, it does not store again"
+    );
+    assert!(
+        fresh.0 == cold.0 && cold.0 == warm.0,
+        "cached bytes differ from a fresh bake"
+    );
+    assert_eq!((&fresh.1, &fresh.2), (&warm.1, &warm.2));
+    // a damaged cell is rendered again, never trusted
+    for e in std::fs::read_dir(&dir).unwrap().flatten() {
+        std::fs::write(e.path(), b"junk").unwrap();
+    }
+    assert!(run(Some(&dir)).0 == fresh.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

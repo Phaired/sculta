@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::Instant;
 
 mod atlas;
+pub mod cache;
 mod charts;
 mod encode;
 mod extras;
@@ -21,10 +22,7 @@ mod tests;
 pub use {atlas::MAX_IMAGE, order::*};
 use {
     atlas::{atlas_grid, fit_cells, grid_of, pot_size},
-    charts::{
-        border_average, chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo,
-        Layout,
-    },
+    charts::{chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo, Layout},
     encode::{
         jpeg_bytes, mul_n, mul_p, png_bytes, q8, Maps, MAT_BYTES_WARN, NORMAL_JPEG_Q,
         NORMAL_PNG_BUDGET,
@@ -58,6 +56,9 @@ pub struct BakeOpts {
     /// Raise the `.ftex` header size (never a `mat(size=)`) so that text is legible and small
     /// labelled objects get enough pixels, see [`auto_size`].
     pub auto_size: bool,
+    /// Directory of the persistent bake cache ([`cache`]); `None`: every bake renders.
+    /// Off by default; [`Self::with_env_max`] turns it on (see [`cache::default_dir`]).
+    pub cache: Option<std::path::PathBuf>,
 }
 
 /// Cap height in texture pixels the automatic size aims for, and below which the bake warns.
@@ -69,9 +70,11 @@ pub const DEFAULT_MAX_IMAGE: u32 = 2048;
 impl BakeOpts {
     /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]
     /// and [`Self::max_size`]; `SCULTA_TEX_NORMAL_PNG_KB` sets [`Self::normal_png_budget`]
-    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`]. An invalid value
-    /// is ignored.
+    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`];
+    /// `SCULTA_TEX_CACHE` (a directory, or `off`) sets [`Self::cache`], on by default. An
+    /// invalid value is ignored.
     pub fn with_env_max(mut self) -> Self {
+        self.cache = cache::default_dir();
         if let Ok(v) = std::env::var("SCULTA_TEX_MERGE") {
             self.merge = matches!(v.trim(), "1" | "true" | "yes");
         }
@@ -148,6 +151,7 @@ impl Default for BakeOpts {
             merge: false,
             fs_root: None,
             auto_size: true,
+            cache: None,
         }
     }
 }
