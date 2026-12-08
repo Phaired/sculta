@@ -219,9 +219,9 @@ impl Cx {
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Rec(..), "local") => [[0.0; 2], [0.0; 2], l[2]],
-                        // a cell centre in units of p moves with p: a pattern of it repeats
-                        // with the tile (`noise(v.cell*0.5)`)
-                        (Ty::Rec(b, _), "cell" | "center")
+                        // a cell centre (or a hair's root) in units of p moves with p: a pattern
+                        // of it repeats with the tile (`noise(v.cell*0.5)`)
+                        (Ty::Rec(b, _), "cell" | "center" | "root")
                             if BRICKS[b as usize].periodic
                                 && BRICKS[b as usize].name != "cells" =>
                         {

@@ -1967,3 +1967,15 @@ fn rosettes_tile_and_draw_each_animal() {
     let id = mean("rosettes(pos*5).id");
     assert!((id - 0.5).abs() < 0.2, "{id}");
 }
+
+/// A pattern of a hair's root repeats with the tile, as one of a cell centre does.
+#[test]
+fn strands_root_tiles_like_a_centre() {
+    for e in [
+        "voronoi(strands(pos*12, len=2, width=0.8).root*0.25).id",
+        "fbm(strands(pos.yx*vec(8, 12), width=0.8).root*0.3)",
+    ] {
+        let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
+}
