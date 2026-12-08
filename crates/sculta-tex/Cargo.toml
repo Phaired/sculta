@@ -16,3 +16,6 @@ jpeg-decoder = "0.3"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tiktoken-rs = "0.11.0"

@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn spec_is_compact() {
-        assert!(SPEC.len() < 8000 && SPEC.contains("fbm") && SPEC.contains("mat("));
+        assert!(SPEC.contains("fbm") && SPEC.contains("mat(")); // size: tests/spec_budget.rs
     }
 
     #[test]
