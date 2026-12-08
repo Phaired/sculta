@@ -68,10 +68,7 @@ fn streaks(x: f32, qy: f32, per: i32, along: f32, rad: f32, seed: u32) -> f32 {
     1.0 - smooth(rad * 0.55, rad, v.f1)
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::util::smoothstep as smooth;
 
 /// Wood figure as cut from a log: rings (cylinders around the pith, wobbling), early/late
 /// wood phase, pores following the rings, medullary rays. Boards are glued side by side

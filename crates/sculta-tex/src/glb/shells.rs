@@ -24,24 +24,12 @@ pub type Comb<'a> = &'a (dyn Fn(&[[f32; 2]]) -> Vec<[f32; 2]> + Sync);
 
 type V3 = [f32; 3];
 
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
 fn add(a: &mut V3, b: V3, k: f32) {
     for i in 0..3 {
         a[i] += b[i] * k;
     }
 }
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn dot(a: V3, b: V3) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+use crate::util::{cross, dot, sub};
 fn unit(a: V3) -> V3 {
     let l = dot(a, a).sqrt();
     if l < 1e-20 {

@@ -20,19 +20,7 @@ pub type CompactMesh2 = (
     Vec<u32>,
 );
 
-fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-fn dot(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
+use crate::util::{cross, dot, sub, uf_find as find};
 fn norm(a: V3) -> f64 {
     dot(a, a).sqrt()
 }
@@ -92,18 +80,6 @@ pub fn split_instances(pos: &[[f32; 3]], idx: &[u32], tol: f32) -> (Vec<u32>, us
         wid.push(*weld.entry(key).or_insert(next));
     }
     let mut parent: Vec<u32> = (0..weld.len() as u32).collect();
-    fn find(parent: &mut [u32], mut a: u32) -> u32 {
-        let mut root = a;
-        while parent[root as usize] != root {
-            root = parent[root as usize];
-        }
-        while parent[a as usize] != root {
-            let next = parent[a as usize];
-            parent[a as usize] = root;
-            a = next;
-        }
-        root
-    }
     let mut used = vec![false; weld.len()];
     for t in idx.chunks_exact(3) {
         let a = wid[t[0] as usize];

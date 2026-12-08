@@ -19,25 +19,10 @@ pub(super) fn mul_n(m: &[f32; 16], n: [f32; 3]) -> [f32; 3] {
     [v[0] / l, v[1] / l, v[2] / l]
 }
 
-pub(super) fn q8(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
-}
+pub(super) use crate::util::q8;
 
 pub(super) fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    {
-        let mut e = png::Encoder::new(&mut out, w, h);
-        e.set_color(match ch {
-            1 => png::ColorType::Grayscale,
-            4 => png::ColorType::Rgba,
-            _ => png::ColorType::Rgb,
-        });
-        e.set_depth(png::BitDepth::Eight);
-        e.set_compression(png::Compression::Fast);
-        let mut w = e.write_header().map_err(|e| e.to_string())?;
-        w.write_image_data(data).map_err(|e| e.to_string())?;
-    }
-    Ok(out)
+    crate::util::png(w, h, ch, data, true)
 }
 
 /// Above this many image bytes per material the bake warns (mobile/web budgets).

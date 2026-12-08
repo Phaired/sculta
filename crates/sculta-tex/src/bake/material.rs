@@ -1,5 +1,6 @@
 //! Baking one material: variants, atlas cells, images, glTF wiring.
 use super::cache;
+use super::palette;
 use super::extras::{self, constant};
 use super::{
     atlas_grid, auto_size, bake_detail, chart_info, charts, fit_cells, grid_of, instance_indices,
@@ -731,15 +732,27 @@ pub(super) fn bake_material(
             )
         },
     );
-    let (b, mut o, mut n) = (b?, o?, n?);
+    let (mut b, mut o, mut n) = (b?, o?, n?);
     let mut relief = String::new();
+    // weight: a large fur base colour (RGBA, alpha = hair height) becomes 256 colours, its
+    // alpha snapped to the layer steps so every hair stays in the same shells
+    if let (Some(a), Some([shells, ..]), false) = (&maps.alpha, c0.look.shells, c0.look.lossless) {
+        if b.len() > super::extras::EXT_PNG_BUDGET {
+            if let Some(p) = palette::shell_png(maps.w, maps.h, &maps.base, a, shells)? {
+                if p.len() < b.len() {
+                    relief = format!(", base 256 colours ({} KB as RGBA)", b.len() / 1024);
+                    b = p;
+                }
+            }
+        }
+    }
     // weight: a lossless normal map over the budget falls back to a fine JPEG (4:4:4, q >= 95),
     // which keeps the relief closer than a half-size PNG would (fabric weaves vanish at half size)
     let mut n_mime = "image/png";
     if detail.is_none() && n.as_ref().is_some_and(|n| n.len() > opts.normal_png_budget) {
         let png_kb = n.as_ref().map_or(0, Vec::len) / 1024;
         let j = jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q))?;
-        relief = format!(", normal JPEG ({png_kb} KB as PNG)");
+        relief += &format!(", normal JPEG ({png_kb} KB as PNG)");
         n = Some(j);
         n_mime = "image/jpeg";
     }

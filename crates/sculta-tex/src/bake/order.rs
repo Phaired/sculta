@@ -92,13 +92,7 @@ pub fn instance_indices(centers: &[[f32; 3]], order: &Order, group: f32) -> (Vec
     let n = centers.len();
     // --- groups (union-find)
     let mut parent: Vec<usize> = (0..n).collect();
-    pub(super) fn find(p: &mut [usize], mut a: usize) -> usize {
-        while p[a] != a {
-            p[a] = p[p[a]];
-            a = p[a];
-        }
-        a
-    }
+    use crate::util::uf_find as find;
     if group > 0.0 {
         let g2 = (group as f64).powi(2);
         for i in 0..n {

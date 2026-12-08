@@ -81,13 +81,7 @@ pub(super) fn charts(g: &Geo) -> (Vec<u32>, usize) {
         .map(|c| c[0])
         .collect();
     let mut parent: Vec<u32> = (0..nt as u32).collect();
-    pub(super) fn find(p: &mut [u32], mut a: u32) -> u32 {
-        while p[a as usize] != a {
-            p[a as usize] = p[p[a as usize] as usize];
-            a = p[a as usize];
-        }
-        a
-    }
+    use crate::util::uf_find as find;
     let q = |v: f32| (v as f64 * 1e5).round() as i64;
     let mut seen: HashMap<([i64; 5], u32), Vec<u32>> = HashMap::with_capacity(g.pc.len());
     for c in 0..nt * 3 {

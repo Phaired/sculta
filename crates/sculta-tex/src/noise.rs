@@ -490,20 +490,13 @@ pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
     let v = voronoi(x, y, per, seed, k.jitter);
     // the soft border of the masks, in ring radii
     const SOFT: f32 = 0.05;
-    let smooth = |e: f32| {
-        let t = (0.5 - e / SOFT).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
+    let smooth = |e: f32| smoothstep(0.0, 1.0, 0.5 - e / SOFT);
     let mut out = Ros {
         id: v.id,
         cx: v.cx,
         cy: v.cy,
         d: f32::MAX,
-        patch: {
-            let e = (v.edge - k.gap * 0.5) / k.gap.max(1e-3) * 4.0;
-            let t = e.clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        },
+        patch: smoothstep(0.0, 1.0, (v.edge - k.gap * 0.5) / k.gap.max(1e-3) * 4.0),
         ..Ros::default()
     };
     let (x0, y0) = (x.floor(), y.floor());
@@ -996,11 +989,7 @@ fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-#[inline(always)]
-fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::util::smoothstep;
 
 #[inline(always)]
 fn grad_dot(h: u32, dx: f32, dy: f32) -> f32 {
