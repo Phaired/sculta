@@ -887,6 +887,23 @@ fn eval_text_per_pixel() {
 }
 
 #[test]
+fn passes_compute_only_what_they_read() {
+    // `c` feeds the output only: the blur pass skips it; `h = h*2` needs the first `h`
+    let src = "a = noise(uv*5)\nc = fbm(uv*9)\nh = a\nh = h*2\nb = blur(h, r=0.02)\ng = grad(h)\nbase = rgb(b + c + g.x)";
+    let c = build(src, 1).unwrap();
+    assert_eq!(c.pass_need[0], [true, false, true, true]);
+    // the grad pass comes after `b`, which it does not read either
+    assert_eq!(c.pass_need[1], [true, false, true, true, false]);
+    // the same picture as computing every statement before each pass
+    let mut all = build(src, 1).unwrap();
+    for n in all.pass_need.iter_mut() {
+        n.iter_mut().for_each(|x| *x = true);
+    }
+    let (a, b) = (render(&c, 64, 1), render(&all, 64, 1));
+    assert!(a.base == b.base);
+}
+
+#[test]
 fn sel_computes_only_the_picked_choice() {
     // choices are statements of their own: computed on demand, only where picked
     let a = "rgb(noise(uv*9), 0.2, text(\"7\", at=vec(0.25,0.5), size=0.3))";

@@ -51,6 +51,28 @@ pub(super) fn lazy_slots(
     eager.into_iter().map(|e| !e).collect()
 }
 
+/// Per blur pass, per statement before it: the statement computes a value the pass reads
+/// (directly or through other statements). A pass runs only those, not the whole prefix.
+pub(super) fn pass_needs(stmts: &[(u16, N)], blurs: &[BlurPass], nslots: usize) -> Vec<Vec<bool>> {
+    blurs
+        .iter()
+        .map(|bp| {
+            let mut live = vec![false; nslots];
+            each_slot(&bp.node, false, &mut |r, _| live[r as usize] = true);
+            let mut need = vec![false; bp.stmt];
+            for (k, (s, n)) in stmts[..bp.stmt].iter().enumerate().rev() {
+                if live[*s as usize] {
+                    need[k] = true;
+                    // an earlier assignment of the same variable matters only if this one reads it
+                    live[*s as usize] = false;
+                    each_slot(n, false, &mut |r, _| live[r as usize] = true);
+                }
+            }
+            need
+        })
+        .collect()
+}
+
 /// Calls `f(slot, in_choice)` for every slot `n` reads; `in_choice` when the read sits in a
 /// `sel` choice, evaluated only at the pixels that pick it.
 pub(super) fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
