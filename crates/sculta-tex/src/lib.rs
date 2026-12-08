@@ -826,6 +826,40 @@ mod tests {
     }
 
     #[test]
+    fn preview_cuts_mask_texels_out() {
+        // a red box, alpha 0.3 (cut out at 0.5) or 0.7 (kept): the centre of the view
+        let centre_red = |alpha: f32| {
+            let mut m = sculta_core::primitives::make_box(1.0, 1.0, 1.0, 1);
+            m.materials = vec![sculta_core::Material {
+                name: "cut".into(),
+                tex: Some(Box::new(TexRef {
+                    src: format!("size 64 tile\nbase = rgb(0.9,0.1,0.1)\nalpha = {alpha}"),
+                    ..TexRef::default()
+                })),
+                ..sculta_core::Material::default()
+            }];
+            m.faces.iter_mut().for_each(|f| f.mat_id = 0);
+            let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+            let (baked, _) = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap();
+            let mut g = glb::Glb::from_bytes(&baked).unwrap();
+            g.json["materials"][0]["alphaMode"] = serde_json::json!("MASK");
+            g.json["materials"][0]["alphaCutoff"] = serde_json::json!(0.5);
+            let rgb = preview(
+                &g.to_bytes().unwrap(),
+                64,
+                64,
+                preview::View::Overview,
+                &preview::RenderOpts::default(),
+            )
+            .unwrap();
+            let c = &rgb[(32 * 64 + 32) * 3..][..3];
+            c[0] > 80 && c[0] > c[1].saturating_mul(2)
+        };
+        assert!(centre_red(0.7), "kept");
+        assert!(!centre_red(0.3), "cut out");
+    }
+
+    #[test]
     fn write_textures_writes_maps_and_contact_sheet() {
         let dir = std::env::temp_dir().join(format!("sculta_tex_test_{}", std::process::id()));
         let lines =

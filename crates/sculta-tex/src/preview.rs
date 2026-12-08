@@ -20,8 +20,9 @@
 //! Diagnostics: `SCULTA_PREVIEW_TIMING=1` prints pass durations, `SCULTA_PREVIEW_DEBUG=shadow`
 //! or `=ao` replaces shading with key-light visibility or screen AO.
 //!
-//! Limitations: TEXCOORD_0 and _1 only, no KHR_texture_transform, alphaMode MASK treated
-//! as OPAQUE, triangles only, no inter-object reflections (IBL only).
+//! - MASK materials: texels under `alphaCutoff` are cut out, from the view and the shadows;
+//!
+//! Limitations: TEXCOORD_0 and _1 only, no KHR_texture_transform, triangles only, no inter-object reflections (IBL only).
 use crate::glb::{Glb, CLAMP_TO_EDGE, REPEAT};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -325,6 +326,8 @@ struct Mat {
     occlusion: bool,
     normal_scale: f32,
     blend: bool,
+    /// `alphaMode: MASK`: the alpha below which a texel is cut out.
+    cutoff: Option<f32>,
     transmission: f32,
     ext: MatExt,
 }
@@ -506,6 +509,19 @@ fn bin_chunk(data: &[u8]) -> Option<&[u8]> {
 }
 
 impl Scene {
+    /// A MASK material keeps the point of weights `w` (barycentric, true) of triangle `v`.
+    fn kept(&self, mat: u32, v: &[Vert; 3], w: [f32; 3]) -> bool {
+        let m = &self.mats[mat as usize];
+        let Some(cut) = m.cutoff else { return true };
+        let mut a = m.base[3];
+        if let Some((i, k)) = m.base_tex {
+            let uv =
+                [0, 1].map(|c| w[0] * v[0].uv[k][c] + w[1] * v[1].uv[k][c] + w[2] * v[2].uv[k][c]);
+            a *= self.texs[i].bilinear(0, uv[0], uv[1])[3];
+        }
+        a >= cut
+    }
+
     pub fn load(glb_path: &Path) -> Result<Scene, String> {
         let raw = std::fs::read(glb_path).map_err(|e| format!("{}: {e}", glb_path.display()))?;
         Scene::from_bytes(&raw)
@@ -561,6 +577,8 @@ impl Scene {
                 unlit: m["extensions"].get("KHR_materials_unlit").is_some(),
                 normal_scale: fnum(&m["normalTexture"]["scale"], 1.0),
                 blend: m["alphaMode"].as_str() == Some("BLEND"),
+                cutoff: (m["alphaMode"].as_str() == Some("MASK"))
+                    .then(|| fnum(&m["alphaCutoff"], 0.5)),
                 transmission: fnum(
                     &m["extensions"]["KHR_materials_transmission"]["transmissionFactor"],
                     0.0,
@@ -606,6 +624,7 @@ impl Scene {
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
+            cutoff: None,
             transmission: 0.0,
             ext: MatExt {
                 f0: 0.04,
@@ -629,6 +648,7 @@ impl Scene {
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
+            cutoff: None,
             transmission: 0.0,
             ext: MatExt {
                 f0: 0.04,
@@ -921,7 +941,19 @@ impl Scene {
         let mut zo = vec![0.0f32; n];
         let mut to = vec![NONE; n];
         let is_blend = |i: usize| self.mats[stris[i].mat as usize].blend;
-        raster(&rtris, &|i| !is_blend(i), ws, hs, &mut zo, &mut to);
+        let any_mask = self.mats.iter().any(|m| m.cutoff.is_some());
+        // MASK: perspective-correct weights from the screen ones (k = 1/w)
+        let keep = |i: usize, b: [f64; 3]| {
+            let (t, r) = (&stris[i], &rtris[i]);
+            if self.mats[t.mat as usize].cutoff.is_none() {
+                return true;
+            }
+            let q = [0, 1, 2].map(|j| b[j] * r.k[j] as f64);
+            let s = (q[0] + q[1] + q[2]).max(1e-30);
+            self.kept(t.mat, &t.v, q.map(|x| (x / s) as f32))
+        };
+        let keep: Option<&KeepFn> = if any_mask { Some(&keep) } else { None };
+        raster(&rtris, &|i| !is_blend(i), keep, ws, hs, &mut zo, &mut to);
         let any_blend = (0..stris.len()).any(is_blend);
         let (mut zt, mut tt) = if any_blend {
             (vec![0.0f32; n], vec![NONE; n])
@@ -929,13 +961,16 @@ impl Scene {
             (Vec::new(), Vec::new())
         };
         if any_blend {
-            raster(&rtris, &is_blend, ws, hs, &mut zt, &mut tt);
+            raster(&rtris, &is_blend, keep, ws, hs, &mut zt, &mut tt);
         }
         lap("visibility");
 
         // --- key-light shadow map, framed on what is visible
         let pen = (0.0025 * diag).max(1e-4); // penumbra radius (m)
-        let shadow = Shadow::build(&self.tris, self.bbox, cam.key, &cam, &zo, ws, hs, pen);
+        let kept = |t: &WTri, w: [f32; 3]| self.kept(t.mat, &t.v, w);
+        let shadow = Shadow::build(
+            &self.tris, self.bbox, cam.key, &cam, &zo, ws, hs, pen, &kept,
+        );
         lap("shadow");
 
         // --- screen ambient occlusion
@@ -1348,9 +1383,13 @@ const BAND_ROWS: usize = 16;
 
 /// Full-frame `w`×`h` z-buffer (max key), in parallel over row bands.
 /// `sel` selects the triangles to draw.
+/// Per-fragment test of [`raster`]: (triangle, screen barycentric weights) -> drawn.
+type KeepFn<'a> = dyn Fn(usize, [f64; 3]) -> bool + Sync + 'a;
+
 fn raster(
     tris: &[RTri],
     sel: &(dyn Fn(usize) -> bool + Sync),
+    keep: Option<&KeepFn>,
     w: usize,
     h: usize,
     zb: &mut [f32],
@@ -1416,7 +1455,7 @@ fn raster(
                         let key =
                             (b0 * t.k[0] as f64 + b1 * t.k[1] as f64 + b2 * t.k[2] as f64) as f32;
                         let k = row + x;
-                        if key > z[k] {
+                        if key > z[k] && keep.is_none_or(|f| f(ti as usize, [b0, b1, b2])) {
                             z[k] = key;
                             id[k] = ti;
                         }
@@ -1587,6 +1626,7 @@ impl Shadow {
         ws: usize,
         hs: usize,
         pen: f32,
+        kept: &(dyn Fn(&WTri, [f32; 3]) -> bool + Sync),
     ) -> Option<Shadow> {
         const RES: f32 = 3072.0;
         let up = if l[1].abs() > 0.95 {
@@ -1649,21 +1689,24 @@ impl Shadow {
             ((v1 - v0) * scale).ceil() as usize + 1,
         );
         let dmin = dmin - 1.0;
-        let rt: Vec<RTri> = tris
+        let (rt, src): (Vec<RTri>, Vec<usize>) = tris
             .par_iter()
-            .filter_map(|t| {
+            .enumerate()
+            .filter_map(|(i, t)| {
                 let s = t.v.map(|v| {
                     [
                         ((dot(v.p, ax) - u0) * scale) as f64,
                         ((v1 - dot(v.p, ay)) * scale) as f64,
                     ]
                 });
-                RTri::new(s, t.v.map(|v| dot(v.p, l) - dmin))
+                RTri::new(s, t.v.map(|v| dot(v.p, l) - dmin)).map(|r| (r, i))
             })
-            .collect();
+            .unzip();
         let mut z = vec![0.0f32; w * h];
         let mut ids = vec![NONE; w * h];
-        raster(&rt, &|_| true, w, h, &mut z, &mut ids);
+        // orthographic: the screen weights are the true ones
+        let keep = |i: usize, b: [f64; 3]| kept(&tris[src[i]], b.map(|x| x as f32));
+        raster(&rt, &|_| true, Some(&keep), w, h, &mut z, &mut ids);
         Some(Shadow {
             l,
             ax,
