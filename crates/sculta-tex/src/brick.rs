@@ -12,6 +12,8 @@ use crate::noise::{self, BrkP};
 #[derive(Clone, Copy, Debug)]
 pub struct Param {
     pub name: &'static str,
+    /// 1 scalar, 2 vec2 (named only; a float sets both components).
+    pub w: u8,
     pub def: f32,
     pub lo: f32,
     pub hi: f32,
@@ -21,6 +23,7 @@ pub struct Param {
 const fn p(name: &'static str, def: f32) -> Param {
     Param {
         name,
+        w: 1,
         def,
         lo: f32::NEG_INFINITY,
         hi: f32::INFINITY,
@@ -30,6 +33,7 @@ const fn p(name: &'static str, def: f32) -> Param {
 const fn r(name: &'static str, def: f32, lo: f32, hi: f32) -> Param {
     Param {
         name,
+        w: 1,
         def,
         lo,
         hi,
@@ -39,10 +43,22 @@ const fn r(name: &'static str, def: f32, lo: f32, hi: f32) -> Param {
 const fn i(name: &'static str, def: f32, lo: f32, hi: f32) -> Param {
     Param {
         name,
+        w: 1,
         def,
         lo,
         hi,
         int: true,
+    }
+}
+
+const fn v2(name: &'static str, def: f32, lo: f32, hi: f32) -> Param {
+    Param {
+        name,
+        w: 2,
+        def,
+        lo,
+        hi,
+        int: false,
     }
 }
 
@@ -77,6 +93,9 @@ pub struct At<'a> {
 /// Compile-time hook of a pattern (error message on failure).
 pub type PrepFn = fn(&mut Prep) -> Result<(), String>;
 
+/// Field value known at compile time from the parameters (None: computed per pixel).
+pub type FoldFn = fn(&str, &[f32]) -> Option<[f32; 3]>;
+
 /// A pattern builtin.
 pub struct Brick {
     pub name: &'static str,
@@ -88,10 +107,16 @@ pub struct Brick {
     pub vec2: bool,
     /// Reserved name (a `def` cannot replace it) or overridable like the shapes.
     pub reserved: bool,
+    /// Takes a `seed` (last parameter) and draws its own seed.
+    pub seeded: bool,
+    /// Fields that are distances in units of p (their scale lets fill()/stroke() anti-alias).
+    pub dist: &'static [&'static str],
     /// The coordinate is fitted to whole periods with `tile` (else used as is: a function of
     /// its value, like `irregular`).
     pub periodic: bool,
     pub prep: Option<PrepFn>,
+    /// Value of a field known at compile time from the parameters (after `prep`), if any.
+    pub fold: Option<FoldFn>,
     pub eval: fn(&At, &[f32], &mut [f32]),
 }
 
@@ -122,7 +147,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: false,
         reserved: true,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: None,
+        fold: None,
         eval: |a, k, o| {
             let v = noise::voronoi(a.x, a.y, a.c.per, a.seed, k[0]);
             o[..6].copy_from_slice(&[v.f1, v.f2, v.edge, v.id, v.cx / a.c.sc[0], v.cy / a.c.sc[1]]);
@@ -135,7 +163,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: true,
         reserved: true,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: Some(bond_prep),
+        fold: None,
         eval: bond,
     },
     Brick {
@@ -145,7 +176,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: true,
         reserved: true,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: Some(bond_prep),
+        fold: None,
         eval: bond,
     },
     Brick {
@@ -174,7 +208,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: true,
         reserved: false,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: None,
+        fold: None,
         eval: |a, k, o| {
             let wp = WoodP {
                 rings: k[0],
@@ -211,6 +248,8 @@ pub const BRICKS: &[Brick] = &[
         vec2: true,
         reserved: false,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: Some(|x| {
             if x.k[0] == 2.0 {
                 x.k[1] = x.k[1].max(3.0); // satin needs at least 3 ends
@@ -232,6 +271,7 @@ pub const BRICKS: &[Brick] = &[
             }
             Ok(())
         }),
+        fold: None,
         eval: |a, k, o| {
             let w = natural::weave(a.x, a.y, a.c.per, a.seed, &weave_p(k));
             o[..5].copy_from_slice(&[w.h, w.warp, w.id, w.fiber, w.gap]);
@@ -244,7 +284,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: false,
         reserved: true,
         periodic: false,
+        seeded: true,
+        dist: &[],
         prep: None,
+        fold: None,
         eval: |a, k, o| o[0] = noise::irregular(a.x, k[0], a.seed),
     },
     Brick {
@@ -254,7 +297,10 @@ pub const BRICKS: &[Brick] = &[
         vec2: true,
         reserved: true,
         periodic: true,
+        seeded: true,
+        dist: &[],
         prep: None,
+        fold: None,
         eval: |a, k, o| {
             let s = noise::scatter(a.x, a.y, a.c.per, a.seed, k[0], k[1]);
             let m = 1.0 - ((s.d - 0.85) / 0.15).clamp(0.0, 1.0);
@@ -267,7 +313,85 @@ pub const BRICKS: &[Brick] = &[
             ]);
         },
     },
+    Brick {
+        name: "grid",
+        params: &[
+            i("nx", 1.0, 1.0, 4096.0),
+            i("ny", 1.0, 1.0, 4096.0),
+            v2("at", 0.0, f32::NEG_INFINITY, f32::INFINITY),
+            v2("size", 1.0, f32::NEG_INFINITY, f32::INFINITY),
+        ],
+        fields: &[
+            ("i", 0, 1),
+            ("j", 1, 1),
+            ("id", 2, 1),
+            ("local", 3, 2),
+            ("line", 5, 1),
+            ("center", 6, 2),
+            ("inside", 8, 1),
+            ("cell", 9, 2),
+        ],
+        vec2: true,
+        reserved: true,
+        periodic: false,
+        seeded: false,
+        dist: &["line"],
+        // k = [nx, ny, at.x, at.y, size.x, size.y]: size becomes the cell size
+        prep: Some(|x| {
+            x.k[4] = (x.k[4] / x.k[0]).abs().max(1e-9);
+            x.k[5] = (x.k[5] / x.k[1]).abs().max(1e-9);
+            // scale of `.local` relative to uv (3rd row, read by text())
+            x.out = *x.l;
+            x.out[2] = [x.l[0][0].abs() / x.k[4], x.l[1][1].abs() / x.k[5]];
+            Ok(())
+        }),
+        fold: Some(|f, k| (f == "cell").then_some([k[4], k[5], 0.0])),
+        eval: grid,
+    },
 ];
+
+/// One rectangle of nx x ny cells: index, local position, distance to the lines; outside, the
+/// distance to the rectangle (the frame keeps its full thickness), `.local` and `.center` far
+/// away so that a text() draws nothing there.
+fn grid(a: &At, k: &[f32], o: &mut [f32]) {
+    let (n, at, cell) = ([k[0], k[1]], [k[2], k[3]], [k[4], k[5]]);
+    let (u, v) = ((a.x - at[0]) / cell[0], (a.y - at[1]) / cell[1]);
+    let (i, j) = (u.floor(), v.floor());
+    if i >= 0.0 && i < n[0] && j >= 0.0 && j < n[1] {
+        let (lx, ly) = (u - i, v - j);
+        let line = (lx.min(1.0 - lx) * cell[0]).min(ly.min(1.0 - ly) * cell[1]);
+        let (cx, cy) = (at[0] + (i + 0.5) * cell[0], at[1] + (j + 0.5) * cell[1]);
+        o[..11].copy_from_slice(&[
+            i,
+            j,
+            j * n[0] + i,
+            lx,
+            ly,
+            line,
+            cx,
+            cy,
+            1.0,
+            cell[0],
+            cell[1],
+        ]);
+    } else {
+        let dx = (-u).max(u - n[0]).max(0.0) * cell[0];
+        let dy = (-v).max(v - n[1]).max(0.0) * cell[1];
+        o[..11].copy_from_slice(&[
+            -1.0,
+            -1.0,
+            -1.0,
+            -9.0,
+            -9.0,
+            dx.hypot(dy),
+            1e9,
+            1e9,
+            0.0,
+            cell[0],
+            cell[1],
+        ]);
+    }
+}
 
 fn gcd(a: u32, b: u32) -> u32 {
     if b == 0 {
@@ -360,9 +484,9 @@ fn bond(a: &At, k: &[f32], o: &mut [f32]) {
     o[..7].copy_from_slice(&[b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row]);
 }
 
-/// Lanes of an evaluated value: wide enough for every record (and the 8 of `grid`).
+/// Lanes of an evaluated value: wide enough for a vec3 and for every record.
 pub const LANES: usize = {
-    let mut w = 8;
+    let mut w = 3;
     let mut i = 0;
     while i < BRICKS.len() {
         let f = BRICKS[i].fields;
@@ -399,8 +523,18 @@ mod tests {
             // a variant documented as "same" as the previous entry lists only its defaults
             let same = line.contains(": same");
             for q in b.params {
-                let d = format!("{}={}", q.name, q.def);
-                assert!(line.contains(&d) || same, "{}: SPEC lacks {d}", b.name);
+                // `name=default`, `name=` for a vec2, or a plain positional `, name,`
+                let d = if q.w == 2 {
+                    format!("{}=", q.name)
+                } else {
+                    format!("{}={}", q.name, q.def)
+                };
+                let positional = line.contains(&format!(", {},", q.name));
+                assert!(
+                    line.contains(&d) || positional || same,
+                    "{}: SPEC lacks {d}",
+                    b.name
+                );
             }
             for f in b.fields.iter().filter(|_| !b.scalar() && !same) {
                 assert!(line.contains(&format!("`.{}`", f.0)), "{}.{}", b.name, f.0);

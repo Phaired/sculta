@@ -25,10 +25,9 @@ pub enum Ty {
     F,
     V2,
     V3,
-    /// Record of a pattern builtin: index into [`BRICKS`].
-    Rec(u8),
-    /// Grid: index into `Cx::grids` (cell size, cell count).
-    Grid(u16),
+    /// Record of a pattern builtin: index into [`BRICKS`], and for an entry with constant
+    /// fields ([`brick::Brick::fold`]) its parameters in `Cx::recs` (else 0).
+    Rec(u8, u16),
 }
 impl Ty {
     pub fn w(self) -> u8 {
@@ -36,8 +35,7 @@ impl Ty {
             Ty::F => 1,
             Ty::V2 => 2,
             Ty::V3 => 3,
-            Ty::Rec(b) => BRICKS[b as usize].width(),
-            Ty::Grid(_) => 8,
+            Ty::Rec(b, _) => BRICKS[b as usize].width(),
         }
     }
     fn name(self) -> &'static str {
@@ -45,8 +43,13 @@ impl Ty {
             Ty::F => "float",
             Ty::V2 => "vec2",
             Ty::V3 => "vec3",
-            Ty::Rec(b) => BRICKS[b as usize].name,
-            Ty::Grid(_) => "grid",
+            Ty::Rec(b, _) => BRICKS[b as usize].name,
+        }
+    }
+    fn rec(self) -> Option<&'static brick::Brick> {
+        match self {
+            Ty::Rec(b, _) => Some(&BRICKS[b as usize]),
+            _ => None,
         }
     }
     fn num(self) -> bool {
@@ -59,26 +62,6 @@ impl Ty {
             _ => Ty::V3,
         }
     }
-}
-
-/// `.inside` (= i >= 0) and `.cell` (constant) are derived at compile time.
-const GRID_FIELDS: &[(&str, u8, u8)] = &[
-    ("i", 0, 1),
-    ("j", 1, 1),
-    ("id", 2, 1),
-    ("local", 3, 2),
-    ("line", 5, 1),
-    ("center", 6, 2),
-    ("inside", 0, 1),
-    ("cell", 0, 2),
-];
-
-/// Grid of `n` cells in the rectangle of origin `at`, cells of size `cell` (units of p).
-#[derive(Clone, Copy, Debug)]
-pub struct GridP {
-    pub at: [f32; 2],
-    pub cell: [f32; 2],
-    pub n: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -151,7 +134,6 @@ pub enum N {
     Noise(Box<Coord>, NK, u32, f32, f32, u32),
     /// Pattern builtin: coordinate, [`BRICKS`] index, parameter values, seed.
     Brick(Box<Coord>, u8, Box<[f32]>, u32),
-    Grid(Box<N>, GridP),
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
     Gauss(u32),
@@ -360,7 +342,8 @@ struct Cx {
     depth: usize,
     /// Expressions compiled so far (budget against exponential def expansion).
     work: u32,
-    grids: Vec<GridP>,
+    /// Parameters of the records with constant fields (see [`Ty::Rec`]).
+    recs: Vec<Vec<f32>>,
     /// Values of [`INPUTS`] (`face`, `aspect`, then the `color` rgb) and whether each one is read.
     env: [f32; 2],
     color: [f32; 3],
@@ -405,7 +388,6 @@ pub const FUNCS: &[&str] = &[
     "text",
     "sum",
     "prod",
-    "grid",
     "atan2",
 ];
 
@@ -622,7 +604,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         unrolled: 0,
         depth: 0,
         work: 0,
-        grids: vec![],
+        recs: vec![],
         env,
         color,
         used: [false; 3],
@@ -821,7 +803,6 @@ fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
         | N::Length(a, _)
         | N::Lum(a)
         | N::Hash(a, ..)
-        | N::Grid(a, _)
         | N::Stripes(a, ..) => each_slot(a, cond, f),
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => {
             each_slot(a, cond, f);
@@ -911,7 +892,6 @@ fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
         | N::Length(a, _)
         | N::Lum(a)
         | N::Hash(a, ..)
-        | N::Grid(a, _)
         | N::Stripes(a, ..) => m(a),
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => m(a) || m(b),
         N::Tri(_, a, ..) => a.iter().any(m),
@@ -1071,21 +1051,20 @@ impl Cx {
             Expr::Field(a, f) => {
                 let (n, t, l) = self.expr(a)?;
                 let fields = match t {
-                    Ty::Rec(b) => Some(BRICKS[b as usize].fields),
-                    Ty::Grid(_) => Some(GRID_FIELDS),
+                    Ty::Rec(b, _) => Some(BRICKS[b as usize].fields),
                     _ => None,
                 };
-                if let Ty::Grid(gi) = t {
-                    let g = self.grids[gi as usize];
-                    if f == "cell" {
+                // fields known from the constant parameters (e.g. `grid(...).cell`)
+                if let (Ty::Rec(b, pi), Some(fold)) = (t, t.rec().and_then(|b| b.fold)) {
+                    let w = BRICKS[b as usize]
+                        .fields
+                        .iter()
+                        .find(|x| x.0 == f)
+                        .map(|x| x.2);
+                    if let (Some(w), Some(v)) = (w, fold(f, &self.recs[pi as usize])) {
                         let mut c = Z;
-                        c[..2].copy_from_slice(&g.cell);
-                        return Ok((N::Const(c), Ty::V2, LZ));
-                    }
-                    if f == "inside" {
-                        let i = N::Swz(Box::new(n), [0, 1, 2], 1);
-                        let ge = N::Bi(F2::Ge, Box::new(i), Box::new(N::Const(Z)), 1, 1, 1);
-                        return self.fold(ge, Ty::F, LZ);
+                        c[..3].copy_from_slice(&v);
+                        return Ok((N::Const(c), Ty::from_w(w), LZ));
                     }
                 }
                 if let Some(fs) = fields {
@@ -1101,9 +1080,9 @@ impl Cx {
                     let nt = Ty::from_w(w);
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
-                        (Ty::Rec(_) | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        (Ty::Rec(..), "local") => [[0.0; 2], [0.0; 2], l[2]],
                         // distance in units of p: its scale, for fill()/stroke()
-                        (Ty::Grid(_), "line") => {
+                        (Ty::Rec(b, _), f) if BRICKS[b as usize].dist.contains(&f) => {
                             lin_sc([l[0][0].hypot(l[0][1]).max(l[1][0].hypot(l[1][1])), 0.0])
                         }
                         _ => LZ,
@@ -1226,9 +1205,9 @@ impl Cx {
     }
 
     /// Coordinate of a lattice function. With `tile`, each component is rescaled so that one
-    /// image period holds a whole number (at least `min_per`) of lattice periods, whichever uv
+    /// image period holds a whole number (at least `fit`; None: as is) of lattice periods, whichever uv
     /// axis it follows (swapped, mirrored or mixed in a rational ratio such as 45°).
-    fn coord(&self, p: N, t: Ty, l: &Lin, fname: &str, min_per: i32) -> Result<Coord, Error> {
+    fn coord(&self, p: N, t: Ty, l: &Lin, fname: &str, fit: Option<i32>) -> Result<Coord, Error> {
         if !matches!(t, Ty::F | Ty::V2) {
             return self.e(format!(
                 "{fname} expects a float or vec2 coordinate, got {}",
@@ -1237,7 +1216,7 @@ impl Cx {
         }
         let mut sc = [1.0; 2];
         let mut per = [0; 2];
-        if self.tile {
+        if let (true, Some(min_per)) = (self.tile, fit) {
             for i in 0..t.w() as usize {
                 match tile_fit(l[i], min_per) {
                     Ok(Some((s, n))) => (sc[i], per[i]) = (s, n),
@@ -1580,7 +1559,7 @@ impl Cx {
                 };
                 let (p, t, l) = self.expr(&pos[0])?;
                 // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
-                let c = self.coord(p, t, &l, name, 2)?;
+                let c = self.coord(p, t, &l, name, Some(2))?;
                 let s = self.next_seed(pr[3] as u32);
                 Ok((
                     N::Noise(
@@ -1608,7 +1587,7 @@ impl Cx {
                 if t != Ty::V2 {
                     return self.e(format!("warp expects a vec2 coordinate, got {}", t.name()));
                 }
-                let c = self.coord(p, t, &l, name, 2)?;
+                let c = self.coord(p, t, &l, name, Some(2))?;
                 let s = self.next_seed(pr[3] as u32);
                 // integer freq to stay periodic
                 let fq = if self.tile {
@@ -1619,50 +1598,6 @@ impl Cx {
                 Ok((
                     N::Warp(Box::new(c), pr[0], (pr[1] as u32).clamp(1, 8), fq, s),
                     Ty::V2,
-                    l,
-                ))
-            }
-            "grid" => {
-                self.argc(name, pos, 1, 3)?;
-                let mut consts = vec![];
-                let (mut at, mut size) = ([0.0f32; 2], [1.0f32; 2]);
-                for (n, e) in named {
-                    if !matches!(n.as_str(), "at" | "size") {
-                        consts.push((n.clone(), e.clone()));
-                        continue;
-                    }
-                    let (a, t, _) = self.num(e, name)?;
-                    let v = match (konst(&a), t) {
-                        (Some(k), Ty::V2) => [k[0], k[1]],
-                        (Some(k), Ty::F) if n == "size" => [k[0], k[0]],
-                        _ => return self.e(format!("grid: '{n}' must be a constant vec2")),
-                    };
-                    if n == "at" {
-                        at = v
-                    } else {
-                        size = v
-                    }
-                }
-                let pr = self.params(name, pos, 1, &consts, &[("nx", 1.0), ("ny", 1.0)])?;
-                let (p, t, mut l) = self.expr(&pos[0])?;
-                if t != Ty::V2 {
-                    return self.e(format!("grid expects a vec2 coordinate, got {}", t.name()));
-                }
-                let n = [
-                    pr[0].round().clamp(1.0, 4096.0),
-                    pr[1].round().clamp(1.0, 4096.0),
-                ];
-                let cell = [
-                    (size[0] / n[0]).abs().max(1e-9),
-                    (size[1] / n[1]).abs().max(1e-9),
-                ];
-                let g = GridP { at, cell, n };
-                self.grids.push(g);
-                // scale of `.local` relative to uv (3rd row, read by text())
-                l[2] = [l[0][0].abs() / cell[0], l[1][1].abs() / cell[1]];
-                Ok((
-                    N::Grid(Box::new(p), g),
-                    Ty::Grid(self.grids.len() as u16 - 1),
                     l,
                 ))
             }
@@ -2570,11 +2505,48 @@ impl Cx {
     fn brick(&mut self, id: u8, pos: &[Expr], named: &[(String, Expr)]) -> R {
         let b = &BRICKS[id as usize];
         let name = b.name;
-        let mut spec: Vec<(&str, f32)> = b.params.iter().map(|q| (q.name, q.def)).collect();
-        spec.push(("seed", 0.0));
+        // vec2 parameters are named only and evaluated first; the scalar ones (then `seed`)
+        // may also be positional
+        let mut vecs: Vec<[f32; 2]> = vec![];
+        for q in b.params.iter().filter(|q| q.w == 2) {
+            let mut v = [q.def; 2];
+            if let Some((_, e)) = named.iter().find(|(n, _)| n == q.name) {
+                let (a, t, _) = self.num(e, name)?;
+                v = match (konst(&a), t) {
+                    (Some(k), Ty::V2) if k[..2].iter().all(|x| x.is_finite()) => [k[0], k[1]],
+                    (Some(k), Ty::F) if k[0].is_finite() => [k[0], k[0]],
+                    _ => return self.e(format!("{name}: '{}' must be a constant vec2", q.name)),
+                };
+            }
+            vecs.push(v.map(|x| q.apply(x)));
+        }
+        let consts: Vec<(String, Expr)> = named
+            .iter()
+            .filter(|(n, _)| !b.params.iter().any(|q| q.w == 2 && q.name == n))
+            .cloned()
+            .collect();
+        let mut spec: Vec<(&str, f32)> = b
+            .params
+            .iter()
+            .filter(|q| q.w == 1)
+            .map(|q| (q.name, q.def))
+            .collect();
+        if b.seeded {
+            spec.push(("seed", 0.0));
+        }
         self.argc(name, pos, 1, 1 + spec.len())?;
-        let pr = self.params(name, pos, 1, named, &spec)?;
-        let mut k: Vec<f32> = b.params.iter().zip(&pr).map(|(q, &v)| q.apply(v)).collect();
+        let pr = self.params(name, pos, 1, &consts, &spec)?;
+        let (mut si, mut vi) = (0, 0);
+        let mut k: Vec<f32> = vec![];
+        for q in b.params {
+            if q.w == 2 {
+                k.extend_from_slice(&vecs[vi]);
+                vi += 1;
+            } else {
+                k.push(q.apply(pr[si]));
+                si += 1;
+            }
+        }
         let (p, t, l) = self.expr(&pos[0])?;
         if b.vec2 && t != Ty::V2 {
             return self.e(format!(
@@ -2582,10 +2554,7 @@ impl Cx {
                 t.name()
             ));
         }
-        let mut c = self.coord(p, t, &l, name, 1)?;
-        if !b.periodic {
-            (c.sc, c.per) = ([1.0; 2], [0; 2]);
-        }
+        let mut c = self.coord(p, t, &l, name, b.periodic.then_some(1))?;
         let mut out = [[0.0; 2]; 3];
         if let Some(f) = b.prep {
             let mut x = Prep {
@@ -2600,8 +2569,21 @@ impl Cx {
             }
             out = x.out;
         }
-        let s = self.next_seed(*pr.last().unwrap() as u32);
-        let ty = if b.scalar() { Ty::F } else { Ty::Rec(id) };
+        let s = if b.seeded {
+            self.next_seed(*pr.last().unwrap() as u32)
+        } else {
+            0
+        };
+        let pi = if b.fold.is_some() {
+            self.recs.push(k.clone());
+            match u16::try_from(self.recs.len() - 1) {
+                Ok(i) => i,
+                Err(_) => return self.e("too many pattern calls"),
+            }
+        } else {
+            0
+        };
+        let ty = if b.scalar() { Ty::F } else { Ty::Rec(id, pi) };
         Ok((N::Brick(Box::new(c), id, k.into(), s), ty, out))
     }
 }
@@ -2624,7 +2606,6 @@ fn pure_const(n: &N) -> bool {
         | N::Length(a, _)
         | N::Lum(a)
         | N::Hash(a, ..)
-        | N::Grid(a, _)
         | N::Stripes(a, ..) => pure_const(a),
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => pure_const(a) && pure_const(b),
         N::Tri(_, a, ..) => a.iter().all(pure_const),
@@ -2999,26 +2980,6 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             };
             (BRICKS[*b as usize].eval)(&at, k, &mut o);
             o
-        }
-        N::Grid(p, g) => {
-            let p = ev_t::<T>(p, x);
-            let (u, v) = ((p[0] - g.at[0]) / g.cell[0], (p[1] - g.at[1]) / g.cell[1]);
-            let (i, j) = (u.floor(), v.floor());
-            if i >= 0.0 && i < g.n[0] && j >= 0.0 && j < g.n[1] {
-                let (lx, ly) = (u - i, v - j);
-                let line = (lx.min(1.0 - lx) * g.cell[0]).min(ly.min(1.0 - ly) * g.cell[1]);
-                let (cx, cy) = (
-                    g.at[0] + (i + 0.5) * g.cell[0],
-                    g.at[1] + (j + 0.5) * g.cell[1],
-                );
-                [i, j, j * g.n[0] + i, lx, ly, line, cx, cy]
-            } else {
-                // outside: distance to the rectangle (the frame keeps its full thickness),
-                // `.local` and `.center` far away so that a text() draws nothing there
-                let dx = (-u).max(u - g.n[0]).max(0.0) * g.cell[0];
-                let dy = (-v).max(v - g.n[1]).max(0.0) * g.cell[1];
-                [-1.0, -1.0, -1.0, -9.0, -9.0, dx.hypot(dy), 1e9, 1e9]
-            }
         }
         N::Warp(c, amount, oct, fq, s) => {
             let p = ev_t::<T>(&c.p, x);
