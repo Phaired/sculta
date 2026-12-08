@@ -140,13 +140,13 @@ pub const BRICKS: &[Brick] = &[
     Brick {
         name: "wood",
         params: &[
-            r("rings", 12.0, 0.1, f32::INFINITY),
+            r("rings", 12.0, 0.1, 4096.0),
             i("cut", 0.0, 0.0, 2.0),
-            r("depth", 0.6, 0.0, f32::INFINITY),
-            p("taper", 0.3),
-            r("irr", 0.5, 0.0, f32::INFINITY),
-            r("pores", 0.0, 0.0, f32::INFINITY),
-            r("rays", 0.0, 0.0, f32::INFINITY),
+            r("depth", 0.6, 0.0, 1e3),
+            r("taper", 0.3, -64.0, 64.0),
+            r("irr", 0.5, 0.0, 16.0),
+            r("pores", 0.0, 0.0, 1e4),
+            r("rays", 0.0, 0.0, 1e4),
             r("knots", 0.0, 0.0, 1.0),
         ],
         fields: &[
@@ -180,10 +180,10 @@ pub const BRICKS: &[Brick] = &[
         name: "weave",
         params: &[
             i("pat", 0.0, 0.0, 2.0),
-            i("a", 2.0, 1.0, f32::INFINITY),
-            i("b", 1.0, 1.0, f32::INFINITY),
+            i("a", 2.0, 1.0, 64.0),
+            i("b", 1.0, 1.0, 64.0),
             r("w", 0.9, 0.05, 1.0),
-            r("irr", 0.3, 0.0, f32::INFINITY),
+            r("irr", 0.3, 0.0, 16.0),
         ],
         fields: &[
             ("h", 0, 1),
@@ -197,6 +197,12 @@ pub const BRICKS: &[Brick] = &[
         prep: Some(|x| {
             if x.k[0] == 2.0 {
                 x.k[1] = x.k[1].max(3.0); // satin needs at least 3 ends
+                let (a, b) = (x.k[1] as u32, x.k[2] as u32);
+                if gcd(a, b) != 1 {
+                    return Err(format!(
+                        "weave: satin needs a step b coprime with a (a={a}, b={b}), else rows lose their warp float"
+                    ));
+                }
             }
             if x.tile {
                 let rep = natural::weave_repeat(&weave_p(x.k));
@@ -215,6 +221,14 @@ pub const BRICKS: &[Brick] = &[
         },
     },
 ];
+
+fn gcd(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
 
 fn weave_p(k: &[f32]) -> WeaveP {
     WeaveP {

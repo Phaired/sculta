@@ -1228,10 +1228,11 @@ impl Cx {
         let mut set = |cx: &mut Cx, i: usize, e: &Expr| -> Result<(), Error> {
             let (n, t, _) = cx.expr(e)?;
             match (konst(&n), t) {
-                (Some(k), Ty::F) => {
+                (Some(k), Ty::F) if k[0].is_finite() => {
                     out[i] = k[0];
                     Ok(())
                 }
+                (Some(_), Ty::F) => cx.e(format!("{fname}: '{}' is not finite", spec[i].0)),
                 _ => cx.e(format!(
                     "{fname}: '{}' must be a constant (number, rand(), pick())",
                     spec[i].0
@@ -3616,6 +3617,21 @@ mod tests {
     }
     fn fails(src: &str) -> String {
         build(src, 1).err().expect(src).to_string()
+    }
+
+    #[test]
+    fn pattern_params_are_checked_and_bounded() {
+        assert!(fails("w = wood(uv, rings=pow(10, 40))\nbase = rgb(w.ring)").contains("not finite"));
+        assert!(fails("w = weave(uv*8, pat=2, a=4, b=2)\nbase = rgb(w.h)").contains("coprime"));
+        assert!(fails("w = wood(uv, bogus=1)\nbase = rgb(w.ring)").contains("valid: rings"));
+        // huge values are clamped: no overflow in the weave repeat, rings stay visible
+        build(
+            "w = weave(uv*8, pat=1, a=2000000000, b=2000000000)\nbase = rgb(w.h)",
+            1,
+        )
+        .unwrap();
+        let img = gray("w = wood(uv, rings=99999999)\nbase = rgb(w.ring)", 16);
+        assert!(img.base.iter().any(|v| v[0] > 0.2), "rings vanished");
     }
     /// Bounding box of the ink (> 0.5) in uv: [x0, y0, x1, y1].
     fn ink_box(img: &crate::output::Images) -> [f32; 4] {
