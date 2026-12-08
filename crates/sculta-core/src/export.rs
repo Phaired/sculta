@@ -234,6 +234,25 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
             }
         }
     }
+    // Texture UVs: metric per face, turned along the grain, then continued across smooth strips.
+    let face_gid: Vec<usize> = mesh.faces.iter().map(|f| if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 }).collect();
+    let mut all_tex_uvs: Vec<Option<Vec<[f32; 2]>>> = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(fi, f)| {
+            let gid = face_gid[fi];
+            let mut uv = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale))?;
+            let ext = inst_box.get(&f.inst).map_or(Vec3::ZERO, |b| b.1 - b.0);
+            if let Some(g) = crate::texuv::grain_dir(group_grain[gid], ext) {
+                crate::texuv::orient_uvs(mesh, fi, g, &mut uv);
+            }
+            Some(uv)
+        })
+        .collect();
+    if group_tex.contains(&true) {
+        crate::texuv::unfold_smooth(mesh, &mut all_tex_uvs, &face_gid);
+    }
     let corner_normals = mesh.compute_corner_normals();
 
     type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u32);
@@ -265,13 +284,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
         let raw_n = mesh.face_normal(fi);
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
-        let mut tex_uvs = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale));
-        if let Some(uv) = tex_uvs.as_mut() {
-            let ext = inst_box.get(&f.inst).map_or(Vec3::ZERO, |b| b.1 - b.0);
-            if let Some(g) = crate::texuv::grain_dir(group_grain[gid], ext) {
-                crate::texuv::orient_uvs(mesh, fi, g, uv);
-            }
-        }
+        let tex_uvs = all_tex_uvs[fi].take();
         let inst_key = match (tex_uvs.is_some(), copy) {
             (false, _) => 0,
             (true, None) => f.inst,

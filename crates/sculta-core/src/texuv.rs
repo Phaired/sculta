@@ -254,3 +254,88 @@ pub fn orient_uvs(mesh: &PolyMesh, face_idx: usize, g: Vec3, uv: &mut [[f32; 2]]
         }
     }
 }
+
+/// Smooth strips (pleats, waves, faceted curves of planar faces): moves each face's UVs
+/// rigidly so that they continue its neighbour's across their shared edge, instead of
+/// restarting on every facet. Joins two faces only when they share an edge, a material group
+/// and an instance, bend by less than ~40°, and need less than ~15° of turn (frames stay
+/// upright); faces on revolution surfaces or with explicit UVs keep theirs. Starts from the
+/// largest face of each strip.
+pub fn unfold_smooth(mesh: &PolyMesh, uvs: &mut [Option<Vec<[f32; 2]>>], group: &[usize]) {
+    use std::collections::HashMap;
+    const MIN_COS_BEND: f64 = 0.766; // 40°
+    const MAX_TURN: f32 = 0.26; // 15°
+    let free = |fi: usize| {
+        let f = &mesh.faces[fi];
+        uvs[fi].is_some()
+            && f.uvs.len() != f.verts.len()
+            && f.surface.and_then(|s| mesh.surfaces.get(s.id as usize)).is_none_or(|s| matches!(s, AnalyticSurface::Plane { .. }))
+    };
+    let q = |p: Vec3| [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64, (p.z * 1e6).round() as i64];
+    type EdgeKey = ([i64; 3], [i64; 3]);
+    let mut edges: HashMap<EdgeKey, Vec<(usize, usize)>> = HashMap::new();
+    let cand: Vec<usize> = (0..mesh.faces.len()).filter(|&fi| free(fi)).collect();
+    if cand.len() < 2 {
+        return;
+    }
+    for &fi in &cand {
+        let n = mesh.faces[fi].verts.len();
+        for c in 0..n {
+            let (a, b) = (q(mesh.verts[mesh.faces[fi].verts[c]]), q(mesh.verts[mesh.faces[fi].verts[(c + 1) % n]]));
+            edges.entry(if a < b { (a, b) } else { (b, a) }).or_default().push((fi, c));
+        }
+    }
+    let mut order = cand;
+    order.sort_by(|&a, &b| mesh.face_area(b).total_cmp(&mesh.face_area(a)));
+    let mut done = vec![false; mesh.faces.len()];
+    let normal: Vec<Vec3> = (0..mesh.faces.len()).map(|fi| if free(fi) { mesh.face_normal(fi) } else { Vec3::ZERO }).collect();
+    for root in order {
+        if done[root] {
+            continue;
+        }
+        done[root] = true;
+        let mut stack = vec![root];
+        while let Some(p) = stack.pop() {
+            let pf = &mesh.faces[p];
+            let n = pf.verts.len();
+            for c in 0..n {
+                let (ka, kb) = (q(mesh.verts[pf.verts[c]]), q(mesh.verts[pf.verts[(c + 1) % n]]));
+                let key = if ka < kb { (ka, kb) } else { (kb, ka) };
+                let Some(list) = edges.get(&key) else { continue };
+                if list.len() != 2 {
+                    continue; // border or non-manifold edge
+                }
+                for &(ch, cc) in list {
+                    let cf = &mesh.faces[ch];
+                    if done[ch] || group[ch] != group[p] || cf.inst != pf.inst || normal[ch].dot(normal[p]) < MIN_COS_BEND {
+                        continue;
+                    }
+                    let m = cf.verts.len();
+                    // parent corners c, c+1 sit on the child's corners cc+1, cc (opposite winding)
+                    let (Some(pu), Some(u)) = (uvs[p].as_ref(), uvs[ch].as_ref()) else { continue };
+                    let (pa, pb) = (pu[c], pu[(c + 1) % n]);
+                    let (ca, cb) = {
+                        if q(mesh.verts[cf.verts[cc]]) == ka { (u[cc], u[(cc + 1) % m]) } else { (u[(cc + 1) % m], u[cc]) }
+                    };
+                    let (dp, dc) = ([pb[0] - pa[0], pb[1] - pa[1]], [cb[0] - ca[0], cb[1] - ca[1]]);
+                    let (lp, lc) = (dp[0].hypot(dp[1]), dc[0].hypot(dc[1]));
+                    if lp < 1e-9 || (lp - lc).abs() > 0.01 * lp {
+                        continue;
+                    }
+                    let mut t = dp[1].atan2(dp[0]) - dc[1].atan2(dc[0]);
+                    t = (t + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+                    if t.abs() > MAX_TURN {
+                        continue;
+                    }
+                    let (s, co) = t.sin_cos();
+                    for uv in uvs[ch].iter_mut().flatten() {
+                        let (x, y) = (uv[0] - ca[0], uv[1] - ca[1]);
+                        *uv = [pa[0] + co * x - s * y, pa[1] + s * x + co * y];
+                    }
+                    done[ch] = true;
+                    stack.push(ch);
+                }
+            }
+        }
+    }
+}

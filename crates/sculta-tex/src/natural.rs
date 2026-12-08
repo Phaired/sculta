@@ -80,16 +80,15 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
         u01(hash_u32(hb ^ 0xB0A7)),
     );
     let s2 = hash_u32(hb ^ 0x2C1B);
-    // slow drift of the cut along the board (periodic in x), and ring wobble
-    let (dpx, dsx) = per_scale(per[0], 0.25);
-    let drift = noise::fbm(x * dsx, u3 * 64.0, [dpx, 0], s2, 3, 0.5, 2.0) - 0.5;
+    // slow drift of the cut along the board (periodic in x) and ring wobble
+    let (dpx, dsx) = per_scale(per[0], 0.15);
+    let drift = noise::fbm(x * dsx, u3 * 64.0, [dpx, 0], s2, 2, 0.35, 2.0) - 0.5;
     let (wpx, wsx) = per_scale(per[0], 0.6);
     let wob = noise::fbm(x * wsx, fy * 2.0 + u2 * 50.0, [wpx, 0], s2 ^ 7, 4, 0.5, 2.0) - 0.5;
     let r = match p.cut {
         0 => {
-            let y0 = 0.2 + 0.6 * u1;
-            let d = (p.depth * (0.7 + 0.6 * u2) + 2.0 * p.taper * drift).abs();
-            (fy - y0).hypot(d)
+            let y0 = 0.2 + 0.6 * u1 + 0.6 * drift;
+            (fy - y0).hypot(p.depth * (0.7 + 0.6 * u2))
         }
         1 => fy + 3.0 * u1 + p.taper * drift,
         _ => {
@@ -100,6 +99,15 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
     let mut t = r * n;
     // ring widths vary year to year
     t += p.irr * 0.8 * (noise::value(t * 0.45, u3 * 97.0, [0, 0], s2 ^ 3) - 0.5);
+    if p.cut == 0 {
+        // the log tapers: along x the face cuts ever younger rings, which cross the pith line
+        // in nested pointed arches (cathedrals). A whole number of rings per period keeps the
+        // ring phase continuous where the ramp wraps; the arches point either way per board.
+        let k = (p.taper * n).round();
+        let ramp = x * dsx + 0.6 * drift + u3;
+        let dir = if u1 < 0.5 { 1.0 } else { -1.0 };
+        t += k * dir * (ramp - ramp.floor());
+    }
     let ring = t - t.floor();
     let early = 1.0 - smooth(0.12, 0.38, ring);
     let pore = if p.pores > 0.0 {
@@ -347,6 +355,25 @@ mod tests {
             }
         }
         assert!(early.0 / early.1 as f32 > 2.0 * late.0 / late.1 as f32);
+    }
+
+    #[test]
+    fn wood_cathedrals_keep_rings_continuous() {
+        // the taper ramp wraps by whole rings: along a board the ring phase never jumps
+        let p = WoodP { taper: 0.5, ..WP };
+        for y in [0.3, 0.5, 1.7] {
+            let mut prev = wood(0.0, y, [4, 2], 4, &p).ring;
+            for k in 1..4000 {
+                let r = wood(k as f32 * 0.001, y, [4, 2], 4, &p).ring;
+                let d = (r - prev).abs();
+                assert!(
+                    d.min(1.0 - d) < 0.25,
+                    "jump {prev} -> {r} at x {}",
+                    k as f32 * 0.001
+                );
+                prev = r;
+            }
+        }
     }
 
     #[test]

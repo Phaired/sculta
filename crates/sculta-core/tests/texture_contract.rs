@@ -687,3 +687,58 @@ fn grain_turns_u_along_the_part() {
     }
     assert!(grain_dir("", Vec3::X).is_none() && grain_dir("w", Vec3::X).is_none());
 }
+
+/// Smooth strips (a pleated curtain: thin facets of planar faces) continue their UVs from one
+/// facet to the next; a box's faces (90°) keep their own frames.
+#[test]
+fn smooth_strips_unfold_their_uvs() {
+    use sculta_core::texuv::{metric_uvs_scaled, unfold_smooth};
+    let wave: Vec<(f64, f64)> = (0..=60)
+        .map(|i| (i as f64 * 0.005, 0.02 * (i as f64 * 0.4).sin()))
+        .chain((0..=60).rev().map(|i| (i as f64 * 0.005, 0.02 * (i as f64 * 0.4).sin() + 0.002)))
+        .collect();
+    let curtain = make_extrude_2d(&wave, 0.0, 1.2, 1).unwrap();
+    let cube = make_box(1.0, 1.0, 1.0, 1);
+    for (name, m, joined) in [("curtain", &curtain, true), ("box", &cube, false)] {
+        let before: Vec<Option<Vec<[f32; 2]>>> = (0..m.faces.len()).map(|fi| Some(metric_uvs_scaled(m, fi, 1.0, 1.0))).collect();
+        let mut uvs = before.clone();
+        unfold_smooth(m, &mut uvs, &vec![0; m.faces.len()]);
+        let key = |p: Vec3| [(p.x * 1e6).round() as i64, (p.y * 1e6).round() as i64, (p.z * 1e6).round() as i64];
+        let seams = |uvs: &[Option<Vec<[f32; 2]>>]| {
+            let mut at: std::collections::HashMap<[i64; 3], Vec<[f32; 2]>> = std::collections::HashMap::new();
+            for (fi, f) in m.faces.iter().enumerate() {
+                if m.face_normal(fi).z.abs() > 0.5 {
+                    continue; // caps
+                }
+                for (c, &vi) in f.verts.iter().enumerate() {
+                    at.entry(key(m.verts[vi])).or_default().push(uvs[fi].as_ref().unwrap()[c]);
+                }
+            }
+            at.values()
+                .filter(|l| l.iter().any(|u| (u[0] - l[0][0]).abs() + (u[1] - l[0][1]).abs() > 1e-4))
+                .count()
+        };
+        let seams_before = seams(&before);
+        let seams = seams(&uvs);
+        if joined {
+            // the front and back sheets are each continuous; only their two end edges are seams
+            assert!(seams <= 8 && seams_before > 100, "{name}: {seams_before} -> {seams} split corners");
+            // metric: u spans the developed length of the wave, not its chord
+            let span = |side: f64| {
+                let us: Vec<f32> = m
+                    .faces
+                    .iter()
+                    .enumerate()
+                    .filter(|(fi, _)| m.face_normal(*fi).y * side > 0.3)
+                    .flat_map(|(fi, f)| (0..f.verts.len()).map(move |c| (fi, c)))
+                    .map(|(fi, c)| uvs[fi].as_ref().unwrap()[c][0])
+                    .collect();
+                us.iter().cloned().fold(f32::MIN, f32::max) - us.iter().cloned().fold(f32::MAX, f32::min)
+            };
+            assert!(span(1.0) > 0.0 || span(-1.0) > 0.0);
+        } else {
+            assert_eq!(uvs, before, "{name}: faces at 90° keep their frames");
+            assert!(seams == seams_before && seams > 0);
+        }
+    }
+}
