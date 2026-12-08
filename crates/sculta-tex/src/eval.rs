@@ -164,6 +164,43 @@ pub enum N {
     /// sel(i, a0..an): index, choices (node, width), result width.
     Sel(Box<N>, Vec<(N, u8)>, u8),
     Text(Box<TextN>),
+    /// Shape distance, coordinate transform or edge mask (see [`SdN`]).
+    Sd(Box<SdN>),
+}
+
+/// Vector-drawing function: signed distance (`circle` … `poly`), coordinate transform
+/// (`rot`, `radial`), combination (`smin`) or mask of a distance (`fill` … `glow`).
+#[derive(Debug)]
+pub enum Sd {
+    Circle,
+    Rect,
+    Seg,
+    Bez,
+    /// Points, inner radius / outer radius.
+    Star(f32, f32),
+    /// Constant vertices (3..=64).
+    Poly(Box<[[f32; 2]]>),
+    /// Smoothing width k.
+    Smin(f32),
+    Rot,
+    /// Number of sectors.
+    Radial(f32),
+    Fill,
+    Stroke,
+    Bevel,
+    Glow,
+}
+
+#[derive(Debug)]
+pub struct SdN {
+    pub f: Sd,
+    /// Arguments in the order of the signature (at most 4), and their widths.
+    pub a: Box<[N]>,
+    pub w: [u8; 4],
+    /// `fill`/`stroke`: explicit edge softness (half-width of the ramp, units of d), else
+    /// `AUTO_SOFT * px / res` with `px` = units of d per uv unit (about one pixel).
+    pub soft: Option<f32>,
+    pub px: f32,
 }
 
 /// Text: fixed string (glyphs already placed, width), integer evaluated per pixel, or
@@ -374,6 +411,63 @@ pub const FUNCS: &[&str] = &[
     "grid",
     "atan2",
 ];
+
+/// Vector-drawing functions. Not reserved: a `def` of the same name (written before they
+/// existed) replaces the built-in, and variables may use the names.
+pub const SHAPES: &[&str] = &[
+    "circle", "rect", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill", "stroke",
+    "bevel", "glow",
+];
+
+/// Most vertices of a `poly`.
+const MAX_POLY: usize = 64;
+
+/// Indicative scale of a float (units of the value per uv unit, 0 = unknown): row 2 when set
+/// (distances, see [`Cx::shape`]), else the norm of its known derivative.
+fn sc1(l: &Lin) -> f32 {
+    if l[2][0] != 0.0 {
+        l[2][0].abs()
+    } else {
+        l[0][0].hypot(l[0][1])
+    }
+}
+
+/// Indicative scale of each component of a vec2 (units per uv unit, 0 = unknown): norm of its
+/// known derivative, else row 2 (`.local`, `rot`, `radial`, `abs`…).
+fn sc2(l: &Lin) -> [f32; 2] {
+    let f = |i: usize| {
+        let r = l[i][0].hypot(l[i][1]);
+        if r > 0.0 {
+            r
+        } else {
+            l[2][i].abs()
+        }
+    };
+    [f(0), f(1)]
+}
+
+/// Scale of a value of width `w` (≤ 2) per component, as stored in row 2.
+fn sc_row(l: &Lin, w: u8) -> [f32; 2] {
+    match w {
+        1 => [sc1(l), 0.0],
+        2 => sc2(l),
+        _ => [0.0; 2],
+    }
+}
+
+/// Lin of a value known only by its scale (row 2).
+fn lin_sc(s: [f32; 2]) -> Lin {
+    [[0.0; 2], [0.0; 2], s]
+}
+
+/// Keeps only the scale (row 2) of a float or vec2 result whose derivative is unknown.
+fn keep_sc(l: Lin, t: Ty) -> Lin {
+    if t.w() <= 2 {
+        lin_sc(l[2])
+    } else {
+        LZ
+    }
+}
 
 fn lev(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
@@ -692,6 +786,12 @@ fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
                 each_slot(&x.0, cond, f);
             }
         }
+        // every argument is read at every sample (no branch)
+        N::Sd(s) => {
+            for x in s.a.iter() {
+                each_slot(x, cond, f);
+            }
+        }
         N::Text(t) => {
             match &t.src {
                 TextSrc::Fixed(..) => {}
@@ -766,6 +866,7 @@ fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => m(a) || m(b),
         N::Tri(_, a, ..) => a.iter().any(m),
         N::Gather(v) => v.iter().any(|x| m(&x.0)),
+        N::Sd(s) => s.a.iter().any(m),
     }
 }
 
@@ -888,7 +989,7 @@ impl Cx {
                     None => {
                         let mut names: Vec<&str> = self.vars.keys().map(|s| s.as_str()).collect();
                         names.extend(["uv", "pos"]);
-                        let hint = if FUNCS.contains(&n.as_str()) {
+                        let hint = if FUNCS.contains(&n.as_str()) || SHAPES.contains(&n.as_str()) {
                             format!(" ({n} is a function: write {n}(...))")
                         } else {
                             suggest(n, names.into_iter())
@@ -903,6 +1004,10 @@ impl Cx {
                 let mut nl = LZ;
                 for i in 0..3 {
                     nl[i] = [-l[i][0], -l[i][1]];
+                }
+                if w <= 2 {
+                    // row 2 holds a scale (see `sc1`), not a derivative
+                    nl[2] = [l[2][0].abs(), l[2][1].abs()];
                 }
                 self.fold(N::Un(F1::Neg, Box::new(a), w), t, nl)
             }
@@ -957,6 +1062,10 @@ impl Cx {
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Brk | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        // distance in units of p: its scale, for fill()/stroke()
+                        (Ty::Grid(_), "line") => {
+                            lin_sc([l[0][0].hypot(l[0][1]).max(l[1][0].hypot(l[1][1])), 0.0])
+                        }
                         _ => LZ,
                     };
                     return self.fold(N::Swz(Box::new(n), idx, w), nt, lin);
@@ -983,6 +1092,13 @@ impl Cx {
                     nl[i] = row(&l, w, k as usize);
                 }
                 let nw = f.len() as u8;
+                if nw <= 2 && w <= 2 {
+                    let sc = sc_row(&l, w);
+                    nl[2] = [
+                        sc[idx[0] as usize],
+                        if nw == 2 { sc[idx[1] as usize] } else { 0.0 },
+                    ];
+                }
                 self.fold(N::Swz(Box::new(n), idx, nw), Ty::from_w(nw), nl)
             }
             Expr::Call(name, pos, named) => self.call(name, pos, named),
@@ -1020,6 +1136,26 @@ impl Cx {
                 _ => [0.0; 2],
             };
         }
+        if w == 1 {
+            // scale of a distance (see `sc1`): follows + - min max, and * / by a constant
+            let (sa, sb) = (sc1(&la), sc1(&lb));
+            let k = |c: &Option<V>| c.map(|k| k[0].abs());
+            nl[2][0] = match f {
+                F2::Add | F2::Sub | F2::Min | F2::Max => sa.max(sb),
+                F2::Mul => match (k(&ka), k(&kb)) {
+                    (_, Some(y)) => sa * y,
+                    (Some(x), _) => sb * x,
+                    _ => 0.0,
+                },
+                F2::Div => match k(&kb) {
+                    Some(y) if y > 0.0 => sa / y,
+                    _ => 0.0,
+                },
+                // repeated coordinate (cells): same scale
+                F2::Mod if kb.is_some() => sa,
+                _ => 0.0,
+            };
+        }
         if w == 2 {
             // indicative scale (see `.local`): follows + - and * / by a constant
             let (ha, hb) = (
@@ -1029,7 +1165,7 @@ impl Cx {
             let k =
                 |c: &Option<V>, wc: u8, i: usize| c.map(|k| k[if wc == 1 { 0 } else { i }].abs());
             nl[2] = match f {
-                F2::Add | F2::Sub => [ha[0].max(hb[0]), ha[1].max(hb[1])],
+                F2::Add | F2::Sub | F2::Min | F2::Max => [ha[0].max(hb[0]), ha[1].max(hb[1])],
                 F2::Mul => match (k(&kb, wb, 0), k(&kb, wb, 1), k(&ka, wa, 0), k(&ka, wa, 1)) {
                     (Some(x), Some(y), ..) => [ha[0] * x, ha[1] * y],
                     (_, _, Some(x), Some(y)) => [hb[0] * x, hb[1] * y],
@@ -1147,6 +1283,12 @@ impl Cx {
             }
             Ok(())
         };
+        if SHAPES.contains(&name) {
+            if let Some(d) = self.defs.get(name).cloned() {
+                return self.call_def(&d, pos, named);
+            }
+            return self.shape(name, pos, named);
+        }
         match name {
             "rgb" | "vec" => {
                 simple(self)?;
@@ -1164,6 +1306,7 @@ impl Cx {
                 let mut parts = vec![];
                 let mut nl = LZ;
                 let mut w = 0u8;
+                let mut sc = vec![];
                 for e in pos {
                     let (a, t, l) = self.num(e, name)?;
                     for i in 0..t.w() as usize {
@@ -1171,8 +1314,15 @@ impl Cx {
                             nl[w as usize + i] = l[i];
                         }
                     }
+                    if t.w() <= 2 {
+                        sc.extend_from_slice(&sc_row(&l, t.w())[..t.w() as usize]);
+                    }
                     w += t.w();
                     parts.push((a, t.w()));
+                }
+                if w == 2 && sc.len() == 2 {
+                    // indicative scale per component (see `.local`)
+                    nl[2] = [sc[0], sc[1]];
                 }
                 let ok = if name == "rgb" {
                     w == 3
@@ -1204,7 +1354,12 @@ impl Cx {
                     "cos" => F1::Cos,
                     _ => F1::Sqrt,
                 };
-                let nl = if name == "floor" { l } else { LZ };
+                let nl = match name {
+                    "floor" => l,
+                    // a folded or repeated coordinate (distance) keeps its scale
+                    "abs" | "fract" if t.w() <= 2 => lin_sc(sc_row(&l, t.w())),
+                    _ => LZ,
+                };
                 self.fold(N::Un(f, Box::new(a), t.w()), t, nl)
             }
             "sum" | "prod" | "min" | "max"
@@ -1223,7 +1378,7 @@ impl Cx {
                 for e in &pos[1..] {
                     let b = self.num(e, name)?;
                     acc = self.bin(f, acc, b)?;
-                    acc.2 = LZ;
+                    acc.2 = keep_sc(acc.2, acc.1);
                 }
                 Ok(acc)
             }
@@ -1242,7 +1397,11 @@ impl Cx {
                     _ => F2::Step,
                 };
                 let mut r = self.bin(f, a, b)?;
-                r.2 = LZ;
+                r.2 = if matches!(f, F2::Min | F2::Max | F2::Mod) {
+                    keep_sc(r.2, r.1)
+                } else {
+                    LZ
+                };
                 Ok(r)
             }
             "mix" | "clamp" | "smoothstep" => {
@@ -1296,6 +1455,14 @@ impl Cx {
                         let (a, b) = (row(&args[0].2, ws[0], i), row(&args[1].2, ws[1], i));
                         nl[i] = [a[0] * (1.0 - tt) + b[0] * tt, a[1] * (1.0 - tt) + b[1] * tt];
                     }
+                }
+                if w == 1 {
+                    // scale of a distance: mix of two, clamp of one
+                    nl[2][0] = match f {
+                        F3::Mix => sc1(&args[0].2).max(sc1(&args[1].2)),
+                        F3::Clamp => sc1(&args[0].2),
+                        F3::Smooth => 0.0,
+                    };
                 }
                 let mut it = args.into_iter().map(|a| a.0);
                 let arr = [it.next().unwrap(), it.next().unwrap(), it.next().unwrap()];
@@ -1564,15 +1731,25 @@ impl Cx {
                 }
                 let mut opts = vec![];
                 let mut w = 1u8;
+                let mut sc = [0.0f32; 2];
                 for e in &pos[1..] {
-                    let (a, t, _) = self.num(e, name)?;
+                    let (a, t, l) = self.num(e, name)?;
                     if t.w() != 1 && w != 1 && t.w() != w {
                         return self.e("sel: choices must have the same type (or be floats)");
                     }
                     w = w.max(t.w());
+                    let s = sc_row(&l, t.w());
+                    let s = if t.w() == 1 { [s[0], s[0]] } else { s };
+                    sc = [sc[0].max(s[0]), sc[1].max(s[1])];
                     opts.push((a, t.w()));
                 }
-                self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), LZ)
+                // a shape picked per cell keeps the scale of the choices
+                let nl = match w {
+                    1 => lin_sc([sc[0], 0.0]),
+                    2 => lin_sc(sc),
+                    _ => LZ,
+                };
+                self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), nl)
             }
             "text" => self.text(pos, named),
             "rand" => {
@@ -1606,10 +1783,315 @@ impl Cx {
                 }
                 let cands = FUNCS
                     .iter()
+                    .chain(SHAPES)
                     .copied()
                     .chain(self.defs.keys().map(|s| s.as_str()));
                 let hint = suggest(name, cands);
                 self.e(format!("unknown function '{name}'{hint}"))
+            }
+        }
+    }
+}
+
+impl Cx {
+    /// Arguments of `fname` by name (`names`, the first `req` required), positional or named.
+    fn bind_args<'e>(
+        &self,
+        fname: &str,
+        pos: &'e [Expr],
+        named: &'e [(String, Expr)],
+        names: &[&str],
+        req: usize,
+    ) -> Result<Vec<Option<&'e Expr>>, Error> {
+        let sig = || {
+            let a: Vec<String> = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| {
+                    if i < req {
+                        n.to_string()
+                    } else {
+                        format!("{n}=")
+                    }
+                })
+                .collect();
+            format!("{fname}({})", a.join(", "))
+        };
+        if pos.len() > names.len() {
+            return self.e(format!(
+                "{fname}: too many arguments ({} max: {})",
+                names.len(),
+                sig()
+            ));
+        }
+        let mut v: Vec<Option<&Expr>> = names.iter().map(|_| None).collect();
+        for (i, e) in pos.iter().enumerate() {
+            v[i] = Some(e);
+        }
+        for (n, e) in named {
+            let Some(i) = names.iter().position(|x| x == n) else {
+                return self.e(format!(
+                    "{fname}: unknown argument '{n}'{} (valid: {})",
+                    suggest(n, names.iter().copied()),
+                    names.join(", ")
+                ));
+            };
+            if v[i].is_some() {
+                return self.e(format!("{fname}: argument '{n}' given twice"));
+            }
+            v[i] = Some(e);
+        }
+        if let Some(i) = v[..req].iter().position(|x| x.is_none()) {
+            return self.e(format!(
+                "{fname}: missing argument '{}' ({})",
+                names[i],
+                sig()
+            ));
+        }
+        Ok(v)
+    }
+
+    /// Compiles a float (`vec2` false) or vec2 argument.
+    fn typed(&mut self, fname: &str, what: &str, e: &Expr, vec2: bool) -> R {
+        let r = self.num(e, fname)?;
+        let want = if vec2 { Ty::V2 } else { Ty::F };
+        if r.1 != want {
+            return self.e(format!(
+                "{fname}: '{what}' must be a {}, got {}",
+                want.name(),
+                r.1.name()
+            ));
+        }
+        Ok(r)
+    }
+
+    /// Constant float argument (`dflt` when absent).
+    fn konst_arg(
+        &mut self,
+        fname: &str,
+        what: &str,
+        e: Option<&Expr>,
+        dflt: f32,
+    ) -> Result<f32, Error> {
+        let Some(e) = e else { return Ok(dflt) };
+        let (n, t, _) = self.num(e, fname)?;
+        match (konst(&n), t) {
+            (Some(k), Ty::F) if k[0].is_finite() => Ok(k[0]),
+            _ => self.e(format!(
+                "{fname}: '{what}' must be a constant number (number, param, rand(), pick())"
+            )),
+        }
+    }
+
+    /// Vector drawing ([`SHAPES`]): signed distances in units of `p` (negative inside), their
+    /// combinations, coordinate transforms and masks. Each distance carries its scale (units
+    /// of d per uv unit, row 2 of its Lin, see `sc1`) so that `fill`/`stroke` antialias over
+    /// about one pixel whatever the scaling of `p`.
+    fn shape(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        let one = |v: f32| {
+            let mut c = Z;
+            c[0] = v;
+            N::Const(c)
+        };
+        // footprint of the coordinate: units of p per uv unit (largest axis), 1 when unknown
+        let foot = |l: &Lin| {
+            let s = sc2(l);
+            let m = s[0].max(s[1]);
+            if m > 0.0 && m.is_finite() {
+                m
+            } else {
+                1.0
+            }
+        };
+        let node = |f: Sd, a: Vec<(N, u8)>, soft: Option<f32>, px: f32| {
+            let mut w = [0u8; 4];
+            for (i, x) in a.iter().enumerate() {
+                w[i] = x.1;
+            }
+            N::Sd(Box::new(SdN {
+                f,
+                a: a.into_iter().map(|x| x.0).collect(),
+                w,
+                soft,
+                px,
+            }))
+        };
+        let dist = |px: f32| lin_sc([px, 0.0]);
+        if name == "poly" {
+            if let Some((n, _)) = named.first() {
+                return self.e(format!(
+                    "poly has no named argument '{n}' (poly(p, v1, v2, v3, ...))"
+                ));
+            }
+            if pos.is_empty() {
+                return self
+                    .e("poly(p, v1, v2, v3, ...) expects a coordinate and 3 or more vertices");
+            }
+            let nv = pos.len() - 1;
+            if !(3..=MAX_POLY).contains(&nv) {
+                return self.e(format!(
+                    "poly expects 3 to {MAX_POLY} vertices after the coordinate, got {nv}"
+                ));
+            }
+            let (p, _, lp) = self.typed(name, "p", &pos[0], true)?;
+            let mut vs = Vec::with_capacity(nv);
+            for (i, e) in pos[1..].iter().enumerate() {
+                let (n, t, _) = self.num(e, name)?;
+                match (konst(&n), t) {
+                    (Some(k), Ty::V2) if k[0].is_finite() && k[1].is_finite() => {
+                        vs.push([k[0], k[1]])
+                    }
+                    _ => {
+                        return self.e(format!(
+                            "poly: vertex {} must be a constant vec2 (e.g. vec(0.1, -0.2)), got {}",
+                            i + 1,
+                            if t == Ty::V2 {
+                                "a per-pixel value".to_string()
+                            } else {
+                                format!("a {}", t.name())
+                            }
+                        ));
+                    }
+                }
+            }
+            let px = foot(&lp);
+            let n = node(Sd::Poly(vs.into_boxed_slice()), vec![(p, 2)], None, 0.0);
+            return self.fold(n, Ty::F, dist(px));
+        }
+        let names: &[&str] = match name {
+            "circle" => &["p", "r"],
+            "rect" => &["p", "size", "r"],
+            "seg" => &["p", "a", "b"],
+            "bez" => &["p", "a", "b", "c"],
+            "star" => &["p", "r", "n", "inner"],
+            "smin" => &["a", "b", "k"],
+            "rot" => &["p", "deg"],
+            "radial" => &["p", "n"],
+            "fill" => &["d", "soft"],
+            "stroke" => &["d", "w", "soft"],
+            "bevel" => &["d", "w"],
+            _ => &["d", "r"],
+        };
+        let req = match name {
+            "fill" => 1,
+            "rect" | "star" | "smin" | "stroke" => 2,
+            _ => names.len(),
+        };
+        let args = self.bind_args(name, pos, named, names, req)?;
+        match name {
+            "circle" | "rect" | "seg" | "bez" | "star" => {
+                let (p, _, lp) = self.typed(name, "p", args[0].unwrap(), true)?;
+                let px = foot(&lp);
+                let mut a = vec![(p, 2u8)];
+                let f = match name {
+                    "circle" | "star" => {
+                        let (r, ..) = self.typed(name, "r", args[1].unwrap(), false)?;
+                        a.push((r, 1));
+                        if name == "circle" {
+                            Sd::Circle
+                        } else {
+                            let n = self.konst_arg(name, "n", args[2], 5.0)?;
+                            let inner = self.konst_arg(name, "inner", args[3], 0.5)?;
+                            if !(2.0..=64.0).contains(&n.round()) {
+                                return self
+                                    .e(format!("star: 'n' must be 2 to 64 points, got {n}"));
+                            }
+                            Sd::Star(n.round(), inner.clamp(0.0, 1.0))
+                        }
+                    }
+                    "rect" => {
+                        let (sz, tz, _) = self.num(args[1].unwrap(), name)?;
+                        if !matches!(tz, Ty::F | Ty::V2) {
+                            return self.e(format!(
+                                "rect: 'size' must be a vec2 (width, height) or a float, got {}",
+                                tz.name()
+                            ));
+                        }
+                        a.push((sz, tz.w()));
+                        let r = match args[2] {
+                            Some(e) => self.typed(name, "r", e, false)?.0,
+                            None => one(0.0),
+                        };
+                        a.push((r, 1));
+                        Sd::Rect
+                    }
+                    _ => {
+                        for (k, e) in args[1..].iter().enumerate() {
+                            let (v, ..) = self.typed(name, names[k + 1], e.unwrap(), true)?;
+                            a.push((v, 2));
+                        }
+                        if name == "seg" {
+                            Sd::Seg
+                        } else {
+                            Sd::Bez
+                        }
+                    }
+                };
+                self.fold(node(f, a, None, 0.0), Ty::F, dist(px))
+            }
+            "smin" => {
+                let (a, _, la) = self.typed(name, "a", args[0].unwrap(), false)?;
+                let (b, _, lb) = self.typed(name, "b", args[1].unwrap(), false)?;
+                let k = self.konst_arg(name, "k", args[2], 0.05)?;
+                let px = sc1(&la).max(sc1(&lb));
+                self.fold(
+                    node(Sd::Smin(k.max(0.0)), vec![(a, 1), (b, 1)], None, 0.0),
+                    Ty::F,
+                    dist(px),
+                )
+            }
+            "rot" => {
+                let (p, _, lp) = self.typed(name, "p", args[0].unwrap(), true)?;
+                let (d, _, _) = self.typed(name, "deg", args[1].unwrap(), false)?;
+                let m = foot(&lp);
+                // constant angle: still linear (derivatives rotated)
+                let nl = match konst(&d) {
+                    Some(k) => {
+                        let (s, c) = k[0].to_radians().sin_cos();
+                        let (r0, r1) = (lp[0], lp[1]);
+                        [
+                            [c * r0[0] - s * r1[0], c * r0[1] - s * r1[1]],
+                            [s * r0[0] + c * r1[0], s * r0[1] + c * r1[1]],
+                            [m, m],
+                        ]
+                    }
+                    None => lin_sc([m, m]),
+                };
+                self.fold(node(Sd::Rot, vec![(p, 2), (d, 1)], None, 0.0), Ty::V2, nl)
+            }
+            "radial" => {
+                let (p, _, lp) = self.typed(name, "p", args[0].unwrap(), true)?;
+                let n = self.konst_arg(name, "n", args[1], 1.0)?.round();
+                if !(1.0..=4096.0).contains(&n) {
+                    return self.e(format!("radial: 'n' must be 1 to 4096 sectors, got {n}"));
+                }
+                let m = foot(&lp);
+                self.fold(
+                    node(Sd::Radial(n), vec![(p, 2)], None, 0.0),
+                    Ty::V2,
+                    lin_sc([m, m]),
+                )
+            }
+            _ => {
+                // masks of a distance d: fill, stroke, bevel, glow
+                let (d, _, ld) = self.typed(name, "d", args[0].unwrap(), false)?;
+                let px = foot(&lin_sc([sc1(&ld), 0.0]));
+                let mut a = vec![(d, 1u8)];
+                let (f, soft_at) = match name {
+                    "fill" => (Sd::Fill, 1),
+                    "stroke" => (Sd::Stroke, 2),
+                    "bevel" => (Sd::Bevel, 9),
+                    _ => (Sd::Glow, 9),
+                };
+                if name != "fill" {
+                    let (w, ..) = self.typed(name, names[1], args[1].unwrap(), false)?;
+                    a.push((w, 1));
+                }
+                let soft = match args.get(soft_at).copied().flatten() {
+                    Some(e) => Some(self.konst_arg(name, "soft", Some(e), 0.0)?.max(0.0)),
+                    None => None,
+                };
+                self.fold(node(f, a, soft, px), Ty::F, LZ)
             }
         }
     }
@@ -1902,7 +2384,11 @@ impl Cx {
                 None => r,
                 Some(a) => {
                     let mut x = self.bin(f, a, r)?;
-                    x.2 = LZ;
+                    x.2 = if matches!(f, F2::Min | F2::Max) {
+                        keep_sc(x.2, x.1)
+                    } else {
+                        LZ
+                    };
                     x
                 }
             });
@@ -2079,6 +2565,11 @@ fn pure_const(n: &N) -> bool {
         N::Bi(_, a, b, ..) | N::Dot(a, b, _) => pure_const(a) && pure_const(b),
         N::Tri(_, a, ..) => a.iter().all(pure_const),
         N::Gather(v) => v.iter().all(|x| pure_const(&x.0)),
+        // an automatic edge depends on the resolution (folding renders at res 1)
+        N::Sd(s) => {
+            !(matches!(s.f, Sd::Fill | Sd::Stroke) && s.soft.is_none())
+                && s.a.iter().all(pure_const)
+        }
     }
 }
 
@@ -2503,6 +2994,7 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                 v
             }
         }
+        N::Sd(s) => ev_sd::<T>(s, x),
         N::Text(t) => {
             let mut o = Z;
             let (m, frac) = text_mask(t, x);
@@ -2510,6 +3002,213 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             o[0] = m;
             o
         }
+    }
+}
+
+/// Vector drawing: arguments evaluated on the stack, no allocation.
+fn ev_sd<const T: bool>(s: &SdN, x: &Ctx) -> V {
+    let mut a = [Z; 4];
+    for (ai, n) in a.iter_mut().zip(s.a.iter()) {
+        *ai = ev_t::<T>(n, x);
+    }
+    let v2 = |v: &V| [v[0], v[1]];
+    let mut o = Z;
+    // edge softness of fill/stroke: explicit, else one pixel in units of d (smoothstep over
+    // ±1 px: 10% to 90% over 1.2 px)
+    let soft = || s.soft.unwrap_or(AUTO_SOFT * s.px / x.res as f32);
+    o[0] = match &s.f {
+        Sd::Circle => a[0][0].hypot(a[0][1]) - a[1][0],
+        Sd::Rect => {
+            let sz = [a[1][0], bc(&a[1], s.w[1], 1)];
+            sd_rect(v2(&a[0]), sz, a[2][0])
+        }
+        Sd::Seg => sd_seg(v2(&a[0]), v2(&a[1]), v2(&a[2])),
+        Sd::Bez => sd_bez(v2(&a[0]), v2(&a[1]), v2(&a[2]), v2(&a[3])),
+        Sd::Star(n, inner) => sd_star(v2(&a[0]), a[1][0], *n, *inner),
+        Sd::Poly(vs) => sd_poly(v2(&a[0]), vs),
+        Sd::Smin(k) => smin(a[0][0], a[1][0], *k),
+        Sd::Rot => {
+            let (sn, c) = a[1][0].to_radians().sin_cos();
+            let (px, py) = (a[0][0], a[0][1]);
+            o[1] = sn * px + c * py;
+            c * px - sn * py
+        }
+        Sd::Radial(n) => {
+            let (px, py) = (a[0][0], a[0][1]);
+            // angle from the sector axis -y ("up" when p runs like uv), toward +x
+            let ang = px.atan2(-py);
+            let w = std::f32::consts::TAU / n;
+            let t = ang - w * (ang / w).round();
+            let r = px.hypot(py);
+            let (sn, c) = t.sin_cos();
+            o[1] = -r * c;
+            r * sn
+        }
+        Sd::Fill => cover(a[0][0], soft()),
+        Sd::Stroke => cover(a[0][0].abs() - 0.5 * a[1][0].abs(), soft()),
+        Sd::Bevel => smooth01(-a[0][0] / a[1][0].abs()),
+        Sd::Glow => 1.0 - smooth01(a[0][0] / a[1][0].abs()),
+    };
+    o
+}
+
+/// Automatic edge of `fill`/`stroke`: half-width of the ramp, in pixels.
+const AUTO_SOFT: f32 = 1.0;
+
+/// Smoothstep from 0 to 1 over t = 0..1 (a step at 0 when t is not finite).
+#[inline]
+fn smooth01(t: f32) -> f32 {
+    if t.is_nan() {
+        return 0.0;
+    }
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Coverage of the inside (d < 0): smoothstep over d = -soft..soft.
+#[inline]
+fn cover(d: f32, soft: f32) -> f32 {
+    if soft > 0.0 {
+        1.0 - smooth01((d + soft) / (2.0 * soft))
+    } else if d < 0.0 {
+        1.0
+    } else if d == 0.0 {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+/// Polynomial smooth minimum of width k.
+#[inline]
+fn smin(a: f32, b: f32, k: f32) -> f32 {
+    if k <= 0.0 {
+        return a.min(b);
+    }
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.min(b) - h * h * k * 0.25
+}
+
+/// Rounded box of full size `sz` centred on the origin, corner radius `r`.
+fn sd_rect(p: [f32; 2], sz: [f32; 2], r: f32) -> f32 {
+    let b = [0.5 * sz[0].abs(), 0.5 * sz[1].abs()];
+    let r = r.clamp(0.0, b[0].min(b[1]));
+    let q = [p[0].abs() - b[0] + r, p[1].abs() - b[1] + r];
+    q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - r
+}
+
+/// Distance to the segment a-b.
+fn sd_seg(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (pa, ba) = ([p[0] - a[0], p[1] - a[1]], [b[0] - a[0], b[1] - a[1]]);
+    let bb = ba[0] * ba[0] + ba[1] * ba[1];
+    let h = if bb > 0.0 {
+        ((pa[0] * ba[0] + pa[1] * ba[1]) / bb).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (pa[0] - ba[0] * h).hypot(pa[1] - ba[1] * h)
+}
+
+/// Distance to the quadratic Bézier from `a` to `c`, control point `b`: closest parameter
+/// from the roots of the cubic (closed form, in f64), a segment when the curve is straight.
+fn sd_bez(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> f32 {
+    let f = |v: [f32; 2]| [v[0] as f64, v[1] as f64];
+    let (p, a0, b0, c0) = (f(p), f(a), f(b), f(c));
+    let sub = |u: [f64; 2], v: [f64; 2]| [u[0] - v[0], u[1] - v[1]];
+    let dot = |u: [f64; 2], v: [f64; 2]| u[0] * v[0] + u[1] * v[1];
+    let e = sub(b0, a0);
+    let g = [a0[0] - 2.0 * b0[0] + c0[0], a0[1] - 2.0 * b0[1] + c0[1]];
+    let gg = dot(g, g);
+    let scale = dot(e, e).max(dot(sub(c0, a0), sub(c0, a0)));
+    if gg <= 1e-10 * scale || gg == 0.0 {
+        return sd_seg([p[0] as f32, p[1] as f32], a, c);
+    }
+    let cc = [2.0 * e[0], 2.0 * e[1]];
+    let d = sub(a0, p);
+    let kk = 1.0 / gg;
+    let kx = kk * dot(e, g);
+    let ky = kk * (2.0 * dot(e, e) + dot(d, g)) / 3.0;
+    let kz = kk * dot(d, e);
+    let pp = ky - kx * kx;
+    let q = kx * (2.0 * kx * kx - 3.0 * ky) + kz;
+    let h = q * q + 4.0 * pp * pp * pp;
+    // squared distance to the point of parameter t (clamped to the curve)
+    let at = |t: f64| {
+        let t = t.clamp(0.0, 1.0);
+        let v = [d[0] + (cc[0] + g[0] * t) * t, d[1] + (cc[1] + g[1] * t) * t];
+        dot(v, v)
+    };
+    let r = if h >= 0.0 {
+        let h = h.sqrt();
+        let (x0, x1) = ((h - q) * 0.5, (-h - q) * 0.5);
+        at(x0.cbrt() + x1.cbrt() - kx)
+    } else {
+        let z = (-pp).sqrt();
+        let v = (q / (pp * z * 2.0)).clamp(-1.0, 1.0).acos() / 3.0;
+        let (m, n) = (v.cos(), v.sin() * 3f64.sqrt());
+        at((m + m) * z - kx).min(at((-n - m) * z - kx))
+    };
+    // the end points are always candidates (the clamp may miss them in degenerate cases)
+    r.min(dot(d, d)).min(dot(sub(c0, p), sub(c0, p))).sqrt() as f32
+}
+
+/// Signed distance to the closed polygon `vs` (even-odd inside, any winding).
+fn sd_poly(p: [f32; 2], vs: &[[f32; 2]]) -> f32 {
+    let mut d = f32::INFINITY;
+    let mut inside = false;
+    let mut j = vs.len() - 1;
+    for (i, vi) in vs.iter().enumerate() {
+        let vj = vs[j];
+        let e = [vj[0] - vi[0], vj[1] - vi[1]];
+        let w = [p[0] - vi[0], p[1] - vi[1]];
+        let ee = e[0] * e[0] + e[1] * e[1];
+        let h = if ee > 0.0 {
+            ((w[0] * e[0] + w[1] * e[1]) / ee).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let b = [w[0] - e[0] * h, w[1] - e[1] * h];
+        d = d.min(b[0] * b[0] + b[1] * b[1]);
+        // crossing of the horizontal ray toward +x
+        if (vi[1] > p[1]) != (vj[1] > p[1]) && p[0] < vi[0] + e[0] * (p[1] - vi[1]) / e[1] {
+            inside = !inside;
+        }
+        j = i;
+    }
+    let d = d.sqrt();
+    if inside {
+        -d
+    } else {
+        d
+    }
+}
+
+/// Star of `n` points, outer radius `r`, inner radius `r * inner`, a point toward -y.
+fn sd_star(p: [f32; 2], r: f32, n: f32, inner: f32) -> f32 {
+    let half = std::f32::consts::PI / n;
+    // angle from the point axis (-y), folded into [0, half] by symmetry
+    let ang = p[0].atan2(-p[1]);
+    let t = (ang - 2.0 * half * (ang / (2.0 * half)).round()).abs();
+    let rho = p[0].hypot(p[1]);
+    let (s, c) = t.sin_cos();
+    let q = [rho * c, rho * s];
+    // edge from the point (r, 0) to the inner corner
+    let (hs, hc) = half.sin_cos();
+    let a = [r, 0.0];
+    let e = [r * inner * hc - r, r * inner * hs];
+    let w = [q[0] - a[0], q[1] - a[1]];
+    let ee = e[0] * e[0] + e[1] * e[1];
+    let h = if ee > 0.0 {
+        ((w[0] * e[0] + w[1] * e[1]) / ee).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dist = (w[0] - e[0] * h).hypot(w[1] - e[1] * h);
+    // the origin side of the edge is inside (r > 0)
+    if e[0] * w[1] - e[1] * w[0] > 0.0 {
+        -dist
+    } else {
+        dist
     }
 }
 
@@ -3248,5 +3947,442 @@ mod tests {
         // a string used as a number: clear error
         let e = fails(&format!("{syms}base = rgb(sym(1))"));
         assert!(e.contains("line 2"), "{e}");
+    }
+
+    /// Value of a float expression (constants folded, else rendered at the image centre).
+    fn val(expr: &str) -> f32 {
+        gray(&format!("base = {expr}"), 1).base[0][0]
+    }
+
+    fn near(a: f32, b: f32, eps: f32, what: &str) {
+        assert!((a - b).abs() <= eps, "{what}: {a} vs {b}");
+    }
+
+    #[test]
+    fn shape_distances() {
+        // circle: inside negative, outside positive, 0 on the edge
+        near(val("circle(vec(0, 0), 0.5)"), -0.5, 1e-6, "circle centre");
+        near(val("circle(vec(0.3, 0.4), 0.5)"), 0.0, 1e-6, "circle edge");
+        near(val("circle(vec(1, 0), 0.5)"), 0.5, 1e-6, "circle out");
+        // rect: full size, rounded corners
+        near(
+            val("rect(vec(0, 0), vec(0.6, 0.2))"),
+            -0.1,
+            1e-6,
+            "rect centre",
+        );
+        near(
+            val("rect(vec(0.5, 0), vec(0.6, 0.2))"),
+            0.2,
+            1e-6,
+            "rect side",
+        );
+        near(
+            val("rect(vec(0.3, 0.1), vec(0.6, 0.2))"),
+            0.0,
+            1e-6,
+            "rect corner",
+        );
+        near(
+            val("rect(vec(0.6, 0.5), vec(0.6, 0.2))"),
+            0.5,
+            1e-6,
+            "rect corner out",
+        );
+        near(val("rect(vec(0, 0.2), 0.4)"), 0.0, 1e-6, "square");
+        // corner radius 0.1: the corner is a quarter circle centred at (0.2, 0)
+        let r = val("rect(vec(0.3, 0.1), vec(0.6, 0.2), 0.1)");
+        near(r, 2f32.sqrt() * 0.1 - 0.1, 1e-6, "rounded corner");
+        near(
+            val("rect(vec(0.3, 0), vec(0.6, 0.2), 0.1)"),
+            0.0,
+            1e-6,
+            "rounded side",
+        );
+        // seg: unsigned, to the segment
+        near(
+            val("seg(vec(0.5, 0.3), vec(0, 0), vec(1, 0))"),
+            0.3,
+            1e-6,
+            "seg middle",
+        );
+        near(
+            val("seg(vec(1.3, 0.4), vec(0, 0), vec(1, 0))"),
+            0.5,
+            1e-6,
+            "seg end",
+        );
+        near(
+            val("seg(vec(0.2, 0.2), vec(0, 0), vec(0, 0))"),
+            0.2f32.hypot(0.2),
+            1e-6,
+            "seg point",
+        );
+        // star: inside at the centre, a point reaches r, the notch r*inner
+        // centre: the notches (radius 0.2) are the nearest edge points
+        near(val("star(vec(0, 0), 0.4)"), -0.2, 1e-5, "star centre");
+        near(val("star(vec(0, -0.4), 0.4)"), 0.0, 1e-6, "star point");
+        assert!(val("star(vec(0, -0.45), 0.4)") > 0.04, "beyond the point");
+        let notch = val("star(vec(0.2*sin(36*3.14159265/180), -0.2*cos(36*3.14159265/180)), 0.4)");
+        near(notch, 0.0, 1e-5, "star notch");
+        assert!(
+            val("star(vec(0, 0.3), 0.4)") > 0.0,
+            "below: between two points"
+        );
+        // poly: concave L shape (the notch is outside), either winding
+        let l = "vec(0,0), vec(1,0), vec(1,0.4), vec(0.4,0.4), vec(0.4,1), vec(0,1)";
+        near(
+            val(&format!("poly(vec(0.2, 0.2), {l})")),
+            -0.2,
+            1e-6,
+            "poly inside",
+        );
+        near(
+            val(&format!("poly(vec(0.7, 0.7), {l})")),
+            0.3,
+            1e-6,
+            "poly notch",
+        );
+        near(
+            val(&format!("poly(vec(0.7, 0.6), {l})")),
+            0.2,
+            1e-6,
+            "poly notch side",
+        );
+        near(
+            val(&format!("poly(vec(0.2, 0.7), {l})")),
+            -0.2,
+            1e-6,
+            "poly arm",
+        );
+        near(
+            val(&format!("poly(vec(1.5, 0.2), {l})")),
+            0.5,
+            1e-6,
+            "poly out",
+        );
+        let rev = "vec(0,1), vec(0.4,1), vec(0.4,0.4), vec(1,0.4), vec(1,0), vec(0,0)";
+        near(
+            val(&format!("poly(vec(0.2, 0.7), {rev})")),
+            -0.2,
+            1e-6,
+            "poly reversed",
+        );
+        // smin: below min where both are close, min elsewhere
+        near(val("smin(0.3, 1)"), 0.3, 1e-6, "smin far");
+        near(val("smin(0.2, 0.2, 0.1)"), 0.2 - 0.025, 1e-6, "smin equal");
+        near(val("-smin(-0.2, -0.5)"), 0.5, 1e-6, "smooth intersection");
+        // the per-pixel path agrees with the folded one
+        let img = gray("p = uv - 0.5\nbase = 0.5 + circle(p, 0.2)", 64);
+        near(
+            crate::eval::tests::px(&img, 0.5, 0.5)[0],
+            0.5 - 0.2 + 0.011,
+            0.012,
+            "rendered",
+        );
+    }
+
+    #[test]
+    fn shape_bez_accuracy() {
+        // against a dense sampling of the curve
+        let (a, b, c) = ([0.0f32, 0.0], [0.5f32, 1.0], [1.0f32, 0.0]);
+        let brute = |p: [f32; 2]| {
+            (0..=20000)
+                .map(|i| {
+                    let t = i as f32 / 20000.0;
+                    let u = 1.0 - t;
+                    let q = [
+                        u * u * a[0] + 2.0 * u * t * b[0] + t * t * c[0],
+                        u * u * a[1] + 2.0 * u * t * b[1] + t * t * c[1],
+                    ];
+                    (p[0] - q[0]).hypot(p[1] - q[1])
+                })
+                .fold(f32::INFINITY, f32::min)
+        };
+        for p in [
+            [0.5, 0.5],
+            [0.5, 0.49],
+            [0.5, 0.2],
+            [0.1, 0.3],
+            [-0.2, -0.1],
+            [1.2, 0.3],
+            [0.5, -0.3],
+            [0.3, 0.42],
+            [0.9, 0.17],
+        ] {
+            let e = format!(
+                "bez(vec({}, {}), vec(0, 0), vec(0.5, 1), vec(1, 0))",
+                p[0], p[1]
+            );
+            near(val(&e), brute(p), 2e-4, &e);
+        }
+        // straight (control point at the middle, or collinear): a segment
+        near(
+            val("bez(vec(0.5, 0.3), vec(0, 0), vec(0.5, 0), vec(1, 0))"),
+            0.3,
+            1e-6,
+            "straight",
+        );
+        near(
+            val("bez(vec(1.3, 0.4), vec(0, 0), vec(0.5, 0), vec(1, 0))"),
+            0.5,
+            1e-6,
+            "straight end",
+        );
+        near(
+            val("bez(vec(0.5, 0.3), vec(0, 0), vec(0.2, 0), vec(1, 0))"),
+            0.3,
+            1e-5,
+            "collinear",
+        );
+    }
+
+    #[test]
+    fn shape_directions() {
+        // p y down like uv: "up" on the image is -y
+        // rot: a bar along +x, turned 90° counter-clockwise on the image, points up
+        let bar = |pt: &str| val(&format!("seg(rot({pt}, 90), vec(0, 0), vec(0.3, 0))"));
+        let bar30 = |pt: &str| val(&format!("seg(rot({pt}, 30), vec(0, 0), vec(0.3, 0))"));
+        near(bar("vec(0, -0.2)"), 0.0, 1e-6, "rot up");
+        near(bar("vec(0, 0.2)"), 0.2, 1e-6, "rot not down");
+        near(bar("vec(0.2, 0)"), 0.2, 1e-6, "rot not right");
+        // 30°: the bar end goes to (cos 30, -sin 30)*0.3 on the image (up and right)
+        let t = 30f32.to_radians();
+        near(
+            bar30(&format!("vec({}, {})", 0.3 * t.cos(), -0.3 * t.sin())),
+            0.0,
+            1e-5,
+            "rot 30",
+        );
+        assert!(
+            bar30(&format!("vec({}, {})", 0.3 * t.cos(), 0.3 * t.sin())) > 0.1,
+            "rot 30 not down"
+        );
+        // rendered: ink above the centre only
+        let img = gray(
+            "p = uv - 0.5\nbase = fill(seg(rot(p, 90), vec(0, 0), vec(0.3, 0)) - 0.02)",
+            64,
+        );
+        assert!(px(&img, 0.5, 0.3)[0] > 0.9 && px(&img, 0.5, 0.7)[0] < 0.1);
+        assert!(px(&img, 0.7, 0.5)[0] < 0.1 && px(&img, 0.3, 0.5)[0] < 0.1);
+        // star: a point toward -y (up), a notch toward +y
+        let img = gray("p = uv - 0.5\nbase = fill(star(p, 0.4))", 64);
+        assert!(px(&img, 0.5, 0.2)[0] > 0.9, "point up");
+        assert!(px(&img, 0.5, 0.8)[0] < 0.1, "no point down");
+        // radial: a dot drawn once on the up axis repeats n times around the origin
+        let dot = |pt: &str| val(&format!("circle(radial({pt}, 4) - vec(0, -0.3), 0.05)"));
+        for pt in ["vec(0, -0.3)", "vec(0.3, 0)", "vec(0, 0.3)", "vec(-0.3, 0)"] {
+            near(dot(pt), -0.05, 1e-5, pt);
+        }
+        assert!(dot("vec(0.212, -0.212)") > 0.1, "between two sectors");
+        // radial keeps the side: an asymmetric shape is rotated, not mirrored
+        let r = "seg(radial(vec(0.1, -0.3), 3), vec(0, -0.3), vec(0.2, -0.3))";
+        near(val(r), 0.0, 1e-5, "radial right of the axis");
+        let deg120 = 120f32.to_radians();
+        let (x, y) = (0.1f32, -0.3f32);
+        let (c, s) = (deg120.cos(), deg120.sin());
+        // the same point turned 120° about the origin (either way) lands on a copy
+        let e = format!(
+            "seg(radial(vec({}, {}), 3), vec(0, -0.3), vec(0.2, -0.3))",
+            c * x - s * y,
+            s * x + c * y
+        );
+        near(val(&e), 0.0, 1e-5, "radial copy");
+    }
+
+    #[test]
+    fn shape_masks() {
+        for (e, want) in [
+            ("fill(-1, soft=0.1)", 1.0),
+            ("fill(1, soft=0.1)", 0.0),
+            ("fill(0, soft=0.1)", 0.5),
+            ("fill(-0.01, 0)", 1.0),
+            ("stroke(0, 0.1, soft=0.01)", 1.0),
+            ("stroke(0.04, 0.1, soft=0.001)", 1.0),
+            ("stroke(-0.06, 0.1, soft=0.001)", 0.0),
+            ("stroke(0.05, 0.1, soft=0.01)", 0.5),
+            ("bevel(0.1, 0.05)", 0.0),
+            ("bevel(0, 0.05)", 0.0),
+            ("bevel(-0.025, 0.05)", 0.5),
+            ("bevel(-0.2, 0.05)", 1.0),
+            ("glow(-0.1, 0.2)", 1.0),
+            ("glow(0, 0.2)", 1.0),
+            ("glow(0.1, 0.2)", 0.5),
+            ("glow(0.3, 0.2)", 0.0),
+        ] {
+            near(val(e), want, 1e-5, e);
+        }
+        // every mask stays in 0..1 over a whole image
+        for m in ["fill(d)", "stroke(d, 0.2)", "bevel(d, 0.1)", "glow(d, 0.2)"] {
+            let img = gray(
+                &format!("p = (uv - 0.5)*3\nd = star(p, 1.2)\nbase = {m}"),
+                48,
+            );
+            let (lo, hi) = img
+                .base
+                .iter()
+                .fold((1f32, 0f32), |(l, h), p| (l.min(p[0]), h.max(p[0])));
+            assert!(lo == 0.0 && hi == 1.0, "{m}: {lo}..{hi}");
+        }
+    }
+
+    /// Pixels of the 10% → 90% transition of `img` (grey) across the edges met along the row
+    /// (`horiz`) or the column through the image centre: the count of pixels strictly between
+    /// 0.1 and 0.9 for each of the two edges (left/top, right/bottom of a centred disc).
+    fn ramp_px(img: &crate::output::Images, horiz: bool) -> [usize; 2] {
+        let r = img.res as usize;
+        let f = |i: usize| {
+            let (x, y) = if horiz { (i, r / 2) } else { (r / 2, i) };
+            img.base[y * r + x][0]
+        };
+        let mid = |i: &usize| (0.1..=0.9).contains(&f(*i)) && f(*i) != 0.1 && f(*i) != 0.9;
+        let n0 = (0..r / 2).filter(mid).count();
+        let n1 = (r / 2..r).filter(mid).count();
+        // each half holds one edge, inside to outside
+        assert!(
+            f(r / 2) > 0.9 && f(0) < 0.1 && f(r - 1) < 0.1,
+            "not a centred disc"
+        );
+        [n0, n1]
+    }
+
+    #[test]
+    fn shape_fill_antialias_one_pixel() {
+        let res = 256;
+        let set = [("aspect".to_string(), Value::Num(1.5))];
+        for (what, src) in [
+            ("p = uv", "d = circle(uv - 0.5, 0.3)"),
+            ("p = uv*8", "p = uv*8\nd = circle(p - 4, 2.4)"),
+            ("aspect", "p = (uv - 0.5)*vec(aspect, 1)\nd = circle(p, 0.3)"),
+            ("rotated", "p = rot((uv - 0.5)*5, 30)\nd = circle(p, 1.5)"),
+            ("radial", "p = radial((uv - 0.5)*5, 6)\nd = circle(p, 1.5)"),
+            ("scaled d", "d = circle((uv - 0.5)*0.1, 0.03)*20"),
+            ("cell", "p = vec(fract(uv.x*2) - 0.5, mod(uv.y*2, 1) - 0.5)*4\nd = circle(p, 1)"),
+            (
+                "grid",
+                "g = grid(uv, 2, 2)\nd = circle(g.local - 0.5, 0.3)",
+            ),
+            (
+                "union",
+                "p = (uv - 0.5)*4\nd = min(circle(p - vec(9, 9), 1), smin(circle(p, 1.2), 5 + p.x))",
+            ),
+            ("abs", "p = abs((uv - 0.5)*4)\nd = circle(p - vec(0, 0), 1.2)"),
+            ("sel", "p = (uv - 0.5)*4\nd = sel(floor(uv.x*0.5), circle(p, 1.2), rect(p, 1))"),
+        ] {
+            let c = compile_with(&parse(&format!("{src}\nbase = fill(d)")).unwrap(), 1, &set).unwrap();
+            let img = render(&c, res, 1);
+            // the cell / grid circles sit in the top-left quarter: measure there
+            let img = if what == "cell" || what == "grid" {
+                let h = res as usize / 2;
+                crate::output::Images {
+                    res: h as u32,
+                    base: (0..h * h).map(|i| img.base[(i / h) * res as usize + i % h]).collect(),
+                    ..img
+                }
+            } else {
+                img
+            };
+            for horiz in [true, false] {
+                let w = ramp_px(&img, horiz);
+                assert!(w.iter().all(|n| (1..=2).contains(n)), "{what} ({}): 10-90% over {w:?} px", if horiz { "x" } else { "y" });
+            }
+        }
+        // an explicit soft overrides (here ±4 px at res 256 in uv units: 10-90% over ~5 px)
+        let img = gray("base = fill(circle(uv - 0.5, 0.3), soft=4/256)", res);
+        let w = ramp_px(&img, true);
+        assert!(w.iter().all(|n| (4..=6).contains(n)), "soft=: {w:?}");
+        // stroke: a ring, each of its 4 edges along the row ~1 px
+        let img = gray("p = uv*8\nbase = stroke(circle(p - 4, 2), 1)", res);
+        let r = res as usize;
+        let row: Vec<f32> = (0..r).map(|x| img.base[r / 2 * r + x][0]).collect();
+        let mid = row.iter().filter(|v| **v > 0.1 && **v < 0.9).count();
+        assert!((4..=8).contains(&mid), "stroke: {mid}");
+    }
+
+    #[test]
+    fn shape_errors() {
+        let e = fails("x = 1\nbase = poly(uv, vec(0,0), vec(1,0), uv)");
+        assert!(
+            e.contains("line 2") && e.contains("vertex 3 must be a constant vec2"),
+            "{e}"
+        );
+        let e = fails("base = poly(uv, vec(0,0), 0.5, vec(1,1))");
+        assert!(e.contains("vertex 2") && e.contains("float"), "{e}");
+        let e = fails("base = poly(uv, vec(0,0), vec(1,0))");
+        assert!(e.contains("3 to 64 vertices") && e.contains("got 2"), "{e}");
+        let many: Vec<String> = (0..65)
+            .map(|i| format!("vec({}, 0.5)", i as f32 / 65.0))
+            .collect();
+        let e = fails(&format!("base = poly(uv, {})", many.join(", ")));
+        assert!(e.contains("got 65"), "{e}");
+        let ok: Vec<String> = (0..64)
+            .map(|i| {
+                let a = i as f32 / 64.0 * std::f32::consts::TAU;
+                format!("vec({}, {})", 0.3 * a.cos(), 0.3 * a.sin())
+            })
+            .collect();
+        let img = gray(
+            &format!("base = fill(poly(uv - 0.5, {}))", ok.join(", ")),
+            32,
+        );
+        assert!(px(&img, 0.5, 0.5)[0] == 1.0 && px(&img, 0.02, 0.02)[0] == 0.0);
+        let e = fails("x = 1\nbase = circle(0.5, 0.2)");
+        assert!(
+            e.contains("line 2") && e.contains("circle: 'p' must be a vec2, got float"),
+            "{e}"
+        );
+        let e = fails("base = fill(uv)");
+        assert!(e.contains("'d' must be a float, got vec2"), "{e}");
+        let e = fails("base = fill(circle(uv, 0.2), sof=0.1)");
+        assert!(
+            e.contains("unknown argument 'sof'") && e.contains("did you mean 'soft'"),
+            "{e}"
+        );
+        let e = fails("base = fill(circle(uv, 0.2), soft=uv.x)");
+        assert!(e.contains("'soft' must be a constant"), "{e}");
+        let e = fails("base = circel(uv, 0.2)");
+        assert!(e.contains("did you mean 'circle'"), "{e}");
+        let e = fails("base = stroke(circle(uv, 0.2))");
+        assert!(
+            e.contains("missing argument 'w'") && e.contains("stroke(d, w, soft=)"),
+            "{e}"
+        );
+        let e = fails("base = seg(uv, vec(0,0), vec(1,0), vec(2,0))");
+        assert!(e.contains("too many arguments"), "{e}");
+        let e = fails("base = star(uv, 0.3, n=1)");
+        assert!(e.contains("'n' must be 2 to 64"), "{e}");
+        let e = fails("base = radial(uv, uv.x)");
+        assert!(e.contains("'n' must be a constant"), "{e}");
+        // the names are not reserved: a def or a variable of the same name still works
+        let own = gray("def fill(d) = 1 - smoothstep(-0.008, 0.008, d)\nglow = 0.25\nbase = fill(length(uv - 0.5) - 0.2) * glow", 16);
+        near(px(&own, 0.5, 0.5)[0], 0.25, 1e-6, "def fill");
+    }
+
+    #[test]
+    fn shapes_on_demand_and_text_flow() {
+        // a shape in one sel choice is computed only where it is picked, and matches the
+        // eager result
+        let src = "p = (uv - 0.5)*4\na = fill(star(p, 1.5))\nb = stroke(circle(p, 1), 0.2)\nbase = sel(floor(uv.x*2), a, b)";
+        let c = build(src, 1).unwrap();
+        assert!(c.lazy.iter().filter(|&&l| l).count() >= 2, "{:?}", c.lazy);
+        let lazy = render(&c, 48, 1);
+        let eager = gray(
+            "p = (uv - 0.5)*4\nbase = sel(floor(uv.x*2), fill(star(p, 1.5)), stroke(circle(p, 1), 0.2))",
+            48,
+        );
+        assert!(lazy.base == eager.base);
+        // a constant shape folds; an automatic edge does not (it depends on the resolution)
+        let c = build("d = circle(vec(0.1, 0), 0.3)\nbase = fill(d)", 1).unwrap();
+        assert!(matches!(c.stmts[0].1, super::N::Const(_)));
+        assert!(!matches!(c.stmts[1].1, super::N::Const(_)));
+        near(render(&c, 8, 1).base[0][0], 1.0, 0.0, "deep inside");
+        // text drawn inside a shape's coordinate still counts for legibility
+        let c = build(
+            "t = text(\"A\", size=0.3)\nbase = fill(circle(uv - 0.5, 0.2) - t)",
+            1,
+        )
+        .unwrap();
+        render(&c, 64, 1);
+        assert!(c.text_px(64).is_some());
     }
 }
