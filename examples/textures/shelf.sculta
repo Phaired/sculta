@@ -70,7 +70,7 @@ brackets = _pair | move(-SW/2 + 2, 0, Z1 - SH)
 # ---------- Header with sign ----------
 header = box(W + UP_X, 30, 240, z0=H, at=(0, BACK_Y, 0))
   | mat("sign_red", color=(0.75,0.08,0.10), roughness=0.35)
-sign = text3d("EPICERIE", height=120, depth=8)
+sign = text3d("GROCERY", height=120, depth=8)
   | rot(90, 0, 0)
   | move(0, BACK_Y - 15 + 0.5, H + 120)
   | mat("white", color=(1,1,1), roughness=0.3)
