@@ -6,8 +6,8 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., name=v)` / `--set name=v`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1), unary `-`. Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
-- Colours `#rrggbb`, `#rgb`, names (`red`, `gold`, `gray`…).
-- Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h, not with `tile`), `color` = `mat(color=)`.
+- Colours `#rrggbb`, `#rgb`, names (`red`, `gold`…).
+- Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h), `color` = `mat(color=)`.
 - Named args are constants (number, param, `rand`, `pick`), except `text`'s `at p rot fit`.
 
 ## Outputs
@@ -19,11 +19,11 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()` per pixel, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
 Patterns → fields (`.name`):
-- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.cell` (centre).
+- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.cell` (centre), `.vtx` (to a corner).
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask`, `.id`, `.edge` (to joint), `.local` (0..1), `.cell` (col, row).
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))` → `.i` `.j` (-1 outside), `.id`, `.inside`, `.local`, `.center`, `.cell` (size), `.line`.
-- `cells(p)`: unit cells → `.id` (0..1), `.local`, `.cell` (index), `.edge`.
+- `cells(p)`: unit cells → `.id` (0..1), `.local`, `.cell` (index), `.edge`, `.vtx`.
 - `stripes(x, width=0.5, soft=0.05)`: band of period 1.
 - `irregular(x, amount=0.5)`: x unevenly spaced (rings, strata).
 - `scatter(p, density=0.3, size=0.3, spin=1, n=1, cluster=0, aspect=1)`: spots → `.mask`, `.d` (/radius), `.id`, `.center`, `.local` (turned).

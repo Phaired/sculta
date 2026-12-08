@@ -1801,3 +1801,52 @@ fn strands_panels_and_dense_scatter_cover() {
     let whole = mean("scatter(pos*6, size=1, n=3, aspect=0.3).mask");
     assert!(whole > 0.2, "{whole}");
 }
+
+#[test]
+fn output_names_used_as_helpers_are_explained() {
+    let e = fails("size 16\ncoat = vec(1, 2)\nbase = rgb(coat.x)");
+    assert!(e.contains("line 2") && e.contains("output name"), "{e}");
+    let e = fails("size 16\nsheen = voronoi(pos)\nbase = rgb(sheen.f1)");
+    assert!(e.contains("line 2") && e.contains("output name"), "{e}");
+    let c = build("size 16\nsheen = 0.3\nbase = rgb(sheen)", 1).unwrap();
+    assert!(
+        c.warnings
+            .iter()
+            .any(|w| w.contains("'sheen' is an output")),
+        "{:?}",
+        c.warnings
+    );
+}
+
+#[test]
+fn vtx_corners_shared_flow_and_cell_lookups_tile() {
+    // .vtx: 0 at the corners of a cell, never above the distance to its centre
+    let c = gray(
+        "size 64 tile\nv = voronoi(pos*5)\nbase = rgb(step(v.edge - 0.001, v.vtx))",
+        64,
+    );
+    assert!(
+        c.base.iter().all(|p| p[0] == 1.0),
+        "a corner is never nearer than the border"
+    );
+    let m = gray("size 64 tile\nbase = rgb(clamp(voronoi(pos*5).vtx))", 64);
+    let lo = m.base.iter().filter(|p| p[0] < 0.03).count();
+    assert!(lo > 20 && lo < 64 * 64 / 4, "{lo}");
+    let r = seam_ratio("size 64 tile\nbase = rgb(clamp(voronoi(pos*5).vtx*3))");
+    assert!(r < 2.5, "vtx seam {r}");
+    // a noise of the cell centre repeats with the tile
+    let r =
+        seam_ratio("size 64 tile\nv = voronoi(pos*6)\nbase = rgb(clamp(fbm(v.cell*0.7) + v.edge))");
+    assert!(r < 2.5, "cell lookup seam {r}");
+    // strands of different scales share the flow of their `field`
+    let dir = |src: &str| {
+        gray(src, 64)
+            .base
+            .iter()
+            .map(|p| p[0])
+            .collect::<Vec<f32>>()
+    };
+    let a = dir("size 64 tile\nbase = rgb(strands(pos*8, flow=1, freq=2).mask)");
+    let b = dir("size 64 tile\nbase = rgb(strands(pos*8, flow=1, freq=2, field=3).mask)");
+    assert!(a != b, "another field bends another way");
+}

@@ -216,6 +216,14 @@ impl Cx {
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Rec(..), "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        // a cell centre in units of p moves with p: a pattern of it repeats
+                        // with the tile (`noise(v.cell*0.5)`)
+                        (Ty::Rec(b, _), "cell" | "center")
+                            if BRICKS[b as usize].periodic
+                                && BRICKS[b as usize].name != "cells" =>
+                        {
+                            [l[0], l[1], [0.0; 2]]
+                        }
                         // distance in units of p: its scale, for fill()/stroke()
                         (Ty::Rec(b, _), f) if BRICKS[b as usize].dist.contains(&f) => {
                             lin_sc([l[0][0].hypot(l[0][1]).max(l[1][0].hypot(l[1][1])), 0.0])
@@ -406,6 +414,7 @@ impl Cx {
             pw: t.w(),
             sc,
             per,
+            d: [l[0], l[1]],
         })
     }
 
@@ -752,6 +761,7 @@ impl Cx {
                         pw: 3,
                         sc: [1.0; 2],
                         per: [0; 2],
+                        d: [[0.0; 2]; 2],
                     }
                 } else {
                     // a value-noise lattice needs 2 cells per period (1 cell = one flat value)

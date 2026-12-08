@@ -14,7 +14,7 @@ In a `tile` (no normal) light relief by its slope: `l = clamp(0.6 + 4*dot(grad(h
 - `ramp(t, c0, c1, …)`: colour stops evenly over t 0..1; toon: `ramp(posterize(t, 4), …)`.
 - `hex(p, gap=0, bevel=0.05)`: hexagons one unit across → `.mask`, `.id`, `.edge`, `.local`, `.cell`, `.center`; with `tile` the count shifts (≤ 25 %) to stay regular.
 - `scatter(…)`: `.local` in radii turned by up to `spin` turns, stamp there `fill(ellipse(s.local, vec(0.9, 0.35)))`; `n` per cell, `size` ≤ 2 (overlaps stay whole), `cluster` 0..1 patches, `aspect` < 1 long spots.
-- `strands(p, len=3, width=0.12, angle=90, flow=0.35, freq=0.15, taper=0.8, n=2)`: fur, grass, fibres `len` units long along `angle` (deg), bent by a noise (`flow` 0..1, `freq`), thinner to the tip (`taper`) → `.h`, `.t` (root 0 → tip 1), `.id`, `.mask`, `.root` (p units).
+- `strands(p, len=3, width=0.12, angle=90, flow=0.35, freq=2, taper=0.8, n=2, field=0)`: fur, grass, fibres `len` units long along `angle` (deg), bent by a flow noise (`flow` 0..1, `freq` waves per image) that calls with the same `field` share, thinner to the tip (`taper`) → `.h`, `.t` (root 0 → tip 1), `.id`, `.mask`, `.root` (p units).
 - `panels(p, depth=4, min=0.12, gap=0.02, bevel=0.02)`: unit cells cut in two up to `depth` times, never below `min` (hull plating) → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.size` (p units), `.level`.
 - `herringbone(p, n=4, mortar=0.04, bevel=0.04)`: planks n × 1 → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.dir`. `chevron(p, …)`: same, in a V.
 - `dist(mask)`: signed distance (uv) to `mask > 0.5`; `outline(mask, w=0.004)`.

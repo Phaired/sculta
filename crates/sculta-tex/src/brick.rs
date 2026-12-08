@@ -82,6 +82,8 @@ pub struct Prep<'a> {
     pub tile: bool,
     /// Per coordinate component: it must repeat (it varies along an axis that tiles).
     pub fit: [bool; 2],
+    /// The program's seed (fields shared by several calls derive from it).
+    pub seed: u32,
 }
 
 /// Point where a pattern is evaluated.
@@ -145,6 +147,7 @@ pub const BRICKS: &[Brick] = &[
             ("edge", 2, 1),
             ("id", 3, 1),
             ("cell", 4, 2),
+            ("vtx", 6, 1),
         ],
         vec2: false,
         reserved: true,
@@ -155,7 +158,15 @@ pub const BRICKS: &[Brick] = &[
         fold: None,
         eval: |a, k, o| {
             let v = noise::voronoi(a.x, a.y, a.c.per, a.seed, k[0]);
-            o[..6].copy_from_slice(&[v.f1, v.f2, v.edge, v.id, v.cx / a.c.sc[0], v.cy / a.c.sc[1]]);
+            o[..7].copy_from_slice(&[
+                v.f1,
+                v.f2,
+                v.edge,
+                v.id,
+                v.cx / a.c.sc[0],
+                v.cy / a.c.sc[1],
+                v.vtx,
+            ]);
         },
     },
     Brick {
@@ -357,6 +368,7 @@ pub const BRICKS: &[Brick] = &[
             ("local", 1, 2),
             ("cell", 3, 2),
             ("edge", 5, 1),
+            ("vtx", 6, 1),
         ],
         vec2: false,
         reserved: false,
@@ -384,7 +396,13 @@ pub const BRICKS: &[Brick] = &[
             } else {
                 (fx.min(1.0 - fx) / a.c.sc[0]).min(fy.min(1.0 - fy) / a.c.sc[1])
             };
-            o[..6].copy_from_slice(&[id, fx, fy, ci, cj, edge]);
+            // to the nearest corner
+            let vtx = if a.c.pw == 1 {
+                edge
+            } else {
+                (fx.min(1.0 - fx) / a.c.sc[0]).hypot(fy.min(1.0 - fy) / a.c.sc[1])
+            };
+            o[..7].copy_from_slice(&[id, fx, fy, ci, cj, edge, vtx]);
         },
     },
     Brick {
@@ -484,9 +502,10 @@ pub const BRICKS: &[Brick] = &[
             r("width", 0.12, 0.005, 2.0),
             p("angle", 90.0),
             r("flow", 0.35, 0.0, 1.0),
-            r("freq", 0.15, 0.0, 4.0),
+            r("freq", 2.0, 0.0, 32.0),
             r("taper", 0.8, 0.0, 1.0),
             i("n", 2.0, 1.0, 4.0),
+            i("field", 0.0, 0.0, 15.0),
         ],
         fields: &[
             ("h", 0, 1),
@@ -500,7 +519,13 @@ pub const BRICKS: &[Brick] = &[
         periodic: true,
         seeded: true,
         dist: &[],
-        prep: None,
+        // the flow lives in uv: calls with the same `field` bend the same way, whatever their scale
+        prep: Some(|x| {
+            let f = x.k[7] as u32;
+            x.k[7] =
+                (noise::hash_u32(x.seed ^ f.wrapping_mul(0x51ED_27A3) ^ 0xF10) & 0xFF_FFFF) as f32;
+            Ok(())
+        }),
         fold: None,
         eval: strands,
     },
@@ -727,24 +752,22 @@ fn strands(a: &At, k: &[f32], o: &mut [f32]) {
     let (len, width, angle, flow, freq, taper) = (k[0], k[1], k[2], k[3], k[4], k[5]);
     let n = k[6] as u32;
     let per = a.c.per;
-    // flow noise: whole periods per tile
-    let fp = per.map(|p| {
-        if p > 0 {
-            ((p as f32 * freq).round() as i32).max(1)
-        } else {
-            0
-        }
-    });
-    let fs = [0, 1].map(|i| {
-        if per[i] > 0 {
-            fp[i] as f32 / per[i] as f32
-        } else {
-            freq
-        }
-    });
+    // flow noise over uv (`freq` cycles across the image, whole ones when tiled), shared by
+    // the calls of the same `field`
+    let tiled = per[0] > 0 || per[1] > 0;
+    let fp = if tiled {
+        (freq.round() as i32).max(1)
+    } else {
+        0
+    };
+    let fq = if tiled { fp as f32 } else { freq };
+    let fseed = k[7] as u32;
     let seed = a.seed;
     let dir = |x: f32, y: f32| {
-        let f = noise::perlin(x * fs[0], y * fs[1], fp, seed ^ 0xF10) - 0.5;
+        let f = match a.c.uv(x, y) {
+            Some([u, v]) => noise::perlin(u * fq, v * fq, [fp; 2], fseed) - 0.5,
+            None => 0.0,
+        };
         let t = (angle + flow * 360.0 * f).to_radians();
         (t.cos(), t.sin())
     };
@@ -1107,6 +1130,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         let at = |x: f32, y: f32| {
             let mut o = [0.0f32; LANES];
@@ -1148,6 +1172,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         let mut k = [0.0, 0.05];
         let mut x = Prep {
@@ -1157,6 +1182,7 @@ mod tests {
             out: [[0.0; 2]; 3],
             tile: true,
             fit: [true; 2],
+            seed: 1,
         };
         hex_prep(&mut x).unwrap();
         let (sc, per) = (x.c.sc, x.c.per);
@@ -1174,6 +1200,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         for (f, n) in [
             (herringbone as fn(&At, &[f32], &mut [f32]), 3.0),

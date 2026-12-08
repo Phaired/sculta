@@ -337,6 +337,7 @@ pub struct Vor {
     pub id: f32,   // random cell id in [0,1) (indices wrapped by per)
     pub cx: f32,   // cell center (feature point), same coordinates as x,y
     pub cy: f32,
+    pub vtx: f32, // distance to the nearest corner of the cell (where three cells meet)
 }
 
 /// Voronoi/Worley. jitter in [0,1]: 0 = regular grid, 1 = fully random.
@@ -382,6 +383,8 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     let cix = ix.wrapping_add(bi);
     let ciy = iy.wrapping_add(bj);
     let mut edge = f32::MAX;
+    // the cell as a polygon around the point (origin), clipped by each neighbour's bisector
+    let mut poly = Poly::square(4.0);
     for j in -2i32..=2 {
         let rh = row_hash(fold(ciy.wrapping_add(j), per[1]), seed);
         for i in -2i32..=2 {
@@ -395,9 +398,13 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
             let dy = ry - mry;
             let l2 = dx * dx + dy * dy;
             if l2 > 1e-12 {
-                let e = (0.5 * ((mrx + rx) * dx + (mry + ry) * dy)) / l2.sqrt();
+                let c = 0.5 * ((mrx + rx) * dx + (mry + ry) * dy);
+                let e = c / l2.sqrt();
                 if e < edge {
                     edge = e;
+                }
+                if e < 2.0 {
+                    poly = poly.clip(dx, dy, c);
                 }
             }
         }
@@ -410,6 +417,48 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
         id: u01(hash_u32(bh ^ 0x68E3_1DA4)),
         cx: x + mrx,
         cy: y + mry,
+        vtx: poly.v[..poly.n]
+            .iter()
+            .map(|q| q[0].hypot(q[1]))
+            .fold(f32::MAX, f32::min),
+    }
+}
+
+/// A small convex polygon (a Voronoi cell), on the stack.
+#[derive(Clone, Copy)]
+struct Poly {
+    v: [[f32; 2]; 32],
+    n: usize,
+}
+
+impl Poly {
+    fn square(r: f32) -> Poly {
+        let mut v = [[0.0; 2]; 32];
+        v[..4].copy_from_slice(&[[-r, -r], [r, -r], [r, r], [-r, r]]);
+        Poly { v, n: 4 }
+    }
+
+    /// The part where `x*dx + y*dy <= c`.
+    fn clip(&self, dx: f32, dy: f32, c: f32) -> Poly {
+        let mut out = Poly {
+            v: [[0.0; 2]; 32],
+            n: 0,
+        };
+        let side = |q: [f32; 2]| q[0] * dx + q[1] * dy - c;
+        for k in 0..self.n {
+            let (a, b) = (self.v[k], self.v[(k + 1) % self.n]);
+            let (sa, sb) = (side(a), side(b));
+            if sa <= 0.0 && out.n < 32 {
+                out.v[out.n] = a;
+                out.n += 1;
+            }
+            if (sa <= 0.0) != (sb <= 0.0) && out.n < 32 {
+                let t = sa / (sa - sb);
+                out.v[out.n] = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                out.n += 1;
+            }
+        }
+        out
     }
 }
 

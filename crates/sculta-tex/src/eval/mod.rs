@@ -135,6 +135,23 @@ pub struct Coord {
     pub pw: u8,
     pub sc: [f32; 2],
     pub per: [i32; 2],
+    /// d(component)/d(uv) before fitting (rows x, y): maps the coordinate back to uv.
+    pub d: [[f32; 2]; 2],
+}
+
+impl Coord {
+    /// uv of the fitted coordinate (x, y), up to a constant offset; None if it does not span uv.
+    pub fn uv(&self, x: f32, y: f32) -> Option<[f32; 2]> {
+        let a = [0, 1].map(|i| self.d[i].map(|v| v * self.sc[i]));
+        let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        if self.pw != 2 || det.abs() < 1e-9 {
+            return None;
+        }
+        Some([
+            (a[1][1] * x - a[0][1] * y) / det,
+            (a[0][0] * y - a[1][0] * x) / det,
+        ])
+    }
 }
 
 #[derive(Debug)]
@@ -971,12 +988,25 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         cx.strs.remove(&s.name);
         cx.vars.insert(s.name.clone(), Var { slot, ty, lin, k });
     }
+    // the line that last sets `name`, for errors about outputs
+    let at = |name: &str| {
+        p.stmts
+            .iter()
+            .rev()
+            .find(|s| s.name == name)
+            .map_or(0, |s| s.line)
+    };
+    let taken = |name: &str| format!(" ('{name}' is an output name: rename a helper variable)");
     let get = |name: &str, want_f: bool| -> Result<Option<u16>, Error> {
         match cx.vars.get(name) {
             None => Ok(None),
             Some(v) if want_f && v.ty != Ty::F => err(
-                0,
-                format!("output '{name}' must be a float, it is a {}", v.ty.name()),
+                at(name),
+                format!(
+                    "output '{name}' must be a float, it is a {}{}",
+                    v.ty.name(),
+                    taken(name)
+                ),
             ),
             Some(v) => Ok(Some(v.slot)),
         }
@@ -1026,12 +1056,13 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         };
         if !ok {
             return err(
-                0,
+                at(x.name),
                 format!(
-                    "output '{}' must be {}, it is a {}",
+                    "output '{}' must be {}, it is a {}{}",
                     x.name,
                     if x.color { "rgb or float" } else { "a float" },
-                    v.ty.name()
+                    v.ty.name(),
+                    taken(x.name)
                 ),
             );
         }
@@ -1044,6 +1075,15 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
     let mut warnings = unread_outputs(&cx);
+    for &(i, slot, _) in &extras {
+        if cx.read.contains(&slot) {
+            let n = EXTRAS[i].name;
+            warnings.push(format!(
+                "line {}: '{n}' is an output (a material layer) and is also read: if it is a helper, rename it",
+                at(n)
+            ));
+        }
+    }
     warnings.extend(cx.warn.iter().cloned());
     let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
     for (k, (s, _)) in cx.out.iter().enumerate() {
