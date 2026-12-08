@@ -28,7 +28,8 @@ pub struct WoodP {
 /// grain: per unit cell).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wood {
-    /// Ring coordinate (years from the pith, continuous): `hash(floor(t))` varies per ring.
+    /// Ring coordinate (years from the pith): `hash(floor(t))` varies per ring and is
+    /// seamless; tiled, `t` wraps by whole rings so it is periodic too.
     pub t: f32,
     /// Position in the ring, 0 = early wood (light, porous) → 1 = late wood (dense, dark).
     pub ring: f32,
@@ -121,15 +122,20 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
     let mut t = noise::irregular(r * n, p.irr, s2) + swirl;
     if p.cut == 0 {
         // the log tapers: along x the face cuts ever younger rings, which cross the pith line
-        // in nested pointed arches (cathedrals). A whole number of rings per period keeps the
-        // ring phase continuous where the ramp wraps; that number, the pace (warped so arches
-        // bunch and stretch) and the direction change from board to board.
+        // in nested pointed arches (cathedrals). The ramp gains a whole number of units per
+        // period, so a whole number `k` of rings per unit keeps the figure periodic; `k`, the
+        // pace (warped so arches bunch and stretch) and the direction change per board.
         let k = (p.taper * n * (0.45 + 1.1 * u4)).round();
         let (rpx, rsx) = per_scale(per[0], 0.25);
         let pace = noise::fbm(x * rsx, u1 * 71.0, [rpx, 0], s2 ^ 13, 2, 0.5, 2.0) - 0.5;
         let ramp = x * dsx + 0.6 * drift + 0.35 * pace / rsx.max(1e-3) * dsx + u3;
         let dir = if u1 < 0.5 { 1.0 } else { -1.0 };
-        t += k * dir * (ramp - ramp.floor());
+        t += k * dir * ramp;
+        if dpx > 0 && k > 0.0 {
+            // over a period t gains k * dpx whole rings: wrapping by that keeps the ring index
+            // (floor(t)) periodic, and its jumps fall on ring boundaries
+            t = t.rem_euclid(k * dpx as f32);
+        }
     }
     let ring = t - t.floor();
     let early = 1.0 - smooth(0.12, 0.38, ring);
@@ -362,7 +368,14 @@ mod tests {
                 let (x, y) = (k as f32 * 0.137 % 3.0, k as f32 * 0.071 % 2.0);
                 let a = wood(x, y, per, 5, &p);
                 let b = wood(x + 3.0, y - 2.0, per, 5, &p);
-                assert!((a.t - b.t).abs() < 1e-3, "cut {cut} t {} {}", a.t, b.t);
+                // t may wrap by whole rings (see `Wood::t`)
+                let dt = a.t - b.t;
+                assert!(
+                    (dt - dt.round()).abs() < 1e-3,
+                    "cut {cut} t {} {}",
+                    a.t,
+                    b.t
+                );
                 assert!((a.pore - b.pore).abs() < 1e-3 && (a.ray - b.ray).abs() < 1e-3);
                 for v in [a.ring, a.pore, a.ray, a.board] {
                     assert!((0.0..=1.0).contains(&v), "{a:?}");
@@ -421,19 +434,28 @@ mod tests {
     #[test]
     fn wood_cathedrals_keep_rings_continuous() {
         // the taper ramp wraps by whole rings: along a board the ring phase never jumps
+        // and the ring index floor(t) only changes where a ring boundary is crossed, also
+        // across the tile wrap (x = 4 back to 0)
         let p = WoodP { taper: 0.5, ..WP };
         for y in [0.3, 0.5, 1.7] {
-            let mut prev = wood(0.0, y, [4, 2], 4, &p).ring;
-            for k in 1..4000 {
-                let r = wood(k as f32 * 0.001, y, [4, 2], 4, &p).ring;
-                let d = (r - prev).abs();
+            let mut prev = wood(0.0, y, [4, 2], 4, &p);
+            for k in 1..=4000 {
+                let x = k as f32 * 0.001;
+                let w = wood(x, y, [4, 2], 4, &p);
+                let d = (w.ring - prev.ring).abs();
                 assert!(
                     d.min(1.0 - d) < 0.25,
-                    "jump {prev} -> {r} at x {}",
-                    k as f32 * 0.001
+                    "jump {} -> {} at x {x}",
+                    prev.ring,
+                    w.ring
                 );
-                prev = r;
+                if d < 0.5 {
+                    assert_eq!(w.t.floor(), prev.t.floor(), "ring index jump at x {x}");
+                }
+                prev = w;
             }
+            let w0 = wood(0.0, y, [4, 2], 4, &p);
+            assert_eq!(prev.t.floor(), w0.t.floor(), "seam at the tile wrap");
         }
     }
 
