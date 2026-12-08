@@ -135,7 +135,7 @@ pub(super) fn bake_material(
             )
         })?)
     };
-    let mut warn: Vec<String> = vec![];
+    let mut warn: Vec<String> = c0.warnings.iter().map(|w| format!("{name}: {w}")).collect();
     if tex.size > 0 && !tex.size.is_power_of_two() {
         warn.push(format!(
             "size={} of '{name}' rounds up to {} (images are powers of two)",

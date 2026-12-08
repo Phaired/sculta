@@ -1,7 +1,7 @@
 //! Builtin arguments (positional or named, typed, constant) and the shapes.
 use super::{
     konst, lin_sc, sc1, sc2, suggest, BlurPass, Cx, Error, Expr, Lin, Sd, SdN, Ty, F1, LZ,
-    MAX_POLY, N, R, Z,
+    MAX_PASSES, MAX_POLY, N, R, Z,
 };
 
 impl Cx {
@@ -118,6 +118,11 @@ impl Cx {
                 ));
             }
             // like blur: a pass renders the value over the whole image, then its gradient
+            if self.blurs.len() >= MAX_PASSES {
+                return self.e(format!(
+                    "too many blur/grad passes ({MAX_PASSES} max per texture)"
+                ));
+            }
             let k = self.blurs.len() as u16;
             self.blurs.push(BlurPass {
                 stmt: self.out.len(),

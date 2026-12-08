@@ -114,11 +114,7 @@ impl Cx {
     }
 
     pub(super) fn bind(&mut self, name: &str, b: Bound) -> Saved {
-        let old = (
-            self.vars.remove(name),
-            self.strs.remove(name),
-            self.records.remove(name),
-        );
+        let old = self.take(name);
         let name = name.to_string();
         match b {
             Bound::V(v) => {
@@ -132,6 +128,23 @@ impl Cx {
             }
         }
         old
+    }
+
+    /// Removes the binding of `name`, returned for [`Cx::unbind`].
+    fn take(&mut self, name: &str) -> Saved {
+        (
+            self.vars.remove(name),
+            self.strs.remove(name),
+            self.records.remove(name),
+        )
+    }
+
+    /// Binds a parameter or local of the def being expanded (undone when it returns).
+    fn bind_local(&mut self, name: &str, b: Bound) {
+        let old = self.bind(name, b);
+        if let Some(f) = self.frames.last_mut() {
+            f.push((name.to_string(), old));
+        }
     }
 
     pub(super) fn unbind(&mut self, name: &str, old: Saved) {
@@ -154,10 +167,28 @@ impl Cx {
         match e {
             Expr::Rec(_) => true,
             Expr::Var(n) => self.records.contains_key(n),
-            Expr::Call(n, ..) => self
+            Expr::Call(n, ..) => self.defs.get(n).is_some_and(|d| self.returns_rec(d, 0)),
+            _ => false,
+        }
+    }
+
+    /// Whether the body of `d` is a record: a `{...}`, a call of a def returning one, or a local
+    /// holding one (`def oak(p) = flatsawn(p*2)`).
+    fn returns_rec(&self, d: &Def, depth: usize) -> bool {
+        let mut e = &d.body;
+        // `return w` of a local `w = ...`: the local's expression decides
+        while let Expr::Var(n) = e {
+            match d.locals.iter().rev().find(|l| &l.1 == n) {
+                Some(l) => e = &l.2,
+                None => return false,
+            }
+        }
+        match e {
+            Expr::Rec(_) => true,
+            Expr::Call(n, ..) if depth < MAX_DEF_NESTING => self
                 .defs
                 .get(n)
-                .is_some_and(|d| matches!(d.body, Expr::Rec(_))),
+                .is_some_and(|c| c.name != d.name && self.returns_rec(c, depth + 1)),
             _ => false,
         }
     }
@@ -263,7 +294,17 @@ impl Cx {
         }
         let line = self.line;
         self.stack.push(name.clone());
-        let mut saved = vec![];
+        // the caller's parameters and locals are out of scope: what they hid comes back
+        let outer = self.frames.last().cloned().unwrap_or_default();
+        let hidden: Vec<(String, Saved)> = outer
+            .into_iter()
+            .map(|(n, old)| {
+                let cur = self.take(&n);
+                self.unbind(&n, old);
+                (n, cur)
+            })
+            .collect();
+        self.frames.push(vec![]);
         let mut r: Result<(), Error> = Ok(());
         // defaults are evaluated after the previous parameters are bound
         for ((pn, dflt), v) in d.params.iter().zip(vals) {
@@ -273,7 +314,7 @@ impl Cx {
                 (None, None) => self.e(format!("{name}(): missing argument '{pn}'")),
             };
             match b {
-                Ok(b) => saved.push((pn, self.bind(pn, b))),
+                Ok(b) => self.bind_local(pn, b),
                 Err(e) => {
                     r = Err(e);
                     break;
@@ -289,7 +330,7 @@ impl Cx {
                     break;
                 }
                 match self.arg(e) {
-                    Ok(b) => saved.push((n, self.bind(n, b))),
+                    Ok(b) => self.bind_local(n, b),
                     Err(e) => {
                         r = Err(e);
                         break;
@@ -303,8 +344,11 @@ impl Cx {
         });
         self.line = line;
         self.stack.pop();
-        for (pn, old) in saved.into_iter().rev() {
-            self.unbind(pn, old);
+        for (n, old) in self.frames.pop().unwrap_or_default().into_iter().rev() {
+            self.unbind(&n, old);
+        }
+        for (n, cur) in hidden.into_iter().rev() {
+            self.unbind(&n, cur);
         }
         r.map_err(|mut e| {
             if e.line == d.line && d.line != line {

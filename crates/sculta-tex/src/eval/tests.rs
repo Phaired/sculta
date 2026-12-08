@@ -1467,7 +1467,11 @@ fn block_defs_return_records() {
             "def f(x) =\n  y = x\n  base = 1\n  rgb(1)",
             "expected `name = expression`",
         ),
-        ("base = rgb({a=1})", "only valid as what a def returns"),
+        ("base = rgb({a=1})", "read one of its fields"),
+        (
+            "def f(uv) = uv\nbase = rgb(f(1))",
+            "parameter 'uv' is reserved",
+        ),
         (
             "def f(x) =\n  uv = x\n  return {a=uv}\nbase = rgb(f(1).a)",
             "reserved",
@@ -1502,4 +1506,37 @@ fn use_imports_library_defs() {
         1e-6,
         "own def",
     );
+}
+
+/// A non-finite value is 0 in a blur (not a black image); passes are bounded.
+#[test]
+fn blur_ignores_inf_and_passes_are_bounded() {
+    let inf = gray(
+        "x = sel(uv.x*32, 1/(uv.x*0), 0.5)\nbase = rgb(blur(x, r=0.2))",
+        32,
+    );
+    let mid = inf.base[16 * 32 + 16][0];
+    assert!(
+        mid > 0.4 && mid < 0.6,
+        "a single inf does not blacken the blur: {mid}"
+    );
+    let mut src = String::new();
+    for i in 0..17 {
+        src += &format!("b{i} = blur(uv.x, r=0.01)\n");
+    }
+    src += "base = rgb(b0)";
+    assert!(fails(&src).contains("too many blur/grad passes"));
+}
+
+/// A variable no one reads, named like an output, is reported (the texture still builds).
+#[test]
+fn unread_outputs_warn() {
+    let c = build(
+        "base = rgb(0.5)\nheigth = uv.x\nclearcoat = 1\ntmp = 2\nband = 1\nrough = band",
+        1,
+    )
+    .unwrap();
+    assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+    assert!(c.warnings[0].contains("did you mean 'height'"));
+    assert!(c.warnings[1].contains("not an output"));
 }

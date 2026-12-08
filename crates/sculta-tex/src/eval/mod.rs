@@ -252,6 +252,8 @@ pub struct BlurPass {
 }
 
 pub struct Compiled {
+    /// Likely mistakes that still compile (`heigth = ...`, an output this format lacks).
+    pub warnings: Vec<String>,
     pub stmts: Vec<(u16, N)>,
     pub nslots: usize,
     pub blurs: Vec<BlurPass>,
@@ -376,6 +378,8 @@ const MAX_DEF_NESTING: usize = 32;
 const MAX_WORK: u32 = 200_000;
 /// Slots per program (statements, def arguments, hidden values).
 const MAX_SLOTS: u16 = 60_000;
+/// Whole-image passes per program (`blur`, `grad`): each one holds an image in memory.
+const MAX_PASSES: usize = 16;
 
 struct Cx {
     seed: u32,
@@ -389,6 +393,8 @@ struct Cx {
     strs: HashMap<String, StrV>,
     /// Record variables (`w = flatsawn(p)`), read field by field (`w.ring`).
     records: HashMap<String, Rec>,
+    /// Slots of the variables read by name (for the unread-output warnings).
+    read: std::collections::HashSet<u16>,
     nslots: u16,
     blurs: Vec<BlurPass>,
     /// Compiled statements (including the hidden slots of def arguments).
@@ -396,6 +402,9 @@ struct Cx {
     defs: HashMap<String, Def>,
     /// Defs being expanded (recursion detection).
     stack: Vec<String>,
+    /// Per def being expanded: its parameters and locals with what each one hides. A def
+    /// sees the names of the program, never those of the def calling it.
+    frames: Vec<Vec<(String, Saved)>>,
     unrolled: u32,
     /// Current nesting of [`Cx::expr`] (def bodies expanded in place included).
     depth: usize,
@@ -596,6 +605,55 @@ fn suggest<'a>(w: &str, cands: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
+/// The outputs a `.ftex` can set.
+pub const OUTPUTS: [&str; 6] = ["base", "rough", "metal", "height", "alpha", "emit"];
+
+/// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
+const NOT_OUTPUTS: [&str; 16] = [
+    "albedo",
+    "color_out",
+    "diffuse",
+    "roughness",
+    "metallic",
+    "metalness",
+    "normal",
+    "bump",
+    "displacement",
+    "opacity",
+    "emission",
+    "emissive",
+    "ao",
+    "occlusion",
+    "specular",
+    "clearcoat",
+];
+
+/// One warning per variable that no output reads and whose name looks like an output.
+fn unread_outputs(cx: &Cx) -> Vec<String> {
+    let mut names: Vec<(&String, &Var)> = cx.vars.iter().collect();
+    names.sort_by_key(|(_, v)| v.slot);
+    names
+        .into_iter()
+        .filter(|(n, v)| !cx.read.contains(&v.slot) && !OUTPUTS.contains(&n.as_str()))
+        .filter_map(|(n, _)| {
+            // a typo of an output: 1 edit, 2 for longer names (`heigth`)
+            let near = OUTPUTS
+                .into_iter()
+                .find(|o| lev(n, o) <= if n.len() >= 5 { 2 } else { 1 });
+            if let Some(o) = near {
+                Some(format!("'{n}' is never read (did you mean '{o}'?)"))
+            } else if NOT_OUTPUTS.contains(&n.as_str()) {
+                Some(format!(
+                    "'{n}' is never read: not an output (outputs: {})",
+                    OUTPUTS.join(", ")
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn konst(n: &N) -> Option<V> {
     if let N::Const(v) = n {
         Some(*v)
@@ -667,11 +725,13 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         vars: HashMap::new(),
         strs: HashMap::new(),
         records: HashMap::new(),
+        read: Default::default(),
         nslots: 0,
         blurs: vec![],
         out: vec![],
         defs: HashMap::new(),
         stack: vec![],
+        frames: vec![],
         unrolled: 0,
         depth: 0,
         work: 0,
@@ -685,6 +745,15 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
             return err(
                 d.line,
                 format!("'{}' is reserved, pick another name", d.name),
+            );
+        }
+        if let Some(q) = d.params.iter().find(|q| reserved(&q.0)) {
+            return err(
+                d.line,
+                format!(
+                    "def {}: parameter '{}' is reserved, pick another name",
+                    d.name, q.0
+                ),
             );
         }
     }
@@ -791,11 +860,13 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .flatten()
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
+    let warnings = unread_outputs(&cx);
     let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
     for (k, (s, _)) in cx.out.iter().enumerate() {
         slot_stmt[*s as usize] = k as u32;
     }
     Ok(Compiled {
+        warnings,
         rough,
         metal,
         height,

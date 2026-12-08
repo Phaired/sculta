@@ -2,7 +2,7 @@
 use super::{
     brick, builtins, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1,
     sc_row, suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty,
-    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_WORK, N, NK, R, SHAPES, V, Z,
+    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, N, NK, R, SHAPES, V, Z,
 };
 
 impl Cx {
@@ -85,11 +85,14 @@ impl Cx {
                     Ty::V2,
                     [[self.scale, 0.0], [0.0, self.scale], [0.0; 2]],
                 )),
-                _ => match self.vars.get(n) {
-                    Some(v) => match v.k {
-                        Some(k) => Ok((N::Const(k), v.ty, LZ)),
-                        None => Ok((N::Slot(v.slot), v.ty, v.lin)),
-                    },
+                _ => match self.vars.get(n).cloned() {
+                    Some(v) => {
+                        self.read.insert(v.slot);
+                        match v.k {
+                            Some(k) => Ok((N::Const(k), v.ty, LZ)),
+                            None => Ok((N::Slot(v.slot), v.ty, v.lin)),
+                        }
+                    }
                     None if self.records.contains_key(n) => {
                         let list: Vec<&str> =
                             self.records[n].iter().map(|x| x.0.as_str()).collect();
@@ -158,7 +161,9 @@ impl Cx {
                 let rb = self.num(b, "operator")?;
                 self.bin(f, ra, rb)
             }
-            Expr::Rec(_) => self.e("a record {...} is only valid as what a def returns"),
+            Expr::Rec(_) => {
+                self.e("a record {...} is not a value: read one of its fields (`{a=1}.a`)")
+            }
             Expr::Field(a, f) if self.is_rec(a) => self.rec_field(a, f),
             Expr::Field(a, f) => {
                 let (n, t, l) = self.expr(a)?;
@@ -754,6 +759,11 @@ impl Cx {
                 let pr = self.params(name, pos, 1, named, &[("r", 0.01)])?;
                 let (a, t, _) = self.num(&pos[0], name)?;
                 let w = t.w();
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
                 let k = self.blurs.len() as u16;
                 self.blurs.push(BlurPass {
                     stmt: self.out.len(),

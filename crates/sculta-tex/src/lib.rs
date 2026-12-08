@@ -236,7 +236,12 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             })
             .collect();
         let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
-        let mut data: Vec<f32> = rows.into_iter().flat_map(|r| r.0).collect();
+        // an inf or NaN pixel would spread over the whole blur: it counts as 0, like the outputs
+        let mut data: Vec<f32> = rows
+            .into_iter()
+            .flat_map(|r| r.0)
+            .map(|v| if v.is_finite() { v } else { 0.0 })
+            .collect();
         let ch = if bp.grad {
             data = noise::gradient(&data, r, res as f32, c.tile);
             2
@@ -360,6 +365,8 @@ pub struct Info {
     pub aa: u32,
     /// `(name, kind: "num"|"color"|"str", default as text)` of each `param`.
     pub params: Vec<(String, &'static str, String)>,
+    /// Likely mistakes that still compile, see [`Compiled::warnings`].
+    pub warnings: Vec<String>,
 }
 
 impl std::fmt::Display for Info {
@@ -374,6 +381,9 @@ impl std::fmt::Display for Info {
         )?;
         for (n, k, d) in &self.params {
             write!(f, "\n  param {n} ({k}) = {d}")?;
+        }
+        for w in &self.warnings {
+            write!(f, "\n  WARN {w}")?;
         }
         Ok(())
     }
@@ -398,6 +408,7 @@ pub fn check_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Info,
             .iter()
             .map(|q| (q.name.clone(), q.def.kind(), q.def.text()))
             .collect(),
+        warnings: c.warnings,
     })
 }
 
@@ -426,6 +437,9 @@ pub fn write_textures(
                 bake::AUTO_SIZE_MAX.max(c.size),
             )
         };
+        if s == seeds[0] {
+            lines.extend(c.warnings.iter().map(|w| format!("WARN {w}")));
+        }
         let img = render(&c, res, c.aa);
         let px = c.text_px(res);
         let nrm = output::normals(&img);

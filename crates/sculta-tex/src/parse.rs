@@ -668,6 +668,11 @@ fn use_line(p: &mut Program, name: &str, line: usize, depth: u8) -> Result<(), E
         if p.defs.iter().any(|x| x.name == d.name) {
             continue;
         }
+        // errors inside a library def point at the `use` line
+        d.line = line;
+        for l in &mut d.locals {
+            l.0 = line;
+        }
         d.at = at;
         p.defs.push(d);
     }
