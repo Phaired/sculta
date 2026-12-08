@@ -77,7 +77,8 @@ pub(super) fn shell_png(
     if px.len() <= 256 || used.len() > 256 {
         return Ok(None);
     }
-    // colours per step: weight = sqrt(texels) * spread, at least one per used step
+    // colours per step: weight = sqrt(texels) * spread, at least three per used step (a sparse
+    // step still mixes dark and pale hair) when the palette allows
     let weight: Vec<f64> = by
         .iter()
         .map(|v| {
@@ -95,10 +96,11 @@ pub(super) fn shell_png(
         })
         .collect();
     let mut k = vec![0usize; by.len()];
+    let floor = if used.len() * 3 <= 256 { 3 } else { 1 };
     for &l in &used {
-        k[l] = 1;
+        k[l] = floor.min(by[l].len());
     }
-    for _ in used.len()..256 {
+    for _ in k.iter().sum::<usize>()..256 {
         // the next colour goes to the step that needs it most (and has distinct texels left)
         let best = used
             .iter()
@@ -127,9 +129,13 @@ pub(super) fn shell_png(
     let mut first = vec![0usize; by.len()];
     let mut plte = Vec::with_capacity(768);
     let mut trns = Vec::with_capacity(256);
+    // each step's alpha: the middle byte of those in that step (a byte that is, so the cutoff
+    // floor at many layers cannot push it into another step)
+    let in_step = |l: usize| (0..=255u8).filter(move |&b| step(b, n) == l);
     for l in 0..by.len() {
         first[l] = trns.len();
-        let a = (255.0 * l as f32 / n as f32).round() as u8;
+        let bytes: Vec<u8> = in_step(l).collect();
+        let a = bytes.get(bytes.len() / 2).copied().unwrap_or(0);
         for c in &pals[l] {
             plte.extend(c.map(|v| v.round().clamp(0.0, 255.0) as u8));
             trns.push(a);
@@ -160,7 +166,13 @@ mod tests {
 
     #[test]
     fn shell_palette_keeps_every_texel_in_its_layers() {
-        let (w, h, n) = (64u32, 64u32, 8u32);
+        for n in 1..=64 {
+            keeps_layers(n);
+        }
+    }
+
+    fn keeps_layers(n: u32) {
+        let (w, h) = (64u32, 64u32);
         let mut rgb = vec![];
         let mut alpha = vec![];
         for i in 0..w * h {
@@ -177,15 +189,18 @@ mod tests {
         assert_eq!(buf.len(), (w * h * 4) as usize);
         let mut err = 0u32;
         for (i, p) in buf.chunks_exact(4).enumerate() {
-            assert_eq!(step(p[3], n), step(alpha[i], n), "texel {i} changed layers");
-            err = err.max(
-                (0..3)
-                    .map(|c| (p[c] as i32 - rgb[i * 3 + c] as i32).unsigned_abs())
-                    .max()
-                    .unwrap(),
+            assert_eq!(
+                step(p[3], n),
+                step(alpha[i], n),
+                "n={n}: texel {i} changed layers"
             );
+            err += (0..3)
+                .map(|c| (p[c] as i32 - rgb[i * 3 + c] as i32).unsigned_abs())
+                .sum::<u32>();
         }
-        assert!(err < 40, "colour error {err}");
+        // a full-RGB gradient split over up to 65 steps: only the mean error is bounded
+        let mean = err as f32 / (w * h * 3) as f32;
+        assert!(mean < 12.0, "n={n}: mean colour error {mean}");
         // deterministic
         assert_eq!(png, shell_png(w, h, &rgb, &alpha, n).unwrap().unwrap());
     }
