@@ -102,3 +102,23 @@ fn scene_export_warns_about_floating_parts_unless_allowed() {
     };
     assert!(lint.contains("[WARN|FLOATING_PART] seat:"), "{lint}");
 }
+
+#[test]
+fn eval_renders_through_a_camera_frame() {
+    let dir = std::env::temp_dir().join(format!("sculta_cli_cam_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("test setup");
+    let cam = dir.join("cam.json");
+    std::fs::write(&cam, r#"{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":80,"height":60,"fov_y_degrees":40}"#)
+        .expect("test setup");
+    let png = dir.join("e.png");
+    let (code, err) =
+        run_sculta(&["eval", "--render", png.to_str().unwrap(), "--camera", cam.to_str().unwrap(), "-"], "b = box(1, 1, 1)\n");
+    assert_eq!(code, 0, "{err}");
+    let b = std::fs::read(&png).expect("png");
+    let be = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    assert_eq!((be(16), be(20)), (80, 60), "the camera's frame size");
+    let (code, err) = run_sculta(&["eval", "--camera", cam.to_str().unwrap(), "-"], "b = box(1, 1, 1)\n");
+    assert_eq!(code, 2);
+    assert!(err.contains("--render"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

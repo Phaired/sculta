@@ -756,6 +756,10 @@ struct Parser<'a> {
     macros: HashMap<String, MacroDef>,
     last_stmt_bare_selector: Option<(usize, String, String)>,
     pending_group: Option<String>,
+    /// Name being assigned by the current statement (`pieds = inst(...)` -> `pieds`).
+    stmt_target: Option<String>,
+    /// Instance sets named by default (no `name=`) so far, with their line.
+    auto_inst: HashMap<String, usize>,
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
@@ -897,7 +901,10 @@ impl<'a> Parser<'a> {
                 self.bump(); // ident
                 self.bump(); // '='
                 let rhs_start = self.pos;
-                let val = self.parse_pipe()?;
+                self.stmt_target = Some(name.clone());
+                let val = self.parse_pipe();
+                self.stmt_target = None;
+                let val = val?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -1976,14 +1983,29 @@ impl<'a> Parser<'a> {
                     .or_else(|| arg_names.kw.get("part").map(String::as_str))
                     .or_else(|| arg_names.kw.get("proto").map(String::as_str))
                     .map(|s| s.trim_start_matches('_'))
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("inst");
-                let inst_name = kw
-                    .get("name")
-                    .map(|v| v.as_str(&ctx))
-                    .transpose()?
-                    .unwrap_or(default_name)
-                    .to_string();
+                    .filter(|s| !s.is_empty());
+                let target = self.stmt_target.as_deref().map(|s| s.trim_start_matches('_')).filter(|s| !s.is_empty());
+                let inst_name = match kw.get("name") {
+                    Some(v) => v.as_str(&ctx)?.to_string(),
+                    None => {
+                        // the prototype's variable, else the assigned name, else "inst"; a
+                        // default name taken by an earlier line is never silently replaced
+                        let earlier = |n: &str| self.auto_inst.get(n).filter(|&&l| l != line).copied();
+                        let pick = [default_name, target, Some("inst")]
+                            .into_iter()
+                            .flatten()
+                            .find(|n| earlier(n).is_none());
+                        let Some(pick) = pick else {
+                            let n = default_name.or(target).unwrap_or("inst");
+                            return Err(format!(
+                                "{ctx}: an earlier inst() on line {} is already named '{n}'; pass name=\"...\" to keep both",
+                                earlier(n).unwrap_or(line)
+                            ));
+                        };
+                        self.auto_inst.insert(pick.to_string(), line);
+                        pick.to_string()
+                    }
+                };
                 let transforms: Vec<sculta_core::instancing::Trs> = (0..n)
                     .map(|i| {
                         sculta_core::instancing::Trs::from_translation_rot_deg_scale(
@@ -2955,6 +2977,8 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         macros: HashMap::new(),
         last_stmt_bare_selector: None,
         pending_group: None,
+        stmt_target: None,
+        auto_inst: HashMap::new(),
         bool_read_depth: 0,
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
