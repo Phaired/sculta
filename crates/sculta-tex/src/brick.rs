@@ -317,8 +317,11 @@ fn bond_prep(x: &mut Prep) -> Result<(), String> {
     let (w, h, off) = (x.k[0], x.k[1], x.k[3]);
     let l = x.l;
     let mut per = [0i32; 2];
+    let (px, py) = (
+        crate::eval::axis_scale(l[0]).unwrap_or(0.0),
+        crate::eval::axis_scale(l[1]).unwrap_or(0.0),
+    );
     if x.tile {
-        let (px, py) = (l[0][0].abs(), l[1][1].abs());
         if px > 1e-4 {
             let n = (px / w).round().max(1.0);
             x.c.sc[0] = n * w / px;
@@ -338,7 +341,7 @@ fn bond_prep(x: &mut Prep) -> Result<(), String> {
     }
     x.c.per = per;
     x.out = *l;
-    x.out[2] = [l[0][0].abs() * x.c.sc[0] / w, l[1][1].abs() * x.c.sc[1] / h];
+    x.out[2] = [px * x.c.sc[0] / w, py * x.c.sc[1] / h];
     Ok(())
 }
 

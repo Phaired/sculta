@@ -473,6 +473,53 @@ fn keep_sc(l: Lin, t: Ty) -> Lin {
     }
 }
 
+/// Scale of a coordinate component that follows a single uv axis (|d/du| or |d/dv|), if so.
+pub fn axis_scale(row: [f32; 2]) -> Option<f32> {
+    let (a, b) = (row[0].abs(), row[1].abs());
+    match (a > 1e-4, b > 1e-4) {
+        (true, false) => Some(a),
+        (false, true) => Some(b),
+        _ => None,
+    }
+}
+
+/// Tile fitting of one coordinate component of gradient `row` (d/du, d/dv): (scale, period)
+/// such that a whole uv period moves it by whole periods; None when unknown (not linear in uv);
+/// Err(ratio) when it mixes the axes in a ratio that never closes.
+fn tile_fit(row: [f32; 2], min_per: i32) -> Result<Option<(f32, i32)>, f32> {
+    let (a, b) = (row[0].abs(), row[1].abs());
+    if let Some(s) = axis_scale(row) {
+        let n = s.round().max(min_per as f32);
+        return Ok(Some((n / s, n as i32)));
+    }
+    if a <= 1e-4 {
+        return Ok(None);
+    }
+    let (lo, hi) = (a.min(b), a.max(b));
+    let r = hi / lo;
+    let Some(m) = (1..=8).find(|&m| {
+        let x = r * m as f32;
+        (x - x.round()).abs() < 1e-3 * x
+    }) else {
+        return Err(r);
+    };
+    let q = (r * m as f32).round() as i32;
+    let g = gcd(m, q);
+    // lo -> k*m and hi -> k*q whole periods of k*g
+    let k = ((lo / m as f32).round() as i32)
+        .max(1)
+        .max((min_per + g - 1) / g);
+    Ok(Some((k as f32 * m as f32 / lo, k * g)))
+}
+
+fn gcd(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a.abs()
+    } else {
+        gcd(b, a % b)
+    }
+}
+
 fn lev(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
@@ -1178,26 +1225,29 @@ impl Cx {
         )
     }
 
-    fn coord(&self, p: N, t: Ty, l: &Lin, fname: &str) -> Result<Coord, Error> {
+    /// Coordinate of a lattice function. With `tile`, each component is rescaled so that one
+    /// image period holds a whole number (at least `min_per`) of lattice periods, whichever uv
+    /// axis it follows (swapped, mirrored or mixed in a rational ratio such as 45°).
+    fn coord(&self, p: N, t: Ty, l: &Lin, fname: &str, min_per: i32) -> Result<Coord, Error> {
         if !matches!(t, Ty::F | Ty::V2) {
             return self.e(format!(
                 "{fname} expects a float or vec2 coordinate, got {}",
                 t.name()
             ));
         }
-        let (px, py) = if t == Ty::F {
-            let r = l[0];
-            (if r[0].abs() > 1e-6 { r[0] } else { r[1] }, 0.0)
-        } else {
-            (l[0][0], l[1][1])
-        };
         let mut sc = [1.0; 2];
         let mut per = [0; 2];
-        for (i, pp) in [px, py].into_iter().enumerate() {
-            if self.tile && pp.abs() > 1e-4 {
-                let lr = pp.abs().round().max(1.0);
-                sc[i] = lr / pp.abs();
-                per[i] = lr as i32;
+        if self.tile {
+            for i in 0..t.w() as usize {
+                match tile_fit(l[i], min_per) {
+                    Ok(Some((s, n))) => (sc[i], per[i]) = (s, n),
+                    Ok(None) => {}
+                    Err(r) => {
+                        return self.e(format!(
+                            "{fname}: with `tile`, a coordinate mixing uv.x and uv.y in ratio {r:.3} cannot repeat seamlessly (turn by multiples of 90° or 45°, or use integer ratios)"
+                        ))
+                    }
+                }
             }
         }
         Ok(Coord {
@@ -1529,7 +1579,8 @@ impl Cx {
                     vec![1.0, 0.5, 2.0, p[0]]
                 };
                 let (p, t, l) = self.expr(&pos[0])?;
-                let c = self.coord(p, t, &l, name)?;
+                // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
+                let c = self.coord(p, t, &l, name, 2)?;
                 let s = self.next_seed(pr[3] as u32);
                 Ok((
                     N::Noise(
@@ -1557,7 +1608,7 @@ impl Cx {
                 if t != Ty::V2 {
                     return self.e(format!("warp expects a vec2 coordinate, got {}", t.name()));
                 }
-                let c = self.coord(p, t, &l, name)?;
+                let c = self.coord(p, t, &l, name, 2)?;
                 let s = self.next_seed(pr[3] as u32);
                 // integer freq to stay periodic
                 let fq = if self.tile {
@@ -2531,7 +2582,7 @@ impl Cx {
                 t.name()
             ));
         }
-        let mut c = self.coord(p, t, &l, name)?;
+        let mut c = self.coord(p, t, &l, name, 1)?;
         if !b.periodic {
             (c.sc, c.per) = ([1.0; 2], [0; 2]);
         }
@@ -3621,6 +3672,45 @@ mod tests {
     }
     fn fails(src: &str) -> String {
         build(src, 1).err().expect(src).to_string()
+    }
+
+    /// Mean jump across the tile seam (last column -> first, last row -> first) over the mean
+    /// jump between neighbouring pixels: about 1 when the tile repeats seamlessly.
+    fn seam_ratio(src: &str) -> f32 {
+        let n = 64usize;
+        let img = gray(src, n as u32);
+        let at = |x: usize, y: usize| img.base[(y % n) * n + (x % n)][0];
+        let (mut seam, mut inner) = (0.0, 0.0);
+        for k in 0..n {
+            seam += (at(n - 1, k) - at(n, k)).abs() + (at(k, n - 1) - at(k, n)).abs();
+            for j in 0..n - 1 {
+                inner += (at(j, k) - at(j + 1, k)).abs() + (at(k, j) - at(k, j + 1)).abs();
+            }
+        }
+        let inner = inner / (n - 1) as f32;
+        assert!(inner > 0.5, "flat image: {src}");
+        seam / inner
+    }
+
+    #[test]
+    fn tile_seams_whatever_the_axis() {
+        for e in [
+            "noise(pos)",
+            "fbm(pos*3)",
+            "fbm(pos.yx*3)",
+            "fbm(vec(-pos.y, pos.x)*2.6)",
+            "fbm(vec(pos.x + pos.y, pos.y - pos.x)*2)",
+            "voronoi(pos.yx*4.3).f1",
+            "weave(pos.yx*8).h",
+            "bricks(pos.yx*vec(3, 5)).edge",
+            "wood(pos.yx*vec(2, 3), knots=0.5).ring",
+            "scatter(pos.yx*5).d",
+        ] {
+            let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+            assert!(r < 2.5, "{e}: seam {r}");
+        }
+        let e = fails("size 64 tile\nbase = rgb(fbm(vec(pos.x + 0.37*pos.y, pos.y)))");
+        assert!(e.contains("cannot repeat seamlessly"), "{e}");
     }
 
     #[test]
