@@ -231,7 +231,7 @@ export class ScultaEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex`). */
+  /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex|lang`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): ScultaSession;
@@ -253,5 +253,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex`). */
+/** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex|lang`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;

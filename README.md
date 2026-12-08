@@ -225,9 +225,14 @@ This branch (`showcase`) is a snapshot of [`feat/textures`](https://github.com/P
 
 ### Also on this fork
 
-Two geometry fixes from branch [`feat/geom-fixes`](https://github.com/Phaired/sculta/tree/feat/geom-fixes), merged here but not proposed upstream:
+From branch [`feat/geom-fixes`](https://github.com/Phaired/sculta/tree/feat/geom-fixes), merged here but not proposed upstream:
 
 - **Cuts after `deform("lattice")` stay watertight.** Before deforming, only the edges that are too long are split, so a groove cut into a lattice-shaped body passes `--strict`. A mouse body drops from 28,640 to about 4,600 faces.
 - **`bevel("all", r, segs=8)` rounds.** Any edge set gets a real fillet with spherical corners where the three fillets share a centre, instead of falling back to a one-segment chamfer. `segs=1` is unchanged.
+- **Floating parts are flagged.** A `--scene` export or render warns when a group of parts touches neither the rest of the scene nor the ground, and names the nearest part and the gap (lint `FLOATING_PART`; `--allow-floating` for exploded views).
+- **`inst()` names cannot collide silently.** Without `name=`, a second `inst()` that would reuse an earlier default name is an error asking for `name=`.
+- **`eval --camera FILE`** frames `--render` like `sculta render --camera`.
+
+Language additions kept to this fork (several `for` clauses, `if` filters, `xs[i]` and slices, comparisons and `and`/`or`/`not`, `x in xs`, lazy `a if c else b`, `**`, `str(n)`, `linspace enumerate zip sum rev lerp`, `group([...])`, and a `def` as a pipe step: `box(1, 1, 1) | lift(2)` calls `lift(box(1, 1, 1), 2)`). The full list is `sculta spec --topic lang`.
 
 License: GPL-3.0, same as Sculta ([`LICENSE`](LICENSE)).

@@ -109,7 +109,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "lang"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -787,7 +787,14 @@ fn frame_from_bytes(raw: Vec<u8>, too_long: bool) -> io::Result<Frame> {
 
 fn main() {
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("SCULTA_MCP_LOG").ok());
-    let roots = parse_roots_from(std::env::args().skip(1), std::env::var("SCULTA_MCP_ROOT").ok());
+    // A blank, bare or missing --root stops the server: dropping it would start with no limit.
+    let roots = match parse_roots_from(std::env::args().skip(1), std::env::var("SCULTA_MCP_ROOT").ok()) {
+        Ok(roots) => roots,
+        Err(e) => {
+            eprintln!("ERR: {e}");
+            std::process::exit(2);
+        }
+    };
     let _ = ROOTS.set(roots.clone());
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -931,7 +938,7 @@ mod tests {
         let outside = base.join("outside");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        let roots = parse_roots_from(["--root", root.to_str().unwrap()], None);
+        let roots = parse_roots_from(["--root", root.to_str().unwrap()], None).unwrap();
         assert_eq!(roots.len(), 1);
         let inside = root.join("nested").join("a.stl");
         assert!(check_inside_roots(&roots, inside.to_str().unwrap(), "output path").is_ok());
@@ -983,7 +990,7 @@ mod tests {
         assert!(after_reset.text.contains("outside the allowed --root"), "{}", after_reset.text);
 
         assert!(check_inside_roots(&[], abs_out.to_str().unwrap(), "output path").is_ok());
-        assert!(parse_roots_from(Vec::<String>::new(), None).is_empty());
+        assert!(parse_roots_from(Vec::<String>::new(), None).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1077,7 +1084,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "lang"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1353,7 +1360,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["deform", "curves", "uv", "remesh", "scene", "tex"];
+        let topics = ["deform", "curves", "uv", "remesh", "scene", "tex", "lang"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {
