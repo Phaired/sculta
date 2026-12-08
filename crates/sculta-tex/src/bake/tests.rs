@@ -1686,6 +1686,15 @@ fn bake_extension_outputs() {
             && i["name"].as_str().is_some_and(|n| n.ends_with("_coat"))),
         "{ims:?}"
     );
+    // a large noisy roughness map of a dielectric goes JPEG as well
+    let src = "size 1024 tile\nbase = rgb(0.5)\nrough = 0.2 + 0.6*hash(floor(uv*1024))";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let ims = g.json["images"].as_array().unwrap();
+    assert!(
+        ims.iter().any(|i| i["mimeType"] == "image/jpeg"
+            && i["name"].as_str().is_some_and(|n| n.ends_with("_orm"))),
+        "{ims:?}"
+    );
     // default values write nothing
     let (g, _) = bake(&textured(
         bevelled_slab(),
