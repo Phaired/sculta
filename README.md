@@ -230,8 +230,4 @@ Two geometry fixes from branch [`feat/geom-fixes`](https://github.com/Phaired/sc
 - **Cuts after `deform("lattice")` stay watertight.** Before deforming, only the edges that are too long are split, so a groove cut into a lattice-shaped body passes `--strict`. A mouse body drops from 28,640 to about 4,600 faces.
 - **`bevel("all", r, segs=8)` rounds.** Any edge set gets a real fillet with spherical corners where the three fillets share a centre, instead of falling back to a one-segment chamfer. `segs=1` is unchanged.
 
-One language addition, taken from the nested-loops work and also kept to this fork:
-
-- **A `def` works as a pipe step.** `def lift(m, d=1) = m | move(0, 0, d)`, then `box(1, 1, 1) | lift(2)`: the piped value is the first argument.
-
 License: GPL-3.0, same as Sculta ([`LICENSE`](LICENSE)).
