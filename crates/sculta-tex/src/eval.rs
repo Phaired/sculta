@@ -1,6 +1,7 @@
 //! Compiles the AST to a typed tree (static types, folded constants, tiling periods), then
 //! evaluates it per sample.
 use crate::font;
+use crate::natural::{self, WeaveP, WoodP};
 use crate::noise::{self, BrkP};
 use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
 use std::cell::Cell;
@@ -18,6 +19,8 @@ pub enum Ty {
     V3,
     Vor,
     Brk,
+    Wood,
+    Weave,
     /// Grid: index into `Cx::grids` (cell size, cell count).
     Grid(u16),
 }
@@ -27,7 +30,8 @@ impl Ty {
             Ty::F => 1,
             Ty::V2 => 2,
             Ty::V3 => 3,
-            Ty::Vor => 6,
+            Ty::Vor | Ty::Wood => 6,
+            Ty::Weave => 5,
             Ty::Brk | Ty::Grid(_) => 8,
         }
     }
@@ -38,6 +42,8 @@ impl Ty {
             Ty::V3 => "vec3",
             Ty::Vor => "voronoi",
             Ty::Brk => "bricks",
+            Ty::Wood => "wood",
+            Ty::Weave => "weave",
             Ty::Grid(_) => "grid",
         }
     }
@@ -66,6 +72,21 @@ const BRK_FIELDS: &[(&str, u8, u8)] = &[
     ("edge", 2, 1),
     ("local", 3, 2),
     ("cell", 5, 2),
+];
+const WOOD_FIELDS: &[(&str, u8, u8)] = &[
+    ("t", 0, 1),
+    ("ring", 1, 1),
+    ("pore", 2, 1),
+    ("ray", 3, 1),
+    ("board", 4, 1),
+    ("edge", 5, 1),
+];
+const WEAVE_FIELDS: &[(&str, u8, u8)] = &[
+    ("h", 0, 1),
+    ("warp", 1, 1),
+    ("id", 2, 1),
+    ("fiber", 3, 1),
+    ("gap", 4, 1),
 ];
 /// `.inside` (= i >= 0) and `.cell` (constant) are derived at compile time.
 const GRID_FIELDS: &[(&str, u8, u8)] = &[
@@ -157,6 +178,8 @@ pub enum N {
     Noise(Box<Coord>, NK, u32, f32, f32, u32),
     Vor(Box<Coord>, f32, u32),
     Brk(Box<Coord>, BrkP),
+    Wood(Box<Coord>, WoodP, u32),
+    Weave(Box<Coord>, WeaveP, u32),
     Grid(Box<N>, GridP),
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
@@ -424,6 +447,9 @@ pub const SHAPES: &[&str] = &[
     "circle", "rect", "ellipse", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill",
     "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
+
+/// Natural structures (see [`natural`]); overridable by a `def` like [`SHAPES`].
+pub const NATURAL: &[&str] = &["wood", "weave"];
 
 /// Most vertices of a `poly`.
 const MAX_POLY: usize = 64;
@@ -764,7 +790,12 @@ fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
     match n {
         N::Slot(s) => f(*s, cond),
         N::Const(_) | N::Uv | N::Pos(_) | N::Gauss(_) | N::Blur(..) => {}
-        N::Noise(c, ..) | N::Vor(c, ..) | N::Brk(c, _) | N::Warp(c, ..) => each_slot(&c.p, cond, f),
+        N::Noise(c, ..)
+        | N::Vor(c, ..)
+        | N::Brk(c, _)
+        | N::Warp(c, ..)
+        | N::Wood(c, ..)
+        | N::Weave(c, ..) => each_slot(&c.p, cond, f),
         N::Sel(i, o, _) => {
             each_slot(i, cond, f);
             for x in o {
@@ -860,6 +891,8 @@ fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
         | N::Vor(..)
         | N::Brk(..)
         | N::Warp(..)
+        | N::Wood(..)
+        | N::Weave(..)
         | N::Gauss(_) => false,
         N::Sel(i, o, _) => m(i) || o.iter().any(|x| m(&x.0)),
         N::Un(_, a, _)
@@ -995,7 +1028,10 @@ impl Cx {
                     None => {
                         let mut names: Vec<&str> = self.vars.keys().map(|s| s.as_str()).collect();
                         names.extend(["uv", "pos"]);
-                        let hint = if FUNCS.contains(&n.as_str()) || SHAPES.contains(&n.as_str()) {
+                        let hint = if FUNCS.contains(&n.as_str())
+                            || SHAPES.contains(&n.as_str())
+                            || NATURAL.contains(&n.as_str())
+                        {
                             format!(" ({n} is a function: write {n}(...))")
                         } else {
                             suggest(n, names.into_iter())
@@ -1038,6 +1074,8 @@ impl Cx {
                 let fields = match t {
                     Ty::Vor => Some(VOR_FIELDS),
                     Ty::Brk => Some(BRK_FIELDS),
+                    Ty::Wood => Some(WOOD_FIELDS),
+                    Ty::Weave => Some(WEAVE_FIELDS),
                     Ty::Grid(_) => Some(GRID_FIELDS),
                     _ => None,
                 };
@@ -1294,6 +1332,12 @@ impl Cx {
                 return self.call_def(&d, pos, named);
             }
             return self.shape(name, pos, named);
+        }
+        if NATURAL.contains(&name) {
+            if let Some(d) = self.defs.get(name).cloned() {
+                return self.call_def(&d, pos, named);
+            }
+            return self.natural(name, pos, named);
         }
         match name {
             "rgb" | "vec" => {
@@ -1794,6 +1838,7 @@ impl Cx {
                 let cands = FUNCS
                     .iter()
                     .chain(SHAPES)
+                    .chain(NATURAL)
                     .copied()
                     .chain(self.defs.keys().map(|s| s.as_str()));
                 let hint = suggest(name, cands);
@@ -2592,6 +2637,75 @@ impl Cx {
     }
 }
 
+impl Cx {
+    /// `wood(p, …)` / `weave(p, …)`: constant parameters, p in board / yarn units.
+    fn natural(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        let spec: &[(&str, f32)] = if name == "wood" {
+            &[
+                ("rings", 12.0),
+                ("cut", 0.0),
+                ("depth", 0.6),
+                ("taper", 0.3),
+                ("irr", 0.5),
+                ("pores", 0.0),
+                ("rays", 0.0),
+                ("seed", 0.0),
+            ]
+        } else {
+            &[
+                ("pat", 0.0),
+                ("a", 2.0),
+                ("b", 1.0),
+                ("w", 0.9),
+                ("irr", 0.3),
+                ("seed", 0.0),
+            ]
+        };
+        self.argc(name, pos, 1, 1 + spec.len())?;
+        let pr = self.params(name, pos, 1, named, spec)?;
+        let (p, t, l) = self.expr(&pos[0])?;
+        if t != Ty::V2 {
+            return self.e(format!(
+                "{name} expects a vec2 coordinate, got {}",
+                t.name()
+            ));
+        }
+        let c = Box::new(self.coord(p, t, &l, name)?);
+        let s = self.next_seed(*pr.last().unwrap() as u32);
+        if name == "wood" {
+            let wp = WoodP {
+                rings: pr[0].max(0.1),
+                cut: pr[1].round().clamp(0.0, 2.0) as u8,
+                depth: pr[2].max(0.0),
+                taper: pr[3],
+                irr: pr[4].max(0.0),
+                pores: pr[5].max(0.0),
+                rays: pr[6].max(0.0),
+            };
+            return Ok((N::Wood(c, wp, s), Ty::Wood, LZ));
+        }
+        let pat = pr[0].round().clamp(0.0, 2.0) as u8;
+        let (a, b) = (pr[1].round().max(1.0) as i32, pr[2].round().max(1.0) as i32);
+        let wp = WeaveP {
+            pat,
+            a: if pat == 2 { a.max(3) } else { a },
+            b,
+            w: pr[3].clamp(0.05, 1.0),
+            irr: pr[4].max(0.0),
+        };
+        if self.tile {
+            let rep = natural::weave_repeat(&wp);
+            if c.per.iter().any(|&q| q > 0 && q % rep != 0) {
+                return self.e(format!(
+                    "weave: with `tile`, the yarn count per image ({:?}) must be a multiple of the pattern repeat {rep}",
+                    c.per
+                ));
+            }
+        }
+        Ok((N::Weave(c, wp, s), Ty::Weave, LZ))
+    }
+}
+
 fn pure_const(n: &N) -> bool {
     match n {
         N::Const(_) => true,
@@ -2602,6 +2716,8 @@ fn pure_const(n: &N) -> bool {
         | N::Vor(..)
         | N::Brk(..)
         | N::Warp(..)
+        | N::Wood(..)
+        | N::Weave(..)
         | N::Gauss(_)
         | N::Text(_)
         | N::Blur(..) => false,
@@ -2988,6 +3104,16 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                 0.0,
                 0.0,
             ]
+        }
+        N::Wood(c, wp, s) => {
+            let (px, py) = coord(c, x);
+            let w = natural::wood(px, py, c.per, *s, wp);
+            [w.t, w.ring, w.pore, w.ray, w.board, w.edge, 0.0, 0.0]
+        }
+        N::Weave(c, wp, s) => {
+            let (px, py) = coord(c, x);
+            let w = natural::weave(px, py, c.per, *s, wp);
+            [w.h, w.warp, w.id, w.fiber, w.gap, 0.0, 0.0, 0.0]
         }
         N::Brk(c, bp) => {
             let (px, py) = coord(c, x);
@@ -4091,6 +4217,33 @@ mod tests {
         );
         // a float only
         assert!(build("base = rgb(grad(uv).x)", 1).is_err());
+    }
+
+    #[test]
+    fn natural_wood_and_weave() {
+        // fields, constant arguments, errors with the valid names
+        let src = "size 32 tile\nscale 2\nw = wood(pos, rings=8, pores=40, rays=20)\nv = weave(pos*12, pat=1)\nbase = rgb(w.ring, w.pore + w.ray, v.h*v.warp + v.fiber*v.gap)\nheight = w.t*0 + w.board + w.edge + v.id";
+        let img = render(&build(src, 1).unwrap(), 32, 1);
+        let m = img.base.iter().map(|c| c[0]).sum::<f32>() / img.base.len() as f32;
+        assert!((0.2..0.8).contains(&m), "ring phase mean {m}");
+        let e = build("w = wood(pos)\nbase = rgb(w.grain)", 1)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("ring") && e.contains("pore"), "{e}");
+        assert!(build("base = rgb(wood(pos.x).ring)", 1).is_err());
+        assert!(build("base = rgb(wood(pos, rings=uv.x).ring)", 1).is_err());
+        // with tile the yarn count must hold whole repeats of the pattern
+        let e = build("size 32 tile\nbase = rgb(weave(pos*7, pat=1).h)", 1)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("repeat 3"), "{e}");
+        assert!(build("size 32 tile\nbase = rgb(weave(pos*6, pat=1).h)", 1).is_ok());
+        // a def of the same name still wins, and the names stay free for variables
+        let c = build("def wood(p) = 0.25\nbase = rgb(wood(uv))", 1).unwrap();
+        near(render(&c, 8, 1).base[0][0], 0.25, 1e-6, "def wood");
+        assert!(build("weave = 0.5\nbase = rgb(weave)", 1).is_ok());
     }
 
     #[test]
