@@ -1297,6 +1297,13 @@ impl<'a> Parser<'a> {
                     Tok::Ident(s) => s,
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
+                if let Some(mdef) = self.macros.get(&op_name).cloned() {
+                    // `m | f(a, b)` calls the macro as `f(m, a, b)`.
+                    let (mut pos_args, kw_args) = self.parse_call_args()?;
+                    pos_args.insert(0, cur);
+                    cur = self.eval_macro_call(&op_name, mdef, pos_args, kw_args, line)?;
+                    continue;
+                }
                 let is_bool = is_boolean_op(&op_name);
                 if is_inplace_refinement_op(&op_name) {
                     used_refine_op = true;

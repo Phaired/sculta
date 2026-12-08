@@ -7,7 +7,7 @@ def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws e
 param-list ::= param (ws-nl "," ws-nl param)* (ws-nl ",")?
 param      ::= ident (ws "=" ws expr)?
 expr       ::= add-expr (ws-nl "|" ws pipe-call)*
-pipe-call  ::= pipe-op "(" ws-nl arg-list? ws-nl ")"
+pipe-call  ::= (pipe-op | ident) "(" ws-nl arg-list? ws-nl ")"
 
 add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*
 mul-expr   ::= unary-expr (ws ("*" | "/" | "%") ws unary-expr)*
