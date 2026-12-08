@@ -1695,6 +1695,38 @@ impl Scene {
                 if self.instances.len() == 1 { "" } else { "s" },
                 summary.join(", ")
             ));
+            // where each prototype's copies sit, in world space (all instances together)
+            const MAX_BOXES: usize = 20;
+            for (k, v) in self.instances.iter().take(MAX_BOXES) {
+                let Some(first) = v.first() else { continue };
+                let local = first.mesh.aabb();
+                let mut bb = Aabb::empty();
+                for inst in v {
+                    let b = inst.trs.transform_aabb(local);
+                    bb.include(b.min);
+                    bb.include(b.max);
+                }
+                if !bb.is_valid() {
+                    continue;
+                }
+                let sz = bb.size();
+                lines.push(format!(
+                    "  inst {k} x{}: bbox=[{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] size=[{:.2},{:.2},{:.2}]",
+                    v.len(),
+                    bb.min.x,
+                    bb.min.y,
+                    bb.min.z,
+                    bb.max.x,
+                    bb.max.y,
+                    bb.max.z,
+                    sz.x,
+                    sz.y,
+                    sz.z
+                ));
+            }
+            if self.instances.len() > MAX_BOXES {
+                lines.push(format!("  inst: +{} more", self.instances.len() - MAX_BOXES));
+            }
         }
 
         let status = if all_manifold { "OK" } else { "ERR" };
