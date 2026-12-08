@@ -1259,7 +1259,7 @@ impl<'a> Parser<'a> {
         while let Some((tok, _)) = self.toks.get(k) {
             match tok {
                 Tok::Eof => return None,
-                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::LParen | Tok::LBracket | Tok::Index => depth += 1,
                 Tok::RParen | Tok::RBracket | Tok::Comma | Tok::Newline if depth == 0 => return None,
                 Tok::RParen | Tok::RBracket => depth -= 1,
                 Tok::Ident(s) if depth == 0 && s == "for" => return None,
@@ -1291,7 +1291,7 @@ impl<'a> Parser<'a> {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                Tok::LParen | Tok::LBracket => depth += 1,
+                Tok::LParen | Tok::LBracket | Tok::Index => depth += 1,
                 Tok::RParen | Tok::RBracket | Tok::Comma | Tok::Newline if depth == 0 => return,
                 Tok::RParen | Tok::RBracket => depth -= 1,
                 Tok::Ident(s) if depth == 0 && s == "for" => return,
