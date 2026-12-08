@@ -1342,6 +1342,12 @@ fn bake_material(
             "layout=/edge= of '{name}' ignored: the texture tiles (they apply to non-tile textures)"
         ));
     }
+    let one_tile = c0.tile && n_var <= 1 && !by_face;
+    if tex.shift && !one_tile {
+        warn.push(format!(
+            "shift= of '{name}' ignored: it offsets a single repeating tile (a tiling texture, variants=1, no per-face input)"
+        ));
+    }
     let mode = if c0.tile {
         Layout::All
     } else {
@@ -1349,7 +1355,7 @@ fn bake_material(
     };
 
     type Baked = (Maps, Vec<Vec<[f32; 2]>>, u32, String, Option<f32>);
-    let (maps, uvs, wrap, info, text_px): Baked = if c0.tile && n_var <= 1 && !by_face {
+    let (maps, uvs, wrap, info, text_px): Baked = if one_tile {
         if auto {
             size = auto_size(
                 size,
@@ -1364,14 +1370,15 @@ fn bake_material(
         let n = output::normals(&img);
         let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some());
         m.paste(&img, &n, 0, 0, 0);
-        // `shift=1`: each instance shows the tile from its own random offset
+        // `shift=1`: each instance shows the tile from its own random offset, keyed like the
+        // variants (tagged instances by their list index, free ones by position order)
         let off = |l: u32| -> [f32; 2] {
             if !tex.shift {
                 return [0.0; 2];
             }
-            let h = crate::noise::hash_u32(
-                seed ^ (inst_idx[l as usize] as u32).wrapping_mul(0x9E37_79B1) ^ 0x5A1F,
-            );
+            let l = l as usize;
+            let key = inst_idx[l] as u32 | u32::from(fixed[l].is_some()) << 31;
+            let h = crate::noise::hash_u32(seed ^ key.wrapping_mul(0x9E37_79B1) ^ 0x5A1F);
             [
                 crate::noise::u01(h),
                 crate::noise::u01(crate::noise::hash_u32(h ^ 1)),
@@ -1653,6 +1660,11 @@ fn bake_material(
     let detail = if tex.detail.is_empty() {
         None
     } else {
+        if c0.height.is_some() {
+            warn.push(format!(
+                "height of '{name}' dropped: detail= supplies the only normal map (glTF has one per material)"
+            ));
+        }
         Some(bake_detail(tex, base_dir, opts, &set, max_size)?)
     };
     // --- geometry: weld + tangents (drops `_INST`); tangents follow the normal map's UVs
@@ -2026,6 +2038,7 @@ mod tests {
             );
             let (g, rep) = bake(&m);
             assert_clean(&g, 3);
+            assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
             assert!(
                 rep.lines[0].contains("detail 32px = 0.1 m"),
                 "{}",
@@ -2056,6 +2069,20 @@ mod tests {
             g0.json["materials"][0]["normalTexture"]["texCoord"] = 0.into();
             assert_ne!(shot(&g), shot(&g0), "{layout}: TEXCOORD_1 ignored");
         }
+        // the texture's own relief gives way to the detail, with a warning
+        let bumpy = format!("{TILE}\nheight = fbm(pos*4)");
+        let (_, rep) = bake(&textured(
+            make_box(1.0, 1.0, 1.0, 1),
+            TexRef {
+                detail: detail.into(),
+                ..tex(&bumpy)
+            },
+        ));
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("dropped: detail=")),
+            "{:?}",
+            rep.warnings
+        );
         // a detail must tile and carry relief
         for (d, msg) in [
             ("size 32\nbase = rgb(0.5)\nheight = fbm(pos*4)", "must tile"),
@@ -2099,6 +2126,25 @@ mod tests {
         };
         assert_eq!(two(false), 1);
         assert!(two(true) >= 2);
+        // shift needs the single repeating tile: with variants it is reported as ignored
+        let mut a = make_box(0.5, 0.5, 0.5, 1);
+        let mut b = make_box(0.5, 0.5, 0.5, 1);
+        b.translate(Vec3::new(2.0, 0.0, 0.0));
+        a.append_mesh(&b);
+        let (_, rep) = bake(&textured(
+            a,
+            TexRef {
+                tile: 0.5,
+                shift: true,
+                variants: 2,
+                ..tex(TILE)
+            },
+        ));
+        assert!(
+            rep.warnings.iter().any(|w| w.contains("shift= of")),
+            "{:?}",
+            rep.warnings
+        );
     }
 
     fn bake_auto(m: &PolyMesh) -> Report {
