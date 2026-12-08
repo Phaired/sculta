@@ -1,0 +1,293 @@
+//! Hidden slots, strings, user functions (`def`) and unrolled loops.
+use super::{
+    int_text, keep_sc, konst, sel_idx, Bound, Cx, Def, Error, Expr, Lin, StrV, Ty, Var, F2, LZ,
+    MAX_DEF_NESTING, MAX_SLOTS, MAX_UNROLL, N, R, Z,
+};
+
+impl Cx {
+    /// Stores a per-pixel value in a hidden slot (evaluated once, read afterwards).
+    pub(super) fn let_slot(&mut self, n: N) -> Result<u16, Error> {
+        if let N::Slot(s) = n {
+            return Ok(s);
+        }
+        if self.nslots >= MAX_SLOTS {
+            return self.e("program too large after expansion (too many slots)");
+        }
+        let slot = self.nslots;
+        self.nslots += 1;
+        self.out.push((slot, n));
+        Ok(slot)
+    }
+
+    pub(super) fn is_str(&self, e: &Expr) -> bool {
+        self.is_str_d(e, 0)
+    }
+
+    /// `e` is a string: literal, string variable, `sel` with a string choice, or a call of a
+    /// def whose body is one (a parameter counting as a string when its argument is).
+    pub(super) fn is_str_d(&self, e: &Expr, depth: usize) -> bool {
+        match e {
+            Expr::Str(_) => true,
+            Expr::Var(v) => self.strs.contains_key(v),
+            Expr::Call(f, pos, _) if f == "sel" => {
+                pos.iter().skip(1).any(|a| self.is_str_d(a, depth))
+            }
+            Expr::Call(f, pos, named) if depth < MAX_DEF_NESTING => {
+                let Some(d) = self.defs.get(f) else {
+                    return false;
+                };
+                let arg_str = |p: &str| {
+                    let i = d.params.iter().position(|q| q.0 == p);
+                    let a = i.and_then(|i| {
+                        pos.get(i)
+                            .or_else(|| named.iter().find(|n| n.0 == p).map(|n| &n.1))
+                            .or(d.params[i].1.as_ref())
+                    });
+                    a.is_some_and(|a| self.is_str_d(a, depth + 1))
+                };
+                fn body_str(
+                    cx: &Cx,
+                    b: &Expr,
+                    arg_str: &dyn Fn(&str) -> bool,
+                    depth: usize,
+                ) -> bool {
+                    match b {
+                        Expr::Var(v) if arg_str(v) => true,
+                        Expr::Call(f, pos, _) if f == "sel" => {
+                            pos.iter().skip(1).any(|a| body_str(cx, a, arg_str, depth))
+                        }
+                        _ => cx.is_str_d(b, depth + 1),
+                    }
+                }
+                body_str(self, &d.body, &arg_str, depth)
+            }
+            _ => false,
+        }
+    }
+
+    /// String expression: literal, string variable, or `sel(i, "a", "b", ...)` (constant
+    /// index: chosen now; otherwise chosen per pixel in text()).
+    pub(super) fn str_val(&mut self, e: &Expr) -> Result<Option<StrV>, Error> {
+        match e {
+            Expr::Str(s) => Ok(Some(StrV::One(s.clone()))),
+            Expr::Var(v) => Ok(self.strs.get(v).cloned()),
+            Expr::Call(f, pos, named) if f != "sel" && self.is_str(e) => {
+                let Some(d) = self.defs.get(f).cloned() else {
+                    return Ok(None);
+                };
+                self.call_def_with(&d, pos, named, |cx, b| cx.str_val(b))
+            }
+            Expr::Call(f, pos, named) if f == "sel" && named.is_empty() && self.is_str(e) => {
+                let mut opts = vec![];
+                for a in &pos[1..] {
+                    match self.str_val(a)? {
+                        Some(StrV::One(s)) => opts.push(s),
+                        Some(StrV::Pick(..)) => {
+                            return self.e("sel: a choice cannot be a per-pixel string");
+                        }
+                        None => {
+                            let (n, t, _) = self.expr(a)?;
+                            match (konst(&n), t) {
+                                (Some(k), Ty::F) => opts.push(int_text(k[0])),
+                                _ => {
+                                    return self.e(
+                                        "sel: with strings, the other choices must be strings or numeric constants",
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                let (i, ti, _) = self.num(&pos[0], "sel")?;
+                if ti != Ty::F {
+                    return self.e(format!("sel: the index must be a float, got {}", ti.name()));
+                }
+                if let Some(k) = konst(&i) {
+                    let k = sel_idx(k[0], opts.len());
+                    return Ok(Some(StrV::One(opts.swap_remove(k))));
+                }
+                Ok(Some(StrV::Pick(self.let_slot(i)?, opts)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn bind(&mut self, name: &str, b: Bound) -> (Option<Var>, Option<StrV>) {
+        let old = (self.vars.remove(name), self.strs.remove(name));
+        match b {
+            Bound::V(v) => {
+                self.vars.insert(name.to_string(), v);
+            }
+            Bound::S(s) => {
+                self.strs.insert(name.to_string(), s);
+            }
+        }
+        old
+    }
+
+    pub(super) fn unbind(&mut self, name: &str, old: (Option<Var>, Option<StrV>)) {
+        self.vars.remove(name);
+        self.strs.remove(name);
+        if let Some(v) = old.0 {
+            self.vars.insert(name.to_string(), v);
+        }
+        if let Some(s) = old.1 {
+            self.strs.insert(name.to_string(), s);
+        }
+    }
+
+    /// Def argument, compiled once: constant, string, or hidden slot.
+    pub(super) fn arg(&mut self, e: &Expr) -> Result<Bound, Error> {
+        if let Some(s) = self.str_val(e)? {
+            return Ok(Bound::S(s));
+        }
+        let (n, ty, lin) = self.expr(e)?;
+        let k = konst(&n);
+        let slot = if k.is_some() { 0 } else { self.let_slot(n)? };
+        Ok(Bound::V(Var { slot, ty, lin, k }))
+    }
+
+    /// Call of a user function: arguments bound, then the body compiled in place.
+    pub(super) fn call_def(&mut self, d: &Def, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        self.call_def_with(d, pos, named, |cx, b| cx.expr(b))
+    }
+
+    /// Binds the arguments of `d`, then compiles its body with `body`.
+    pub(super) fn call_def_with<T>(
+        &mut self,
+        d: &Def,
+        pos: &[Expr],
+        named: &[(String, Expr)],
+        body: impl FnOnce(&mut Self, &Expr) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let name = &d.name;
+        if self.stack.iter().any(|n| n == name) {
+            return self.e(format!("def {name}: recursion is not allowed"));
+        }
+        if self.stack.len() >= MAX_DEF_NESTING {
+            return self.e(format!(
+                "def {name}: calls nested too deeply (more than {MAX_DEF_NESTING} defs)"
+            ));
+        }
+        if pos.len() > d.params.len() {
+            return self.e(format!(
+                "{name}(): too many arguments ({} max)",
+                d.params.len()
+            ));
+        }
+        let mut vals: Vec<Option<Bound>> = d.params.iter().map(|_| None).collect();
+        for (i, e) in pos.iter().enumerate() {
+            vals[i] = Some(self.arg(e)?);
+        }
+        for (n, e) in named {
+            let Some(i) = d.params.iter().position(|q| &q.0 == n) else {
+                let list: Vec<&str> = d.params.iter().map(|q| q.0.as_str()).collect();
+                return self.e(format!(
+                    "{name}(): unknown argument '{n}' (valid: {})",
+                    list.join(", ")
+                ));
+            };
+            if vals[i].is_some() {
+                return self.e(format!("{name}(): argument '{n}' given twice"));
+            }
+            vals[i] = Some(self.arg(e)?);
+        }
+        let line = self.line;
+        self.stack.push(name.clone());
+        let mut saved = vec![];
+        let mut r: Result<(), Error> = Ok(());
+        // defaults are evaluated after the previous parameters are bound
+        for ((pn, dflt), v) in d.params.iter().zip(vals) {
+            let b = match (v, dflt) {
+                (Some(b), _) => Ok(b),
+                (None, Some(e)) => self.arg(e),
+                (None, None) => self.e(format!("{name}(): missing argument '{pn}'")),
+            };
+            match b {
+                Ok(b) => saved.push((pn, self.bind(pn, b))),
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
+            }
+        }
+        let r = r.and_then(|_| {
+            self.line = d.line;
+            body(self, &d.body)
+        });
+        self.line = line;
+        self.stack.pop();
+        for (pn, old) in saved.into_iter().rev() {
+            self.unbind(pn, old);
+        }
+        r.map_err(|mut e| {
+            if e.line == d.line && d.line != line {
+                e.msg = format!("{} (in {name}(), called at line {line})", e.msg);
+            }
+            e
+        })
+    }
+
+    /// sum/prod/min/max(i, a..b, expr): unrolled at compile time, i constant per iteration.
+    pub(super) fn reduce(&mut self, name: &str, pos: &[Expr]) -> R {
+        let (Expr::Var(v), Expr::Range(a, b)) = (&pos[0], &pos[1]) else {
+            return self.e(format!(
+                "{name}(i, a..b, expression): the 1st argument is the index name"
+            ));
+        };
+        if matches!(v.as_str(), "uv" | "pos") {
+            return self.e(format!("'{v}' is reserved, pick another index name"));
+        }
+        let bound = |cx: &mut Cx, e: &Expr| -> Result<i64, Error> {
+            let (n, t, _) = cx.expr(e)?;
+            match (konst(&n), t) {
+                (Some(k), Ty::F) if k[0].is_finite() => Ok(k[0].round() as i64),
+                _ => cx.e(format!("{name}: the bounds a..b must be constants")),
+            }
+        };
+        let (lo, hi) = (bound(self, a)?, bound(self, b)?);
+        if hi <= lo {
+            return self.e(format!("{name}: empty range {lo}..{hi} (b excluded)"));
+        }
+        self.unrolled = self.unrolled.saturating_add((hi - lo).min(1 << 20) as u32);
+        if hi - lo > 256 || self.unrolled > MAX_UNROLL {
+            return self.e(format!(
+                "{name}: too many iterations (256 max per reduction, {MAX_UNROLL} in total)"
+            ));
+        }
+        let f = match name {
+            "sum" => F2::Add,
+            "prod" => F2::Mul,
+            "max" => F2::Max,
+            _ => F2::Min,
+        };
+        let mut acc: Option<(N, Ty, Lin)> = None;
+        for i in lo..hi {
+            let mut c = Z;
+            c[0] = i as f32;
+            let var = Var {
+                slot: 0,
+                ty: Ty::F,
+                lin: LZ,
+                k: Some(c),
+            };
+            let old = self.bind(v, Bound::V(var));
+            let r = self.num(&pos[2], name);
+            self.unbind(v, old);
+            let r = r?;
+            acc = Some(match acc {
+                None => r,
+                Some(a) => {
+                    let mut x = self.bin(f, a, r)?;
+                    x.2 = if matches!(f, F2::Min | F2::Max) {
+                        keep_sc(x.2, x.1)
+                    } else {
+                        LZ
+                    };
+                    x
+                }
+            });
+        }
+        Ok(acc.unwrap())
+    }
+}

@@ -1,0 +1,629 @@
+//! Baking one material: variants, atlas cells, images, glTF wiring.
+use super::{
+    atlas_grid, auto_size, bake_detail, border_average, chart_info, charts, fit_cells, grid_of,
+    instance_indices, jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes,
+    pot_size, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
+    BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
+    PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
+    REPEAT,
+};
+use rayon::prelude::*;
+
+#[expect(clippy::too_many_arguments, reason = "internal step of bake_glb")]
+pub(super) fn bake_material(
+    glb: &mut Glb,
+    world: &[[f32; 16]],
+    mi: usize,
+    name: &str,
+    tex: &TexRef,
+    prims: &[PrimRef],
+    base_dir: &Path,
+    opts: &BakeOpts,
+    image_bytes: &mut usize,
+) -> Result<(String, Vec<String>), String> {
+    let src = load_source(tex, base_dir, opts)?;
+    let order = script_order(&tex.order)?;
+    let set = tex_set(tex);
+    let per: Vec<(String, Vec<Value>)> = tex
+        .per
+        .iter()
+        .map(|(k, l)| (k.clone(), l.iter().map(tex_value).collect()))
+        .collect();
+    let seed = tex.seed;
+    let build_set = |s: u32, set: &[(String, Value)]| {
+        crate::build_with(&src, s, set).map_err(|e| e.to_string())
+    };
+    let c0 = build_set(seed, &set)?;
+    let max_size = opts.max_size.clamp(16, 4096);
+    let mut size = (if tex.size > 0 { tex.size } else { c0.size }).clamp(16, max_size);
+    // `mat(size=)` is a forced choice; the `.ftex` header is a minimum.
+    let auto = opts.auto_size && tex.size == 0;
+    let auto_limit = AUTO_SIZE_MAX.min(max_size);
+    let header = size;
+    let grown = |size: u32| {
+        if size != header {
+            format!(" (auto size {header}->{size})")
+        } else {
+            String::new()
+        }
+    };
+    let tile_m = if tex.tile > 0.0 { tex.tile } else { 0.5 };
+
+    // --- geometry and instances (labels are global to the material)
+    let mut geo: Vec<Geo> = vec![];
+    let mut centers: Vec<[f32; 3]> = vec![];
+    // Param index of tagged instances (`inst - 1`); None = untagged component, numbered by `order`.
+    let mut fixed: Vec<Option<usize>> = vec![];
+    for &p in prims {
+        let (mut g, pos, idx, inst) = read_geo(glb, p, world)?;
+        let nt = idx.len() / 3;
+        let tri_inst: Vec<u32> = (0..nt).map(|t| inst[idx[t * 3] as usize]).collect();
+        let free: Vec<u32> = (0..nt)
+            .filter(|&t| tri_inst[t] == 0)
+            .flat_map(|t| [idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]])
+            .collect();
+        let (comp, _) = uvgen::split_instances(&pos, &free, 1e-5);
+        let mut tagged: HashMap<u32, u32> = HashMap::new();
+        let mut comps: HashMap<u32, u32> = HashMap::new();
+        let mut acc: Vec<([f64; 3], f64)> = vec![];
+        let base = centers.len() as u32;
+        for t in 0..nt {
+            let next = base + acc.len() as u32;
+            let l = if tri_inst[t] > 0 {
+                *tagged.entry(tri_inst[t]).or_insert_with(|| {
+                    fixed.push(Some(tri_inst[t] as usize - 1));
+                    next
+                })
+            } else {
+                *comps.entry(comp[idx[t * 3] as usize]).or_insert_with(|| {
+                    fixed.push(None);
+                    next
+                })
+            };
+            if l == next {
+                acc.push(([0.0; 3], 0.0));
+            }
+            let a = &mut acc[(l - base) as usize];
+            for c in t * 3..t * 3 + 3 {
+                g.lab.push(l);
+                for d in 0..3 {
+                    a.0[d] += g.pcw[c][d] as f64;
+                }
+                a.1 += 1.0;
+            }
+        }
+        centers.extend(
+            acc.iter()
+                .map(|(s, c)| [(s[0] / c) as f32, (s[1] / c) as f32, (s[2] / c) as f32]),
+        );
+        geo.push(g);
+    }
+    let nv0: usize = geo.iter().map(|g| g.nv).sum();
+    let n_inst = centers.len();
+    // `instance_indices` and `order` work in the Y-up glTF frame.
+    let is_yup = glb.json["asset"]["extras"]["sculta_yup"]
+        .as_bool()
+        .unwrap_or(opts.yup);
+    let yup = |c: &[f32; 3]| if is_yup { *c } else { [c[0], c[2], -c[1]] };
+    let centers: Vec<[f32; 3]> = centers.iter().map(yup).collect();
+    let free: Vec<usize> = (0..n_inst).filter(|&i| fixed[i].is_none()).collect();
+    let free_centers: Vec<[f32; 3]> = free.iter().map(|&i| centers[i]).collect();
+    let (free_idx, _) = instance_indices(&free_centers, &order, 0.0);
+    let mut inst_idx: Vec<usize> = fixed.iter().map(|f| f.unwrap_or(0)).collect();
+    for (&i, &k) in free.iter().zip(&free_idx) {
+        inst_idx[i] = k;
+    }
+    let n_seed = (tex.variants.max(1) as usize).clamp(1, n_inst.max(1));
+    let seed_var = uvgen::assign_variants(&centers, n_seed, seed, 6);
+    let (var, variants) = plan_variants(&per, &inst_idx, &seed_var, n_seed);
+    let n_var = variants.len();
+
+    // Inputs `face` / `aspect` the .ftex reads and the material does not set itself.
+    let free_input =
+        |n: &str| !tex.set.iter().any(|x| x.0 == n) && !tex.per.iter().any(|x| x.0 == n);
+    let by_face = c0.uses_face && free_input("face");
+    let by_aspect = c0.uses_aspect && !c0.tile && free_input("aspect");
+    // Faces that show the image of a non-tile texture; the others get the edge colour.
+    let layout = parse_layout(&tex.layout)?;
+    let edge_rgb = if tex.edge.is_empty() {
+        None
+    } else {
+        Some(crate::parse::parse_color(&tex.edge).ok_or_else(|| {
+            format!(
+                "edge=\"{}\": not a colour (use \"#rrggbb\" or a name)",
+                tex.edge
+            )
+        })?)
+    };
+    let mut warn: Vec<String> = vec![];
+    if tex.size > 0 && !tex.size.is_power_of_two() {
+        warn.push(format!(
+            "size={} of '{name}' rounds up to {} (images are powers of two)",
+            tex.size,
+            tex.size.next_power_of_two()
+        ));
+    }
+    if !c0.uses_color && !free_input("color") {
+        warn.push(format!(
+            "color= of '{name}' ignored: the .ftex neither reads `color` nor declares `param color`"
+        ));
+    }
+    if c0.tile && (layout.is_some() || edge_rgb.is_some()) {
+        warn.push(format!(
+            "layout=/edge= of '{name}' ignored: the texture tiles (they apply to non-tile textures)"
+        ));
+    }
+    let one_tile = c0.tile && n_var <= 1 && !by_face;
+    if tex.shift && !one_tile {
+        warn.push(format!(
+            "shift= of '{name}' ignored: it offsets a single repeating tile (a tiling texture, variants=1, no per-face input)"
+        ));
+    }
+    let mode = if c0.tile {
+        Layout::All
+    } else {
+        layout.unwrap_or(if by_face { Layout::All } else { Layout::Main })
+    };
+
+    pub(super) type Baked = (Maps, Vec<Vec<[f32; 2]>>, u32, String, Option<f32>);
+    let (maps, uvs, wrap, info, text_px): Baked = if one_tile {
+        if auto {
+            size = auto_size(
+                size,
+                text_fraction(std::slice::from_ref(&c0)),
+                0.0,
+                auto_limit,
+            );
+        }
+        // power of two: REPEAT textures and Quick Look / RealityKit
+        size = pot_size(size, max_size);
+        let img = crate::render(&c0, size, c0.aa);
+        let n = output::normals(&img);
+        let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some());
+        m.paste(&img, &n, 0, 0, 0);
+        // `shift=1`: each instance shows the tile from its own random offset, keyed like the
+        // variants (tagged instances by their list index, free ones by position order)
+        let off = |l: u32| -> [f32; 2] {
+            if !tex.shift {
+                return [0.0; 2];
+            }
+            let l = l as usize;
+            let key = inst_idx[l] as u32 | u32::from(fixed[l].is_some()) << 31;
+            let h = crate::noise::hash_u32(seed ^ key.wrapping_mul(0x9E37_79B1) ^ 0x5A1F);
+            [
+                crate::noise::u01(h),
+                crate::noise::u01(crate::noise::hash_u32(h ^ 1)),
+            ]
+        };
+        let uvs = geo
+            .iter()
+            .map(|g| {
+                g.uvc
+                    .iter()
+                    .zip(&g.lab)
+                    .map(|(uv, &l)| {
+                        let o = off(l);
+                        [uv[0] / tile_m + o[0], uv[1] / tile_m + o[1]]
+                    })
+                    .collect()
+            })
+            .collect();
+        (
+            m,
+            uvs,
+            REPEAT,
+            format!("tile {size}px = {tile_m} m{}", grown(size)),
+            c0.text_px(size),
+        )
+    } else {
+        // charts of every primitive: (chart per triangle, metric UV box per chart, first chart index)
+        let up = if is_yup { 1 } else { 2 };
+        let mut per_geo: Vec<(Vec<u32>, Vec<[f32; 4]>, usize)> = vec![];
+        let mut all: Vec<(usize, u8, f32)> = vec![];
+        let mut stats: Vec<ChartStat> = vec![];
+        for g in &geo {
+            let (chart, nc) = charts(g);
+            let (bb, kind, va) = chart_info(g, &chart, nc, up);
+            let mut variant = vec![0usize; nc];
+            let mut inst = vec![0u32; nc];
+            for (t, &ch) in chart.iter().enumerate() {
+                variant[ch as usize] = var[g.lab[t * 3] as usize];
+                inst[ch as usize] = g.lab[t * 3];
+            }
+            let off = all.len();
+            all.extend((0..nc).map(|k| {
+                (
+                    variant[k],
+                    kind[k],
+                    (bb[k][2] - bb[k][0]) / (bb[k][3] - bb[k][1]),
+                )
+            }));
+            stats.extend((0..nc).map(|k| ChartStat {
+                inst: inst[k],
+                area: va[k].1,
+                n: va[k].0,
+                kind: kind[k],
+                aspect: all[off + k].2,
+            }));
+            per_geo.push((chart, bb, off));
+        }
+        let n_charts = all.len();
+        let shows = layout_charts(&stats, mode);
+        let n_edge = shows.iter().filter(|s| !**s).count();
+        // Cells are planned for the charts showing the image; the edge charts of an instance take
+        // the swatch of the cell of its largest such chart (or of its largest chart).
+        let mut anchor: HashMap<u32, usize> = HashMap::new();
+        for (i, c) in stats.iter().enumerate() {
+            let a = anchor.entry(c.inst).or_insert(i);
+            let b = (shows[*a], stats[*a].area);
+            if (shows[i], c.area) > b {
+                *a = i;
+            }
+        }
+        let planned: Vec<usize> = (0..n_charts)
+            .filter(|&i| shows[i] || anchor[&stats[i].inst] == i)
+            .collect();
+        let sub: Vec<(usize, u8, f32)> = planned.iter().map(|&i| all[i]).collect();
+        let pad = 8u32;
+        let (want_face, want_aspect) = (by_face, by_aspect);
+        let (sub_cell, cells, by_face, by_aspect, folded) =
+            fit_cells(&sub, n_var, by_face, by_aspect, pad, MAX_IMAGE);
+        if let Some(cap) = folded {
+            warn.push(format!(
+                "'{name}': {n_var} variants do not fit a {MAX_IMAGE}px atlas; \
+                 {cap} kept (the others reuse them), no split by face/aspect"
+            ));
+        } else if (want_face, want_aspect) != (by_face, by_aspect) {
+            warn.push(format!(
+                "'{name}': {n_var} variants split by {} do not fit a {MAX_IMAGE}px atlas; \
+                 no split by {}",
+                if want_face && want_aspect {
+                    "face/aspect"
+                } else if want_face {
+                    "face"
+                } else {
+                    "aspect"
+                },
+                if want_face && !by_face {
+                    "face/aspect"
+                } else {
+                    "aspect"
+                },
+            ));
+        }
+        let mut cell_of = vec![usize::MAX; n_charts];
+        for (&i, &c) in planned.iter().zip(&sub_cell) {
+            cell_of[i] = c;
+        }
+        for i in 0..n_charts {
+            if cell_of[i] == usize::MAX {
+                cell_of[i] = cell_of[anchor[&stats[i].inst]];
+            }
+        }
+        let n_cells = cells.len();
+        // atlas: grid of square cells, one per cell, power-of-two sides
+        let (cols, rows) = grid_of(n_cells);
+        let compiled: Result<Vec<crate::Compiled>, String> = cells
+            .par_iter()
+            .map(|&(v, kind, aspect)| {
+                let (over, sv) = &variants[v];
+                let mut s = set.clone();
+                s.extend(over.iter().cloned());
+                if by_face {
+                    s.push(("face".into(), Value::Num(kind as f32)));
+                }
+                if by_aspect {
+                    s.push(("aspect".into(), Value::Num(aspect)));
+                }
+                build_set(seed.wrapping_add(*sv), &s)
+            })
+            .collect();
+        let compiled = compiled?;
+        if auto {
+            // a non-tile texture also follows the size of the largest face showing it
+            let extent = if c0.tile {
+                0.0
+            } else {
+                per_geo
+                    .iter()
+                    .flat_map(|g| g.1.iter().enumerate().map(move |(k, b)| (g.2 + k, b)))
+                    .filter(|(i, _)| shows[*i])
+                    .map(|(_, b)| (b[2] - b[0]).max(b[3] - b[1]))
+                    .fold(0.0, f32::max)
+            };
+            let mut want = auto_size(size, text_fraction(&compiled), extent, auto_limit);
+            // the automatic increase never makes the atlas exceed its limit
+            while want > size && cols * want > MAX_IMAGE {
+                want /= 2;
+            }
+            size = want;
+        }
+        let size0 = size;
+        let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE)
+            .ok_or_else(|| format!("'{name}': {n_cells} cells do not fit a {MAX_IMAGE}px atlas"))?;
+        size = content;
+        // cells whose programs fold to the same tree (an input or parameter they do not read)
+        // are rendered once
+        let mut first: HashMap<String, usize> = HashMap::new();
+        let src: Vec<usize> = compiled
+            .iter()
+            .enumerate()
+            .map(|(i, c)| *first.entry(c.render_key()).or_insert(i))
+            .collect();
+        let uniq: Vec<usize> = (0..compiled.len()).filter(|&i| src[i] == i).collect();
+        let done: Vec<(Images, Vec<[f32; 3]>)> = uniq
+            .par_iter()
+            .map(|&i| {
+                let c = &compiled[i];
+                let img = crate::render(c, size, c.aa);
+                let n = output::normals(&img);
+                (img, n)
+            })
+            .collect();
+        let at: HashMap<usize, usize> = uniq.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+        let imgs: Vec<&(Images, Vec<[f32; 3]>)> = src.iter().map(|i| &done[at[i]]).collect();
+        let text_px = compiled
+            .iter()
+            .filter_map(|c| c.text_px(size))
+            .reduce(f32::min);
+        // Edge swatch of each cell: its border average (or `edge=`), flat normal, painted in the
+        // top-left corner of the cell's padding.
+        let swatch: Vec<([f32; 3], f32, f32)> = imgs
+            .iter()
+            .map(|(img, _)| {
+                let (c, r, mt) = border_average(img);
+                (edge_rgb.unwrap_or(c), r, mt)
+            })
+            .collect();
+        let mut m = Maps::new(aw, ah, c0.alpha.is_some(), c0.emit.is_some());
+        // unused atlas area: mean swatch (keeps distant mip levels neutral)
+        let k = swatch.len().max(1) as f32;
+        let mean = swatch.iter().fold(([0.0f32; 3], 0.0f32, 0.0f32), |a, s| {
+            (
+                [
+                    a.0[0] + s.0[0] / k,
+                    a.0[1] + s.0[1] / k,
+                    a.0[2] + s.0[2] / k,
+                ],
+                a.1 + s.1 / k,
+                a.2 + s.2 / k,
+            )
+        });
+        m.fill(0, 0, aw, ah, mean);
+        for (v, (img, n)) in imgs.into_iter().enumerate() {
+            let (cx, cy) = (v as u32 % cols, v as u32 / cols);
+            m.paste(img, n, cx * cell_px + pad, cy * cell_px + pad, pad);
+            if n_edge > 0 {
+                m.fill(cx * cell_px, cy * cell_px, pad, pad, swatch[v]);
+            }
+        }
+        let half = 0.5 / size as f32;
+        let uvs = geo
+            .iter()
+            .zip(&per_geo)
+            .map(|(g, (chart, bb, off))| {
+                g.uvc
+                    .iter()
+                    .enumerate()
+                    .map(|(c, uv)| {
+                        let (l, ch) = (g.lab[c], chart[c / 3]);
+                        let b = bb[ch as usize];
+                        let (w, h) = ((b[2] - b[0]).max(1e-9), (b[3] - b[1]).max(1e-9));
+                        let cell = cell_of[off + ch as usize] as u32;
+                        if !shows[off + ch as usize] {
+                            // edge chart: isotropic, 2 px across, centred in the swatch
+                            let k = 2.0 / w.max(h);
+                            let (x0, y0) = (
+                                (cell % cols * cell_px) as f32 + pad as f32 * 0.5,
+                                (cell / cols * cell_px) as f32 + pad as f32 * 0.5,
+                            );
+                            return [
+                                (x0 + (uv[0] - 0.5 * (b[0] + b[2])) * k) / aw as f32,
+                                (y0 + (uv[1] - 0.5 * (b[1] + b[3])) * k) / ah as f32,
+                            ];
+                        }
+                        let mut u = [(uv[0] - b[0]) / w, (uv[1] - b[1]) / h];
+                        if c0.tile {
+                            // window proportional to the real size, stable random offset per chart
+                            let span = tile_m.max(w).max(h);
+                            let (fx, fy) = (w / span, h / span);
+                            let hsh = crate::noise::hash_u32(
+                                l.wrapping_mul(7919) ^ ch.wrapping_mul(104_729) ^ seed,
+                            );
+                            let (ox, oy) = (
+                                crate::noise::u01(hsh) * (1.0 - fx),
+                                crate::noise::u01(crate::noise::hash_u32(hsh)) * (1.0 - fy),
+                            );
+                            u = [ox + u[0] * fx, oy + u[1] * fy];
+                        }
+                        let (x0, y0) = (
+                            (cell % cols * cell_px + pad) as f32,
+                            (cell / cols * cell_px + pad) as f32,
+                        );
+                        let (uu, vv) = (u[0].clamp(half, 1.0 - half), u[1].clamp(half, 1.0 - half));
+                        [
+                            (x0 + uu * size as f32) / aw as f32,
+                            (y0 + vv * size as f32) / ah as f32,
+                        ]
+                    })
+                    .collect()
+            })
+            .collect();
+        let info = format!(
+            "{n_inst} instance{}, {n_var} variant{}{}, atlas {aw}x{ah}{}{}, {}",
+            if n_inst == 1 { "" } else { "s" },
+            if n_var == 1 { "" } else { "s" },
+            if by_face || by_aspect {
+                format!(" ({n_cells} cells by face/aspect)")
+            } else {
+                String::new()
+            },
+            grown(size0),
+            // the content shrinks by the padding when the cell is the power of two
+            if size + 2 * pad < size0 {
+                format!(" (size {size0}->{size})")
+            } else {
+                String::new()
+            },
+            if c0.tile {
+                format!("{tile_m} m per cell")
+            } else if n_edge > 0 {
+                format!(
+                    "image on {} of {n_charts} faces, edge colour on {n_edge}",
+                    n_charts - n_edge
+                )
+            } else {
+                format!("image on {n_charts} faces")
+            }
+        );
+        (m, uvs, CLAMP_TO_EDGE, info, text_px)
+    };
+
+    // --- detail: its normal map replaces the texture's own, on metric TEXCOORD_1
+    let detail = if tex.detail.is_empty() {
+        None
+    } else {
+        if c0.height.is_some() {
+            warn.push(format!(
+                "height of '{name}' dropped: detail= supplies the only normal map (glTF has one per material)"
+            ));
+        }
+        Some(bake_detail(tex, base_dir, opts, &set, max_size)?)
+    };
+    // --- geometry: weld + tangents (drops `_INST`); tangents follow the normal map's UVs
+    let mut nv1 = 0;
+    for (g, uv) in geo.iter().zip(&uvs) {
+        let uv1: Vec<[f32; 2]> = match &detail {
+            Some((_, _, dt)) => g.uvc.iter().map(|u| [u[0] / dt, u[1] / dt]).collect(),
+            None => vec![],
+        };
+        let (pos, nrm, uv, uv1, idx) = uvgen::compact2(&g.pc, &g.nc, uv, &uv1);
+        let tan = uvgen::tangents(&pos, &nrm, if detail.is_some() { &uv1 } else { &uv }, &idx);
+        nv1 += pos.len();
+        glb.set_geometry(g.p, &pos, &nrm, &idx, Some(&uv), Some(&tan));
+        if detail.is_some() {
+            glb.set_uv1(g.p, &uv1);
+        }
+    }
+    // --- images + material
+    let q = opts.jpeg_quality.clamp(1, 100);
+    // with `alpha`: RGBA PNG base colour (JPEG has no alpha), blended material
+    let (b, (o, n)) = rayon::join(
+        || match &maps.alpha {
+            None => jpeg_bytes(maps.w, maps.h, &maps.base, q),
+            Some(a) => {
+                let rgba: Vec<u8> = maps
+                    .base
+                    .chunks_exact(3)
+                    .zip(a)
+                    .flat_map(|(c, &a)| [c[0], c[1], c[2], a])
+                    .collect();
+                png_bytes(maps.w, maps.h, 4, &rgba)
+            }
+        },
+        // ORM and normals as JPEG too (4:4:4): a noisy normal map barely compresses as PNG
+        // (3-4x the size); normals keep a higher quality floor
+        || {
+            rayon::join(
+                || jpeg_bytes(maps.w, maps.h, &maps.orm, q),
+                || match &detail {
+                    Some((rgb, ds, _)) => jpeg_bytes(*ds, *ds, rgb, q.max(NORMAL_JPEG_Q)),
+                    None => jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q)),
+                },
+            )
+        },
+    );
+    let (b, o, n) = (b?, o?, n?);
+    // `emit`: emissive colour, encoded like the opaque base colour
+    let e = match &maps.emit {
+        Some(e) => Some(jpeg_bytes(maps.w, maps.h, e, q)?),
+        None => None,
+    };
+    let bytes = b.len() + o.len() + n.len() + e.as_ref().map_or(0, Vec::len);
+    *image_bytes += bytes;
+    if bytes > MAT_BYTES_WARN {
+        warn.push(format!(
+            "textures of '{name}' are {} KB (> {} KB) — lower size= or share one mat() across parts",
+            bytes / 1024,
+            MAT_BYTES_WARN / 1024
+        ));
+    }
+    let s = glb.add_sampler(wrap);
+    let base_mime = if maps.alpha.is_some() {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    let ib = glb.add_image(b, base_mime, &format!("{name}_base"));
+    let io = glb.add_image(o, "image/jpeg", &format!("{name}_orm"));
+    let inn = glb.add_image(n, "image/jpeg", &format!("{name}_normal"));
+    let tb = glb.add_texture(ib, s, &format!("{name}_base"));
+    let to = glb.add_texture(io, s, &format!("{name}_orm"));
+    let (sn, tc) = if detail.is_some() {
+        (glb.add_sampler(REPEAT), 1)
+    } else {
+        (s, 0)
+    };
+    let tn = glb.add_texture(inn, sn, &format!("{name}_normal"));
+    glb.set_pbr_textures(mi, Some(tb), Some(to), Some((tn, tc)));
+    if maps.alpha.is_some() {
+        glb.set_alpha_blend(mi);
+    }
+    if let Some(e) = e {
+        let ie = glb.add_image(e, "image/jpeg", &format!("{name}_emit"));
+        let te = glb.add_texture(ie, s, &format!("{name}_emit"));
+        glb.set_emissive_texture(mi, te);
+    }
+    let text = text_px
+        .map(|p| format!(", text {p:.0} px"))
+        .unwrap_or_default();
+    Ok((
+        format!(
+            "{name}: {info}{text}{}, verts {nv0}->{nv1}, {} KB",
+            detail
+                .as_ref()
+                .map(|(_, ds, dt)| format!(", detail {ds}px = {dt} m"))
+                .unwrap_or_default(),
+            bytes / 1024
+        ),
+        {
+            warn.extend(text_px.and_then(|p| text_warning(name, p)));
+            warn
+        },
+    ))
+}
+
+/// Assigns instances to variants. Without `per_instance`: one variant per seed. With it: one
+/// variant per distinct combination of values (× seed when `variants` > 1). Returns (variant
+/// per instance, list of variants).
+pub(super) type VariantPlan = (Vec<usize>, Vec<(Vec<(String, Value)>, u32)>);
+pub(super) fn plan_variants(
+    per: &[(String, Vec<Value>)],
+    inst_idx: &[usize],
+    seed_var: &[usize],
+    n_seed: usize,
+) -> VariantPlan {
+    let per: Vec<&(String, Vec<Value>)> = per.iter().filter(|p| !p.1.is_empty()).collect();
+    if per.is_empty() {
+        return (
+            seed_var.to_vec(),
+            (0..n_seed as u32).map(|v| (vec![], v)).collect(),
+        );
+    }
+    let mut by_index: Vec<usize> = (0..inst_idx.len()).collect();
+    by_index.sort_by_key(|&i| inst_idx[i]);
+    let mut variants: Vec<(Vec<(String, Value)>, u32)> = vec![];
+    let mut var = vec![0usize; inst_idx.len()];
+    for i in by_index {
+        let over: Vec<(String, Value)> = per
+            .iter()
+            .map(|(k, l)| (k.clone(), l[inst_idx[i] % l.len()].clone()))
+            .collect();
+        let key = (over, seed_var[i] as u32);
+        var[i] = variants.iter().position(|v| *v == key).unwrap_or_else(|| {
+            variants.push(key);
+            variants.len() - 1
+        });
+    }
+    (var, variants)
+}

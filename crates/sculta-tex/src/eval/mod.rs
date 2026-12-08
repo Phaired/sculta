@@ -1,0 +1,819 @@
+//! Compiles the AST to a typed tree (static types, folded constants, tiling periods), then
+//! evaluates it per sample.
+use crate::brick::{self, At, Prep, BRICKS};
+use crate::font;
+use crate::noise;
+use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+
+mod args;
+mod defs;
+mod expr;
+mod lazy;
+mod pattern;
+mod run;
+mod sdf;
+#[cfg(test)]
+mod tests;
+mod text;
+pub use run::*;
+use {
+    args::{int_text, sel_idx},
+    lazy::{lazy_slots, text_flow},
+    sdf::{
+        cover, sd_bez, sd_ellipse, sd_poly, sd_rect, sd_seg, sd_star, smin, smooth01, text_mask,
+        AUTO_SOFT,
+    },
+};
+
+/// Value lanes; sized by the widest record of the registry (see [`brick::LANES`]).
+pub type V = [f32; brick::LANES];
+pub const Z: V = [0.0; brick::LANES];
+
+/// A vec3 constant.
+fn v3(c: [f32; 3]) -> V {
+    let mut v = Z;
+    v[..3].copy_from_slice(&c);
+    v
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ty {
+    F,
+    V2,
+    V3,
+    /// Record of a pattern builtin: index into [`BRICKS`], and for an entry with constant
+    /// fields ([`brick::Brick::fold`]) its parameters in `Cx::recs` (else 0).
+    Rec(u8, u16),
+}
+impl Ty {
+    pub fn w(self) -> u8 {
+        match self {
+            Ty::F => 1,
+            Ty::V2 => 2,
+            Ty::V3 => 3,
+            Ty::Rec(b, _) => BRICKS[b as usize].width(),
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Ty::F => "float",
+            Ty::V2 => "vec2",
+            Ty::V3 => "vec3",
+            Ty::Rec(b, _) => BRICKS[b as usize].name,
+        }
+    }
+    fn rec(self) -> Option<&'static brick::Brick> {
+        match self {
+            Ty::Rec(b, _) => Some(&BRICKS[b as usize]),
+            _ => None,
+        }
+    }
+    fn num(self) -> bool {
+        matches!(self, Ty::F | Ty::V2 | Ty::V3)
+    }
+    fn from_w(w: u8) -> Ty {
+        match w {
+            1 => Ty::F,
+            2 => Ty::V2,
+            _ => Ty::V3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum F1 {
+    Fract,
+    Floor,
+    Round,
+    Abs,
+    Sin,
+    Cos,
+    Sqrt,
+    Neg,
+    Sign,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum F2 {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Min,
+    Max,
+    Step,
+    Poster,
+    Mod,
+    Atan2,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum F3 {
+    Mix,
+    Clamp,
+    Smooth,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum NK {
+    Value,
+    Perlin,
+    Fbm,
+    Ridged,
+}
+
+/// Noise coordinate: q = p * sc, integer period `per` (0 = none).
+#[derive(Debug)]
+pub struct Coord {
+    pub p: N,
+    pub pw: u8,
+    pub sc: [f32; 2],
+    pub per: [i32; 2],
+}
+
+#[derive(Debug)]
+pub enum N {
+    Const(V),
+    Slot(u16),
+    Uv,
+    Pos(f32),
+    Un(F1, Box<N>, u8),
+    Bi(F2, Box<N>, Box<N>, u8, u8, u8),
+    Tri(F3, Box<[N; 3]>, [u8; 3], u8),
+    Gather(Vec<(N, u8)>),
+    Swz(Box<N>, [u8; 3], u8),
+    Length(Box<N>, u8),
+    Dot(Box<N>, Box<N>, u8),
+    Lum(Box<N>),
+    Hash(Box<N>, u8, u32),
+    Noise(Box<Coord>, NK, u32, f32, f32, u32),
+    /// Pattern builtin: coordinate, [`BRICKS`] index, parameter values, seed.
+    Brick(Box<Coord>, u8, Box<[f32]>, u32),
+    Warp(Box<Coord>, f32, u32, f32, u32),
+    Stripes(Box<N>, f32, f32),
+    Gauss(u32),
+    Blur(u16, u8),
+    /// sel(i, a0..an): index, choices (node, width), result width.
+    Sel(Box<N>, Vec<(N, u8)>, u8),
+    Text(Box<TextN>),
+    /// Shape distance, coordinate transform or edge mask (see [`SdN`]).
+    Sd(Box<SdN>),
+}
+
+/// Vector-drawing function: signed distance (`circle` … `poly`), coordinate transform
+/// (`rot`, `radial`), combination (`smin`) or mask of a distance (`fill` … `glow`).
+#[derive(Debug)]
+pub enum Sd {
+    Circle,
+    Rect,
+    Ellipse,
+    Seg,
+    Bez,
+    /// Points, inner radius / outer radius.
+    Star(f32, f32),
+    /// Constant vertices (3..=64).
+    Poly(Box<[[f32; 2]]>),
+    /// Smoothing width k.
+    Smin(f32),
+    Rot,
+    /// Number of sectors.
+    Radial(f32),
+    Fill,
+    Stroke,
+    Bevel,
+    Glow,
+}
+
+#[derive(Debug)]
+pub struct SdN {
+    pub f: Sd,
+    /// Arguments in the order of the signature (at most 4), and their widths.
+    pub a: Box<[N]>,
+    pub w: [u8; 4],
+    /// `fill`/`stroke`: explicit edge softness (half-width of the ramp, units of d), else
+    /// `AUTO_SOFT * px / res` with `px` = units of d per uv unit (about one pixel).
+    pub soft: Option<f32>,
+    pub px: f32,
+}
+
+/// Text: fixed string (glyphs already placed, width), integer evaluated per pixel, or
+/// string chosen per pixel (index like sel(), strings already placed).
+#[derive(Debug)]
+pub enum TextSrc {
+    Fixed(Vec<font::Placed>, f32),
+    Num(N),
+    Pick(N, Vec<(Vec<font::Placed>, f32)>),
+}
+
+#[derive(Debug)]
+pub struct TextN {
+    pub src: TextSrc,
+    /// Evaluation coordinate and text position (vec2, per pixel).
+    pub p: N,
+    pub at: N,
+    /// Font units per coordinate unit (CAP / size); 0 = only `fit` sets the size.
+    pub k: f32,
+    pub cs: [f32; 2],
+    /// Per-pixel rotation (degrees); otherwise `cs`.
+    pub rot: Option<N>,
+    /// Box (width, height in units of p) the text must fit in, and node width.
+    pub fit: Option<(N, u8)>,
+    /// Width of the `fit_ref` string (font units): `fit` scales the wider of it and the text.
+    pub fit_w: f32,
+    pub aspect: f32,
+    /// Stroke half-width and glyph spacing, in font units.
+    pub hw: f32,
+    pub gap: f32,
+    pub align: f32,
+    pub slant: f32,
+    /// Size of one pixel in units of p, times the resolution.
+    pub px: f32,
+    /// `textd`: signed distance to the ink (units of p) instead of the coverage mask.
+    pub dist: bool,
+}
+
+pub type Lin = [[f32; 2]; 3];
+const LZ: Lin = [[0.0; 2]; 3];
+
+#[derive(Debug)]
+pub struct BlurPass {
+    pub stmt: usize,
+    pub node: N,
+    pub w: u8,
+    pub radius: f32,
+    /// `grad`: the buffer keeps the image-space gradient of the float `node` (2 channels).
+    pub grad: bool,
+}
+
+pub struct Compiled {
+    pub stmts: Vec<(u16, N)>,
+    pub nslots: usize,
+    pub blurs: Vec<BlurPass>,
+    pub base: (u16, Ty),
+    pub rough: Option<u16>,
+    pub metal: Option<u16>,
+    pub height: Option<u16>,
+    pub alpha: Option<u16>,
+    /// `emit` output: emitted colour (rgb, or grey float), baked to an emissive texture.
+    pub emit: Option<(u16, Ty)>,
+    pub size: u32,
+    pub tile: bool,
+    pub aa: u32,
+    pub bump: f32,
+    /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
+    pub uses_face: bool,
+    pub uses_aspect: bool,
+    /// The source takes the `color` of the script's `mat()`: it reads the built-in input
+    /// `color` or declares `param color`.
+    pub uses_color: bool,
+    /// The source calls `text()`.
+    pub has_text: bool,
+    /// Smallest cap height drawn so far by a `text()` whose ink reaches an output map, as a
+    /// fraction of the image side (f32 bits, +inf until such ink is drawn): filled by
+    /// rendering, independent of the resolution. Text masked out (multiplied by 0, the unused
+    /// side of a `mix`, a variable no output reads) does not count, see [`Ctx::ink`].
+    pub text_min: Arc<AtomicU32>,
+    /// Per statement (and per blur pass): it may show text, so it is evaluated with text
+    /// tracking (see [`Ctx::ink`]); the others skip it.
+    pub stmt_text: Vec<bool>,
+    pub blur_text: Vec<bool>,
+    /// Per slot: computed on demand when read (see [`lazy_slots`]) rather than in statement
+    /// order, and the statement that computes it.
+    pub lazy: Vec<bool>,
+    pub slot_stmt: Vec<u32>,
+}
+
+impl Compiled {
+    /// Everything a render depends on, as text: two programs with the same key draw the same
+    /// images (inputs and parameters are folded into the tree), so one render serves both.
+    pub fn render_key(&self) -> String {
+        format!(
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            self.stmts,
+            self.blurs,
+            self.nslots,
+            self.base,
+            self.rough,
+            self.metal,
+            self.height,
+            self.alpha,
+            self.emit,
+            self.size,
+            self.tile,
+            self.aa,
+            self.bump,
+            self.stmt_text,
+            self.blur_text,
+            self.lazy,
+            self.slot_stmt,
+        )
+    }
+
+    /// Cap height in pixels of the smallest text drawn by the renders done so far, for an image
+    /// `res` pixels wide; `None` when no text left ink.
+    pub fn text_px(&self, res: u32) -> Option<f32> {
+        let f = f32::from_bits(self.text_min.load(Ordering::Relaxed));
+        f.is_finite().then_some(f * res as f32)
+    }
+
+    /// Records text of cap height `frac` (fraction of the image side) shown by an output map.
+    pub fn record_text(&self, frac: f32) {
+        // positive f32 bits order like the floats
+        if frac.is_finite() && frac.to_bits() < self.text_min.load(Ordering::Relaxed) {
+            self.text_min.fetch_min(frac.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Built-in constant inputs, set like params (`--set face=0`, or by the bake per atlas cell):
+/// `face` (0 side, 1 top, 2 bottom), `aspect` (width/height of the textured face) and `color`
+/// (colour, default white: the `color=` of the script's `mat()`, per instance with a list).
+pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
+
+struct Var {
+    slot: u16,
+    ty: Ty,
+    lin: Lin,
+    k: Option<V>,
+}
+
+/// String value: fixed, or chosen per pixel (index slot, choices).
+#[derive(Clone)]
+enum StrV {
+    One(String),
+    Pick(u16, Vec<String>),
+}
+
+/// Binding of a local name (def argument, reduction index).
+enum Bound {
+    V(Var),
+    S(StrV),
+}
+
+/// Total reduction iterations unrolled per program.
+const MAX_UNROLL: u32 = 4096;
+/// Maximum nesting of compiled expressions, def expansion included (same bound as the parser).
+const MAX_DEPTH: usize = crate::parse::MAX_DEPTH;
+/// Def calls nested inside each other (each level costs large compiler stack frames).
+const MAX_DEF_NESTING: usize = 32;
+/// Expressions compiled per program, def expansion and unrolling included.
+const MAX_WORK: u32 = 200_000;
+/// Slots per program (statements, def arguments, hidden values).
+const MAX_SLOTS: u16 = 60_000;
+
+struct Cx {
+    seed: u32,
+    site: u32,
+    has_text: bool,
+    scale: f32,
+    tile: bool,
+    line: usize,
+    vars: HashMap<String, Var>,
+    /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
+    strs: HashMap<String, StrV>,
+    nslots: u16,
+    blurs: Vec<BlurPass>,
+    /// Compiled statements (including the hidden slots of def arguments).
+    out: Vec<(u16, N)>,
+    defs: HashMap<String, Def>,
+    /// Defs being expanded (recursion detection).
+    stack: Vec<String>,
+    unrolled: u32,
+    /// Current nesting of [`Cx::expr`] (def bodies expanded in place included).
+    depth: usize,
+    /// Expressions compiled so far (budget against exponential def expansion).
+    work: u32,
+    /// Parameters of the records with constant fields (see [`Ty::Rec`]).
+    recs: Vec<Vec<f32>>,
+    /// Values of [`INPUTS`] (`face`, `aspect`, then the `color` rgb) and whether each one is read.
+    env: [f32; 2],
+    color: [f32; 3],
+    used: [bool; 3],
+}
+
+type R = Result<(N, Ty, Lin), Error>;
+
+pub const FUNCS: &[&str] = &[
+    "rgb",
+    "vec",
+    "mix",
+    "clamp",
+    "smoothstep",
+    "step",
+    "fract",
+    "floor",
+    "round",
+    "abs",
+    "sin",
+    "cos",
+    "sqrt",
+    "min",
+    "max",
+    "pow",
+    "posterize",
+    "length",
+    "dot",
+    "lum",
+    "hash",
+    "noise",
+    "perlin",
+    "fbm",
+    "ridged",
+    "warp",
+    "stripes",
+    "gauss",
+    "blur",
+    "rand",
+    "pick",
+    "mod",
+    "sel",
+    "text",
+    "sum",
+    "prod",
+    "atan2",
+];
+
+/// Vector-drawing functions. Not reserved: a `def` of the same name (written before they
+/// existed) replaces the built-in, and variables may use the names.
+pub const SHAPES: &[&str] = &[
+    "circle", "rect", "ellipse", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill",
+    "stroke", "bevel", "glow", "textd", "sign", "grad",
+];
+
+/// Name a `def` or a variable cannot take.
+fn reserved(name: &str) -> bool {
+    matches!(name, "uv" | "pos")
+        || FUNCS.contains(&name)
+        || BRICKS.iter().any(|b| b.reserved && b.name == name)
+}
+
+/// Most vertices of a `poly`.
+const MAX_POLY: usize = 64;
+
+/// Indicative scale of a float (units of the value per uv unit, 0 = unknown): row 2 when set
+/// (distances, see [`Cx::shape`]), else the norm of its known derivative.
+fn sc1(l: &Lin) -> f32 {
+    if l[2][0] != 0.0 {
+        l[2][0].abs()
+    } else {
+        l[0][0].hypot(l[0][1])
+    }
+}
+
+/// Indicative scale of each component of a vec2 (units per uv unit, 0 = unknown): norm of its
+/// known derivative, else row 2 (`.local`, `rot`, `radial`, `abs`…).
+fn sc2(l: &Lin) -> [f32; 2] {
+    let f = |i: usize| {
+        let r = l[i][0].hypot(l[i][1]);
+        if r > 0.0 {
+            r
+        } else {
+            l[2][i].abs()
+        }
+    };
+    [f(0), f(1)]
+}
+
+/// Scale of a value of width `w` (≤ 2) per component, as stored in row 2.
+fn sc_row(l: &Lin, w: u8) -> [f32; 2] {
+    match w {
+        1 => [sc1(l), 0.0],
+        2 => sc2(l),
+        _ => [0.0; 2],
+    }
+}
+
+/// Lin of a value known only by its scale (row 2).
+fn lin_sc(s: [f32; 2]) -> Lin {
+    [[0.0; 2], [0.0; 2], s]
+}
+
+/// Keeps only the scale (row 2) of a float or vec2 result whose derivative is unknown.
+fn keep_sc(l: Lin, t: Ty) -> Lin {
+    if t.w() <= 2 {
+        lin_sc(l[2])
+    } else {
+        LZ
+    }
+}
+
+/// Scale of a coordinate component that follows a single uv axis (|d/du| or |d/dv|), if so.
+pub fn axis_scale(row: [f32; 2]) -> Option<f32> {
+    let (a, b) = (row[0].abs(), row[1].abs());
+    match (a > 1e-4, b > 1e-4) {
+        (true, false) => Some(a),
+        (false, true) => Some(b),
+        _ => None,
+    }
+}
+
+/// Tile fitting of one coordinate component of gradient `row` (d/du, d/dv): (scale, period)
+/// such that a whole uv period moves it by whole periods; None when unknown (not linear in uv);
+/// Err(ratio) when it mixes the axes in a ratio that never closes.
+fn tile_fit(row: [f32; 2], min_per: i32) -> Result<Option<(f32, i32)>, f32> {
+    let (a, b) = (row[0].abs(), row[1].abs());
+    if let Some(s) = axis_scale(row) {
+        let n = s.round().max(min_per as f32);
+        return Ok(Some((n / s, n as i32)));
+    }
+    if a <= 1e-4 {
+        return Ok(None);
+    }
+    let (lo, hi) = (a.min(b), a.max(b));
+    let r = hi / lo;
+    let Some(m) = (1..=8).find(|&m| {
+        let x = r * m as f32;
+        (x - x.round()).abs() < 1e-3 * x
+    }) else {
+        return Err(r);
+    };
+    let q = (r * m as f32).round() as i32;
+    let g = gcd(m, q);
+    // lo -> k*m and hi -> k*q whole periods of k*g
+    let k = ((lo / m as f32).round() as i32)
+        .max(1)
+        .max((min_per + g - 1) / g);
+    Ok(Some((k as f32 * m as f32 / lo, k * g)))
+}
+
+fn gcd(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a.abs()
+    } else {
+        gcd(b, a % b)
+    }
+}
+
+fn lev(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push(
+                (prev[j] + (ca != *cb) as usize)
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+fn suggest<'a>(w: &str, cands: impl Iterator<Item = &'a str>) -> String {
+    let best = cands.map(|c| (lev(w, c), c)).min();
+    match best {
+        Some((d, c)) if d <= 2 => format!(" (did you mean '{c}'?)"),
+        _ => String::new(),
+    }
+}
+
+fn konst(n: &N) -> Option<V> {
+    if let N::Const(v) = n {
+        Some(*v)
+    } else {
+        None
+    }
+}
+
+fn row(l: &Lin, w: u8, i: usize) -> [f32; 2] {
+    if w == 1 {
+        l[0]
+    } else {
+        l[i.min(2)]
+    }
+}
+
+pub fn compile(p: &Program, seed: u32) -> Result<Compiled, Error> {
+    compile_with(p, seed, &[])
+}
+
+/// Compiles with overridden `param` values (`--set name=value`).
+/// Runs on a large dedicated stack (the compiler recurses up to `MAX_DEPTH` levels).
+pub fn compile_with(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
+    crate::parse::on_deep_stack(|| compile_here(p, seed, set))
+}
+
+fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compiled, Error> {
+    let mut env = [1.0f32; 2];
+    let mut color = [1.0f32; 3];
+    for (n, v) in set {
+        if p.params.iter().any(|q| &q.name == n) {
+            continue;
+        }
+        if n == "color" {
+            color = match Value::Color(color).coerce(v) {
+                Ok(Value::Color(c)) => c,
+                Ok(_) => unreachable!("coerce keeps the colour type"),
+                Err(e) => return err(0, format!("input 'color': {e}")),
+            };
+            continue;
+        }
+        if let Some(i) = INPUTS.iter().position(|x| x == n) {
+            env[i] = match Value::Num(0.0).coerce(v) {
+                Ok(Value::Num(x)) if i == 0 || x > 0.0 => x,
+                _ => return err(0, format!("input '{n}' expects a number")),
+            };
+            continue;
+        }
+        let names: Vec<&str> = p.params.iter().map(|q| q.name.as_str()).collect();
+        return err(
+            0,
+            format!(
+                "param '{n}': not in the .ftex (params: {})",
+                if names.is_empty() {
+                    "none".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ),
+        );
+    }
+    let mut cx = Cx {
+        seed: noise::hash_u32(seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995),
+        site: 0,
+        has_text: false,
+        scale: p.scale,
+        tile: p.tile,
+        line: 0,
+        vars: HashMap::new(),
+        strs: HashMap::new(),
+        nslots: 0,
+        blurs: vec![],
+        out: vec![],
+        defs: HashMap::new(),
+        stack: vec![],
+        unrolled: 0,
+        depth: 0,
+        work: 0,
+        recs: vec![],
+        env,
+        color,
+        used: [false; 3],
+    };
+    for d in &p.defs {
+        if reserved(&d.name) {
+            return err(
+                d.line,
+                format!("'{}' is reserved, pick another name", d.name),
+            );
+        }
+    }
+    let mut nd = 0;
+    for (i, s) in p.stmts.iter().enumerate() {
+        cx.line = s.line;
+        while nd < p.defs.len() && p.defs[nd].at <= i {
+            cx.defs.insert(p.defs[nd].name.clone(), p.defs[nd].clone());
+            nd += 1;
+        }
+        if reserved(&s.name) {
+            return err(
+                s.line,
+                format!("'{}' is reserved, pick another name", s.name),
+            );
+        }
+        // param override: converted to the declared type (number, colour or string)
+        let ov = match p.params.iter().find(|q| s.param && q.name == s.name) {
+            Some(q) => match set.iter().rev().find(|x| x.0 == s.name) {
+                Some((_, v)) => Some(match q.def.coerce(v) {
+                    Ok(Value::Num(x)) => Expr::Num(x),
+                    Ok(Value::Color(c)) => Expr::Col(c),
+                    Ok(Value::Str(t)) => Expr::Str(t),
+                    Err(e) => return err(0, format!("param {}: {e}", s.name)),
+                }),
+                None => None,
+            },
+            None => None,
+        };
+        let e = ov.as_ref().unwrap_or(&s.expr);
+        if cx.nslots >= MAX_SLOTS {
+            return cx.e("program too large (too many statements and slots)");
+        }
+        let slot = cx.nslots;
+        cx.nslots += 1;
+        if let Some(t) = cx.str_val(e)? {
+            // a string needs no real slot
+            cx.vars.remove(&s.name);
+            cx.strs.insert(s.name.clone(), t);
+            cx.out.push((slot, N::Const(Z)));
+            continue;
+        }
+        let (n, ty, lin) = cx.expr(e)?;
+        let k = konst(&n);
+        cx.out.push((slot, n));
+        cx.strs.remove(&s.name);
+        cx.vars.insert(s.name.clone(), Var { slot, ty, lin, k });
+    }
+    let get = |name: &str, want_f: bool| -> Result<Option<u16>, Error> {
+        match cx.vars.get(name) {
+            None => Ok(None),
+            Some(v) if want_f && v.ty != Ty::F => err(
+                0,
+                format!("output '{name}' must be a float, it is a {}", v.ty.name()),
+            ),
+            Some(v) => Ok(Some(v.slot)),
+        }
+    };
+    let base = match cx.vars.get("base") {
+        None => return err(0, "missing output 'base' (e.g. base = rgb(0.8,0.7,0.5))"),
+        Some(v) if !matches!(v.ty, Ty::F | Ty::V3) => {
+            return err(
+                0,
+                format!(
+                    "'base' must be rgb (vec3) or float, it is a {}",
+                    v.ty.name()
+                ),
+            );
+        }
+        Some(v) => (v.slot, v.ty),
+    };
+    let emit = match cx.vars.get("emit") {
+        None => None,
+        Some(v) if !matches!(v.ty, Ty::F | Ty::V3) => {
+            return err(
+                0,
+                format!(
+                    "'emit' must be rgb (vec3) or float, it is a {}",
+                    v.ty.name()
+                ),
+            );
+        }
+        Some(v) => Some((v.slot, v.ty)),
+    };
+    let (stmt_text, blur_text) = text_flow(&cx.out, &cx.blurs, cx.nslots as usize);
+    let (rough, metal, height, alpha) = (
+        get("rough", true)?,
+        get("metal", true)?,
+        get("height", true)?,
+        get("alpha", true)?,
+    );
+    let roots: Vec<u16> = [Some(base.0), rough, metal, height, alpha, emit.map(|e| e.0)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
+    let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
+    for (k, (s, _)) in cx.out.iter().enumerate() {
+        slot_stmt[*s as usize] = k as u32;
+    }
+    Ok(Compiled {
+        rough,
+        metal,
+        height,
+        alpha,
+        emit,
+        lazy,
+        slot_stmt,
+        base,
+        stmts: cx.out,
+        nslots: cx.nslots as usize,
+        blurs: cx.blurs,
+        size: p.size,
+        tile: p.tile,
+        aa: p.aa,
+        bump: p.bump,
+        uses_face: cx.used[0],
+        uses_aspect: cx.used[1],
+        uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
+        has_text: cx.has_text,
+        text_min: Arc::new(AtomicU32::new(f32::INFINITY.to_bits())),
+        stmt_text,
+        blur_text,
+    })
+}
+
+fn pure_const(n: &N) -> bool {
+    match n {
+        N::Const(_) => true,
+        N::Slot(_)
+        | N::Uv
+        | N::Pos(_)
+        | N::Noise(..)
+        | N::Brick(..)
+        | N::Warp(..)
+        | N::Gauss(_)
+        | N::Text(_)
+        | N::Blur(..) => false,
+        N::Sel(i, o, _) => pure_const(i) && o.iter().all(|x| pure_const(&x.0)),
+        N::Un(_, a, _)
+        | N::Swz(a, ..)
+        | N::Length(a, _)
+        | N::Lum(a)
+        | N::Hash(a, ..)
+        | N::Stripes(a, ..) => pure_const(a),
+        N::Bi(_, a, b, ..) | N::Dot(a, b, _) => pure_const(a) && pure_const(b),
+        N::Tri(_, a, ..) => a.iter().all(pure_const),
+        N::Gather(v) => v.iter().all(|x| pure_const(&x.0)),
+        // an automatic edge depends on the resolution (folding renders at res 1)
+        N::Sd(s) => {
+            !(matches!(s.f, Sd::Fill | Sd::Stroke) && s.soft.is_none())
+                && s.a.iter().all(pure_const)
+        }
+    }
+}

@@ -1,0 +1,382 @@
+//! GLB baking: turns the textured materials of a Sculta GLB (`extras.sculta_tex`, metric
+//! `TEXCOORD_0`, `_INST`) into embedded PBR images. Port of forma-tex `apply`.
+use crate::glb::{Glb, PrimRef, CLAMP_TO_EDGE, REPEAT};
+use crate::output::{self, Images};
+use crate::parse::Value;
+use crate::uvgen;
+use rayon::prelude::*;
+use sculta_core::{TexRef, TexVal};
+use std::collections::HashMap;
+use std::path::Path;
+use std::time::Instant;
+
+mod atlas;
+mod charts;
+mod encode;
+mod material;
+mod order;
+#[cfg(test)]
+mod tests;
+pub use {atlas::MAX_IMAGE, order::*};
+use {
+    atlas::{atlas_grid, fit_cells, grid_of, pot_size},
+    charts::{
+        border_average, chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo,
+        Layout,
+    },
+    encode::{jpeg_bytes, mul_n, mul_p, png_bytes, q8, Maps, MAT_BYTES_WARN, NORMAL_JPEG_Q},
+    material::bake_material,
+};
+
+/// Options of [`bake_glb`].
+#[derive(Clone, Debug)]
+pub struct BakeOpts {
+    /// JPEG quality of the base colour image (1..=100).
+    pub jpeg_quality: u8,
+    /// The GLB is Y-up (Sculta default export); overridden by `asset.extras.sculta_yup` when
+    /// present. `order=` axes are script axes (Z-up).
+    pub yup: bool,
+    /// Allow `tex="file.ftex"` sources (read under `base_dir`); inline sources always work.
+    pub allow_fs: bool,
+    /// Upper bound of the per-variant texture size in pixels (previews, tests).
+    pub max_size: u32,
+    /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
+    /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
+    pub fs_root: Option<std::path::PathBuf>,
+    /// Raise the `.ftex` header size (never a `mat(size=)`) so that text is legible and small
+    /// labelled objects get enough pixels, see [`auto_size`].
+    pub auto_size: bool,
+}
+
+/// Cap height in texture pixels the automatic size aims for, and below which the bake warns.
+pub const TEXT_PX_TARGET: f32 = 16.0;
+pub const TEXT_PX_MIN: f32 = 12.0;
+/// Largest per-cell size the automatic increase reaches.
+pub const AUTO_SIZE_MAX: u32 = 2048;
+/// Texture pixels per metre of the largest face showing a non-tile texture (1 px/mm).
+const PX_PER_M: f32 = 1000.0;
+
+/// Size (power of two, `size..=limit`, never below `size`) such that the smallest text, drawn
+/// `text` of the image side tall, is at least [`TEXT_PX_TARGET`] pixels, and such that a face
+/// `extent` metres long gets [`PX_PER_M`] (within 256..=2048). `None` / 0 = not applicable.
+pub fn auto_size(size: u32, text: Option<f32>, extent: f32, limit: u32) -> u32 {
+    let mut need = 0.0f32;
+    if let Some(f) = text.filter(|f| *f > 0.0) {
+        // 0.5 px of slack: a text already at 15.9 px does not double the texture
+        need = (TEXT_PX_TARGET - 0.5) / f;
+    }
+    if extent > 0.0 {
+        need = need.max((extent * PX_PER_M).clamp(256.0, 2048.0));
+    }
+    let mut s = size;
+    while (s as f32) < need && s * 2 <= limit {
+        s *= 2;
+    }
+    s
+}
+
+/// Probes the smallest text of compiled variants (cap height / image side) with a small render.
+pub(crate) fn text_fraction(cs: &[crate::Compiled]) -> Option<f32> {
+    cs.par_iter()
+        .filter(|c| c.has_text)
+        .filter_map(|c| {
+            crate::render(c, 96, 1);
+            c.text_px(1)
+        })
+        .reduce_with(f32::min)
+}
+
+pub(crate) fn text_warning(name: &str, px: f32) -> Option<String> {
+    (px < TEXT_PX_MIN).then(|| {
+        format!(
+            "text in '{name}' is {px:.0} px tall (min {TEXT_PX_MIN:.0}) — raise size= or text size"
+        )
+    })
+}
+
+impl Default for BakeOpts {
+    fn default() -> Self {
+        BakeOpts {
+            jpeg_quality: 90,
+            yup: true,
+            allow_fs: true,
+            max_size: 4096,
+            fs_root: None,
+            auto_size: true,
+        }
+    }
+}
+
+/// What [`bake_glb`] did: one line per textured material.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    /// Number of materials that received textures.
+    pub materials: usize,
+    /// Total size of the embedded images in bytes.
+    pub image_bytes: usize,
+    /// Wall time in seconds.
+    pub seconds: f32,
+    /// One human-readable line per material.
+    pub lines: Vec<String>,
+    /// One line per material whose smallest text stays under [`TEXT_PX_MIN`] pixels.
+    pub warnings: Vec<String>,
+}
+
+impl Report {
+    /// One-line summary (`tex: 2 materials baked, 310 KB, 0.42 s (oak: ...; felt: ...)`),
+    /// followed by one `WARN tex: ...` line per warning.
+    pub fn summary(&self) -> String {
+        let mut s = format!(
+            "tex: {} material{} baked, {} KB, {:.2} s ({})",
+            self.materials,
+            if self.materials == 1 { "" } else { "s" },
+            self.image_bytes / 1024,
+            self.seconds,
+            self.lines.join("; ")
+        );
+        for w in &self.warnings {
+            s.push_str("\nWARN tex: ");
+            s.push_str(w);
+        }
+        s
+    }
+}
+
+/// `.ftex` source of a [`TexRef`]: inline when `src` contains `=`, else a `.ftex` file
+/// resolved against `base_dir`, subject to `opts.allow_fs` and `opts.fs_root`.
+pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<String, String> {
+    if tex.src.contains('=') {
+        return Ok(tex.src.clone());
+    }
+    if !opts.allow_fs {
+        return Err(format!(
+            "tex=\"{}\": file access is disabled, use an inline source",
+            tex.src
+        ));
+    }
+    if !tex.src.to_ascii_lowercase().ends_with(".ftex") {
+        return Err(format!(
+            "tex=\"{}\": expected a .ftex path or an inline source (containing '=')",
+            tex.src
+        ));
+    }
+    let mut path = base_dir.join(&tex.src);
+    if let Some(root) = &opts.fs_root {
+        let root_c = std::fs::canonicalize(root)
+            .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
+        path = std::fs::canonicalize(&path).map_err(|e| {
+            format!(
+                "tex=\"{}\": cannot resolve '{}': {e}",
+                tex.src,
+                path.display()
+            )
+        })?;
+        if !path.starts_with(&root_c) {
+            return Err(format!(
+                "tex=\"{}\": path escapes allowed directory '{}'",
+                tex.src,
+                root.display()
+            ));
+        }
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn tex_value(v: &TexVal) -> Value {
+    match v {
+        TexVal::Num(x) => Value::Num(*x as f32),
+        TexVal::Str(s) => Value::Str(s.clone()),
+    }
+}
+
+/// Constant overrides (`TexRef.set`) as `.ftex` param values.
+pub fn tex_set(tex: &TexRef) -> Vec<(String, Value)> {
+    tex.set
+        .iter()
+        .map(|(k, v)| (k.clone(), tex_value(v)))
+        .collect()
+}
+
+/// `order=` of a script (Z-up axes) as an [`Order`] in the Y-up frame used by [`instance_indices`]:
+/// script `y` is glTF `-z`, script `z` is glTF `y`. `angle` is counter-clockwise seen from above.
+pub fn script_order(s: &str) -> Result<Order, String> {
+    let t = s.trim();
+    if matches!(t, "" | "angle" | "-angle" | "default") {
+        return parse_order(t);
+    }
+    let mut out = String::new();
+    let mut neg = false;
+    for ch in t.chars() {
+        match ch {
+            '-' => neg = true,
+            '+' => neg = false,
+            'x' | 'y' | 'z' => {
+                let (axis, flip) = match ch {
+                    'x' => ('x', false),
+                    'y' => ('z', true),
+                    _ => ('y', false),
+                };
+                if neg != flip {
+                    out.push('-');
+                }
+                out.push(axis);
+                neg = false;
+            }
+            _ => {
+                return Err(format!(
+                    "order=\"{s}\": unknown (use angle, -angle, x, -x, y, z, xz, x-y...)"
+                ))
+            }
+        }
+    }
+    let mut o = parse_order(&out).map_err(|_| format!("order=\"{s}\": no axis"))?;
+    o.text = t.to_string();
+    Ok(o)
+}
+
+/// Bakes every material carrying `extras.sculta_tex` (a [`TexRef`]) of a Sculta GLB:
+/// compiles its `.ftex` (file under `base_dir` or inline), renders the variants, rewrites
+/// `TEXCOORD_0`, adds `TANGENT`, embeds base (JPEG; RGBA PNG and `alphaMode: "BLEND"` when the
+/// `.ftex` sets `alpha`) + ORM + normal (PNG) images, strips `_INST` and the extras. A GLB without textured material is returned unchanged (same bytes).
+///
+/// - tileable `.ftex`, one variant: `uv = metric uv / tile`, sampler `REPEAT`;
+/// - several variants (`variants=`, per-instance params): atlas, one cell per variant; each UV
+///   chart of an instance shows a random window of its cell at the metric scale (`tile` metres
+///   per cell, shrunk uniformly when the chart is larger);
+/// - non-tileable `.ftex`: the whole image fills each UV chart that shows it (`mat(layout=)`, see
+///   [`layout_charts`]: by default the main chart of each instance and the charts shaped like it,
+///   every chart when the `.ftex` reads `face`); the other charts sample a constant swatch in the
+///   cell's padding: border average of the image (or `edge=`), flat normal;
+/// - `.ftex` reading the inputs `face` / `aspect`: one atlas cell per (variant, face kind,
+///   aspect cluster) in use, see `plan_cells`; each chart takes the cell of its kind and aspect.
+/// - images: power-of-two sides, at most [`MAX_IMAGE`] (Quick Look / RealityKit), no extension.
+///
+/// Instances: `_INST` ids (param index = id - 1); faces without id are split in connected
+/// components numbered by `order`.
+pub fn bake_glb(
+    glb_bytes: &[u8],
+    base_dir: &Path,
+    opts: &BakeOpts,
+) -> Result<(Vec<u8>, Report), String> {
+    // the renders of the bake run nested in its parallel loops: keep them all on the
+    // large-stack render pool
+    crate::on_render_pool(|| bake_glb_here(glb_bytes, base_dir, opts))
+}
+
+fn bake_glb_here(
+    glb_bytes: &[u8],
+    base_dir: &Path,
+    opts: &BakeOpts,
+) -> Result<(Vec<u8>, Report), String> {
+    let t0 = Instant::now();
+    let mut glb = Glb::from_bytes(glb_bytes)?;
+    let mut todo: Vec<(usize, String, TexRef)> = vec![];
+    for (mi, m) in glb.json["materials"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .enumerate()
+    {
+        let Some(t) = m.get("extras").and_then(|e| e.get("sculta_tex")) else {
+            continue;
+        };
+        let name = m["name"].as_str().unwrap_or("material").to_string();
+        let tex: TexRef = serde_json::from_value(t.clone())
+            .map_err(|e| format!("material '{name}': invalid extras.sculta_tex ({e})"))?;
+        todo.push((mi, name, tex));
+    }
+    if todo.is_empty() {
+        return Ok((glb_bytes.to_vec(), Report::default()));
+    }
+    let world = glb.mesh_world_matrices();
+    let mut report = Report::default();
+    for (mi, name, tex) in todo {
+        if let Some(m) = glb.json["materials"][mi].as_object_mut() {
+            let empty = m
+                .get_mut("extras")
+                .and_then(|e| e.as_object_mut())
+                .is_some_and(|e| {
+                    e.remove("sculta_tex");
+                    e.is_empty()
+                });
+            if empty {
+                m.remove("extras");
+            }
+        }
+        let prims: Vec<PrimRef> = glb
+            .primitives()
+            .into_iter()
+            .filter(|p| p.material == Some(mi))
+            .collect();
+        if prims.is_empty() {
+            continue;
+        }
+        let (line, warn) = bake_material(
+            &mut glb,
+            &world,
+            mi,
+            &name,
+            &tex,
+            &prims,
+            base_dir,
+            opts,
+            &mut report.image_bytes,
+        )
+        .map_err(|e| format!("material '{name}': {e}"))?;
+        report.materials += 1;
+        report.lines.push(line);
+        report.warnings.extend(warn);
+    }
+    let out = glb.to_bytes()?;
+    report.seconds = t0.elapsed().as_secs_f32();
+    Ok((out, report))
+}
+
+/// Normal map of `mat(detail=)`: a tileable `.ftex` whose `height` is fine relief repeated every
+/// `detail_tile` metres on `TEXCOORD_1`. It takes the seed and the params it declares of the
+/// material. Returns (RGB bytes, side in pixels, metres per tile).
+fn bake_detail(
+    tex: &TexRef,
+    base_dir: &Path,
+    opts: &BakeOpts,
+    set: &[(String, Value)],
+    max_size: u32,
+) -> Result<(Vec<u8>, u32, f32), String> {
+    let r = TexRef {
+        src: tex.detail.clone(),
+        ..TexRef::default()
+    };
+    let src = load_source(&r, base_dir, opts).map_err(|e| format!("detail=: {e}"))?;
+    let prog = crate::parse(&src).map_err(|e| format!("detail=: {e}"))?;
+    let own: Vec<(String, Value)> = set
+        .iter()
+        .filter(|(k, _)| prog.params.iter().any(|q| &q.name == k))
+        .cloned()
+        .collect();
+    let c = crate::compile_with(&prog, tex.seed, &own).map_err(|e| format!("detail=: {e}"))?;
+    if !c.tile {
+        return Err("detail=: the .ftex must tile (header `size N tile`)".into());
+    }
+    if c.height.is_none() {
+        return Err("detail=: the .ftex sets no `height` (a detail is relief only)".into());
+    }
+    let size = pot_size(c.size.clamp(16, max_size), max_size);
+    let img = crate::render(&c, size, c.aa);
+    let rgb = output::normals(&img)
+        .iter()
+        .flat_map(|n| {
+            [
+                q8(n[0] * 0.5 + 0.5),
+                q8(n[1] * 0.5 + 0.5),
+                q8(n[2] * 0.5 + 0.5),
+            ]
+        })
+        .collect();
+    let tile = if tex.detail_tile > 0.0 {
+        tex.detail_tile
+    } else {
+        0.1
+    };
+    Ok((rgb, size, tile))
+}

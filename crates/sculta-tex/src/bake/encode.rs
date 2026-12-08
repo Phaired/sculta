@@ -1,0 +1,135 @@
+//! Transforms, PNG/JPEG encoding and the per-material images.
+use super::Images;
+
+pub(super) fn mul_p(m: &[f32; 16], p: [f32; 3]) -> [f32; 3] {
+    [
+        m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12],
+        m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13],
+        m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14],
+    ]
+}
+pub(super) fn mul_n(m: &[f32; 16], n: [f32; 3]) -> [f32; 3] {
+    let v = [
+        m[0] * n[0] + m[4] * n[1] + m[8] * n[2],
+        m[1] * n[0] + m[5] * n[1] + m[9] * n[2],
+        m[2] * n[0] + m[6] * n[1] + m[10] * n[2],
+    ];
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-12);
+    [v[0] / l, v[1] / l, v[2] / l]
+}
+
+pub(super) fn q8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+}
+
+pub(super) fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(match ch {
+            1 => png::ColorType::Grayscale,
+            4 => png::ColorType::Rgba,
+            _ => png::ColorType::Rgb,
+        });
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Fast);
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(data).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// Lowest JPEG quality of normal maps (blocks in a normal map show as facets under light).
+pub(super) const NORMAL_JPEG_Q: u8 = 92;
+/// Above this many image bytes per material the bake warns (mobile/web budgets).
+pub(super) const MAT_BYTES_WARN: usize = 2 << 20;
+
+pub(super) fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, q);
+    // no chroma subsampling at any quality: the 8 px edge swatches stay one colour
+    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
+    enc.encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// 8-bit maps of a material (atlas or single tile).
+pub(super) struct Maps {
+    pub(super) w: u32,
+    pub(super) h: u32,
+    pub(super) base: Vec<u8>,
+    pub(super) orm: Vec<u8>,
+    pub(super) nrm: Vec<u8>,
+    /// Opacity (8 bits per pixel) when the `.ftex` sets `alpha`.
+    pub(super) alpha: Option<Vec<u8>>,
+    /// Emitted colour (sRGB, 3 bytes per pixel) when the `.ftex` sets `emit`.
+    pub(super) emit: Option<Vec<u8>>,
+}
+
+impl Maps {
+    pub(super) fn new(w: u32, h: u32, alpha: bool, emit: bool) -> Maps {
+        let n = (w * h) as usize * 3;
+        let mut nrm = vec![128u8; n];
+        for p in nrm.chunks_mut(3) {
+            p[2] = 255;
+        }
+        Maps {
+            w,
+            h,
+            base: vec![0; n],
+            orm: vec![255; n],
+            nrm,
+            alpha: alpha.then(|| vec![255; n / 3]),
+            emit: emit.then(|| vec![0; n]),
+        }
+    }
+    /// Fills a `w` x `h` rectangle at (x, y) with a constant colour (sRGB), roughness and
+    /// metalness, occlusion 1 and a flat normal (clipped to the image).
+    pub(super) fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, (c, r, m): ([f32; 3], f32, f32)) {
+        for yy in y..(y + h).min(self.h) {
+            for xx in x..(x + w).min(self.w) {
+                let d = (yy as usize * self.w as usize + xx as usize) * 3;
+                self.base[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
+                self.orm[d..d + 3].copy_from_slice(&[255, q8(r), q8(m)]);
+                self.nrm[d..d + 3].copy_from_slice(&[128, 128, 255]);
+                if let Some(a) = &mut self.alpha {
+                    a[d / 3] = 255;
+                }
+                if let Some(e) = &mut self.emit {
+                    e[d..d + 3].fill(0);
+                }
+            }
+        }
+    }
+    /// Pastes a rendered texture at (x, y) with a `pad` margin replicating its edges.
+    pub(super) fn paste(&mut self, img: &Images, nrm: &[[f32; 3]], x: u32, y: u32, pad: u32) {
+        let r = img.res as i64;
+        for yy in -(pad as i64)..(r + pad as i64) {
+            for xx in -(pad as i64)..(r + pad as i64) {
+                let (dx, dy) = (x as i64 + xx, y as i64 + yy);
+                if dx < 0 || dy < 0 || dx >= self.w as i64 || dy >= self.h as i64 {
+                    continue;
+                }
+                let s = (yy.clamp(0, r - 1) * r + xx.clamp(0, r - 1)) as usize;
+                let d = (dy as usize * self.w as usize + dx as usize) * 3;
+                let b = img.base[s];
+                self.base[d..d + 3].copy_from_slice(&[q8(b[0]), q8(b[1]), q8(b[2])]);
+                self.orm[d..d + 3].copy_from_slice(&[255, q8(img.rough[s]), q8(img.metal[s])]);
+                let n = nrm[s];
+                self.nrm[d..d + 3].copy_from_slice(&[
+                    q8(n[0] * 0.5 + 0.5),
+                    q8(n[1] * 0.5 + 0.5),
+                    q8(n[2] * 0.5 + 0.5),
+                ]);
+                if let Some(a) = &mut self.alpha {
+                    a[d / 3] = q8(img.alpha.as_ref().map_or(1.0, |p| p[s]));
+                }
+                if let Some(e) = &mut self.emit {
+                    let c = img.emit.as_ref().map_or([0.0; 3], |p| p[s]);
+                    e[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
+                }
+            }
+        }
+    }
+}
