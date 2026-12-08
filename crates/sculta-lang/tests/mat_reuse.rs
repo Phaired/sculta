@@ -137,7 +137,7 @@ fn along_is_checked() {
     );
     let msg = match e {
         Ok(o) => o.text,
-        Err(e) => e.to_string(),
+        Err(e) => e,
     };
     assert!(msg.contains("along=") && msg.contains("long"), "{msg}");
 }
