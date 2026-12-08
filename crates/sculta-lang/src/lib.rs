@@ -324,16 +324,20 @@ mod tests {
     }
 
     #[test]
-    fn test_fallback_bevel_segs_warning() {
+    fn test_bevel_all_segs_rounds_without_fallback_warning() {
         let mut s = Scene::new();
         s.strict_manifold = true;
         let obs = eval_script(&mut s, Dialect::Pipe, "a = box(2, 2, 2) | bevel(all, 0.3, segs=4)").unwrap();
         assert!(obs.ok);
         assert!(
-            obs.warnings.iter().any(|w| w.contains("fell back to 1-segment chamfer")),
-            "expected fallback warning, got {:?}",
+            !obs.warnings.iter().any(|w| w.contains("bevel")),
+            "no bevel warning expected, got {:?}",
             obs.warnings
         );
+        // Rounding keeps more material than the 1-segment chamfer of the same width.
+        eval_script(&mut s, Dialect::Pipe, "c = box(2, 2, 2) | bevel(all, 0.3)").unwrap();
+        let vol = |n: &str| sculta_core::invariants::MeshInvariants::compute(s.get_part(n).unwrap()).volume;
+        assert!(vol("a") > vol("c") + 0.01, "segs=4 did not round: {} vs chamfer {}", vol("a"), vol("c"));
     }
 
     #[test]
