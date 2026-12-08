@@ -36,9 +36,9 @@ sculta eval --strict --out scene.glb --render scene.png --scene script.sculta
 A tileable texture (wood, leather, metal) repeats at metric scale on every face. A non-tile image is drawn for one face: by default it goes on the **main face** of each instance (the largest; a top face wins among faces within 10 % of it) and on the faces shaped like it: parallel (either side) with an aspect within x1.5 (the bottom of a slab, the other cap of a chip). The other faces (a slab's thin sides, a chip's rim facets, the caps of a can whose label wraps the side) get a plain colour instead of a squeezed copy of the image: the average of the image's border, with its mean roughness and a flat normal.
 
 ```
-tapis = box(1800, 900, 20) | mat("tapis", tex="tapis.ftex")                    # layout on top, green edges
-tapis = box(1800, 900, 20) | mat("tapis", tex="tapis.ftex", edge="#0d6a32")    # edge colour forced
-dice  = box(16, 16, 16) | mat("de", tex="face.ftex", layout="all")             # image on all 6 faces
+tapis = box(1800, 900, 20) | mat("table_layout", tex="table_layout.ftex")                    # layout on top, green edges
+tapis = box(1800, 900, 20) | mat("table_layout", tex="table_layout.ftex", edge="#0d6a32")    # edge colour forced
+dice  = box(16, 16, 16) | mat("die", tex="face.ftex", layout="all")             # image on all 6 faces
 sign  = box(600, 20, 400) | mat("sign", tex="sign.ftex", layout="sides")       # every vertical face
 ```
 
@@ -103,7 +103,7 @@ A `param color = #c0392b` in the file receives it too (and keeps its default whe
 
 A non-`tile` `.ftex` fills each face (UV chart) that shows it. Two built-in inputs let one file adapt per face (reading `face` puts the image on every face, see above):
 
-- `face`: 0 side, 1 top, 2 bottom (from the face normal). One `jeton.ftex` can draw the stripes of the rim and the disc of the top: `f = min(face, 1)` then `mix(side, top, f)`. No `==`: use `step(0.5, face)`.
+- `face`: 0 side, 1 top, 2 bottom (from the face normal). One `chip.ftex` can draw the stripes of the rim and the disc of the top: `f = min(face, 1)` then `mix(side, top, f)`. No `==`: use `step(0.5, face)`.
 - `aspect`: measured width/height of the face (not with `tile`). Draw in `q = uv*vec(aspect, 1)` to stay unstretched, and pass `text(..., aspect=aspect)` when the text uses `p=uv`. A cereal box gets its front (0.68), sides (0.25) and top each laid out right.
 
 Each (variant, face kind, aspect cluster) in use renders its own atlas cell: aspects within 15 % share one cell, and more than 4 clusters in a group fall back to one median aspect (read `face` too to split groups). The bake line reports `N cells by face/aspect`. A `param aspect` / `param face` in the file, or a `mat()` kwarg of that name, replaces the input. Faces left out by `layout` (a felt slab's thin edges, by default) get no cell.

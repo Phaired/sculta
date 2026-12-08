@@ -15,7 +15,7 @@ units("mm")
 case = box(30, 12, 4) | add(_seg, at=[(...) for i in range(37)])
   | mat("case", color=(0.6,0.1,0.1), tex="case.ftex", tint=["#1a1a1a","#b3121b"], label=ORDER)
 plank = box(600, 60, 20) | mat("oak", tex="oak.ftex", seed=3, tile=600, wear=0.4)
-felt  = box(1000, 600, 3) | mat("tapis", tex="size 1024\nbase = rgb(0.05,0.35,0.12)")
+felt  = box(1000, 600, 3) | mat("table_layout", tex="size 1024\nbase = rgb(0.05,0.35,0.12)")
 ```
 
 `mat()` texture kwargs: `tex=` (path to `.ftex`, relative to the script directory, or inline
