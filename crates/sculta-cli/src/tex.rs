@@ -75,7 +75,7 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
 }
 
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
-                     sculta tex --spec [more]   print the .ftex language reference (more: shapes, text, placement)\n\
+                     sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
                      \x20 --cam-gltf eye:target[:fov] in glTF coordinates (Y up, metres)\n\

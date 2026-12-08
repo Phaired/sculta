@@ -292,24 +292,47 @@ pub const BRICKS: &[Brick] = &[
     },
     Brick {
         name: "scatter",
-        params: &[r("density", 0.3, 0.0, 1.0), r("size", 0.3, 0.01, 0.5)],
-        fields: &[("mask", 0, 1), ("d", 1, 1), ("id", 2, 1), ("center", 3, 2)],
+        params: &[
+            r("density", 0.3, 0.0, 1.0),
+            r("size", 0.3, 0.01, 0.5),
+            r("spin", 1.0, 0.0, 1.0),
+        ],
+        fields: &[
+            ("mask", 0, 1),
+            ("d", 1, 1),
+            ("id", 2, 1),
+            ("center", 3, 2),
+            ("local", 5, 2),
+        ],
         vec2: true,
         reserved: false,
         periodic: true,
         seeded: true,
         dist: &[],
-        prep: None,
+        // `.local` is in spot radii: its scale relative to uv, for a mean-sized spot
+        prep: Some(|x| {
+            x.out[2] = [
+                x.l[0][0].hypot(x.l[0][1]) * x.c.sc[0] / x.k[1],
+                x.l[1][0].hypot(x.l[1][1]) * x.c.sc[1] / x.k[1],
+            ];
+            Ok(())
+        }),
         fold: None,
         eval: |a, k, o| {
             let s = noise::scatter(a.x, a.y, a.c.per, a.seed, k[0], k[1]);
             let m = 1.0 - ((s.d - 0.85) / 0.15).clamp(0.0, 1.0);
-            o[..5].copy_from_slice(&[
+            // position in the spot, turned by its own angle (up to `spin` turns)
+            let (sn, cs) = (std::f32::consts::TAU * k[2] * s.turn).sin_cos();
+            let (dx, dy) = ((a.x - s.cx) / s.r.max(1e-6), (a.y - s.cy) / s.r.max(1e-6));
+            let far = s.d >= 9.0;
+            o[..7].copy_from_slice(&[
                 m * m * (3.0 - 2.0 * m),
                 s.d,
                 s.id,
                 s.cx / a.c.sc[0],
                 s.cy / a.c.sc[1],
+                if far { 9.0 } else { cs * dx + sn * dy },
+                if far { 9.0 } else { cs * dy - sn * dx },
             ]);
         },
     },
@@ -386,7 +409,85 @@ pub const BRICKS: &[Brick] = &[
         fold: Some(|f, k| (f == "cell").then_some([k[4], k[5], 0.0])),
         eval: grid,
     },
+    Brick {
+        name: "hex",
+        params: &[
+            r("gap", 0.0, 0.0, 0.9),
+            r("bevel", 0.05, 0.0, f32::INFINITY),
+        ],
+        fields: &[
+            ("mask", 0, 1),
+            ("id", 1, 1),
+            ("edge", 2, 1),
+            ("local", 3, 2),
+            ("cell", 5, 2),
+            ("center", 7, 2),
+        ],
+        vec2: true,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &["edge"],
+        // rows of unit-wide cells, √3/2 apart, every other one shifted by half a cell
+        prep: Some(|x| fit_rows(x, 1.0, HEX_H, 0.5)),
+        fold: None,
+        eval: hex,
+    },
 ];
+
+/// Row spacing of the hexagon grid: the hexagons are regular, one unit across the flats.
+const HEX_H: f32 = 0.866_025_4;
+
+/// Hexagonal cells (pointy top), one unit across the flats: the nearest centre of the
+/// lattice, the distance to the cell's border from the two nearest centres (all neighbours
+/// are one unit away, so the border is their bisector).
+fn hex(a: &At, k: &[f32], o: &mut [f32]) {
+    let r0 = (a.y / HEX_H).floor() as i32;
+    let (mut d1, mut d2) = (f32::MAX, f32::MAX);
+    let mut best = (0i32, 0i32, 0.0f32, 0.0f32);
+    for r in r0 - 1..=r0 + 1 {
+        let off = 0.5 * r.rem_euclid(2) as f32;
+        let cy = (r as f32 + 0.5) * HEX_H;
+        let c0 = (a.x - 0.5 - off).round() as i32;
+        for c in c0 - 1..=c0 + 1 {
+            let cx = c as f32 + 0.5 + off;
+            let d = (a.x - cx).powi(2) + (a.y - cy).powi(2);
+            if d < d1 {
+                d2 = d1;
+                d1 = d;
+                best = (c, r, cx, cy);
+            } else if d < d2 {
+                d2 = d;
+            }
+        }
+    }
+    let (c, r, cx, cy) = best;
+    let (ci, ri) = (fold_per(c, a.c.per[0]), fold_per(r, a.c.per[1]));
+    let id = noise::u01(noise::h2(ci, ri, a.seed ^ 0x4E7));
+    // to the border in cell units, then in units of p
+    let e = 0.5 * (d2 - d1);
+    let m = ((e - 0.5 * k[0]) / k[1].max(1e-6)).clamp(0.0, 1.0);
+    let sc = 0.5 * (a.c.sc[0] + a.c.sc[1]);
+    o[..9].copy_from_slice(&[
+        m * m * (3.0 - 2.0 * m),
+        id,
+        e / sc,
+        a.x - cx,
+        a.y - cy,
+        ci as f32,
+        ri as f32,
+        cx / a.c.sc[0],
+        cy / a.c.sc[1],
+    ]);
+}
+
+fn fold_per(i: i32, p: i32) -> i32 {
+    if p > 0 {
+        i.rem_euclid(p)
+    } else {
+        i
+    }
+}
 
 /// One rectangle of nx x ny cells: index, local position, distance to the lines; outside, the
 /// distance to the rectangle (the frame keeps its full thickness), `.local` and `.center` far
@@ -477,6 +578,12 @@ const BOND_FIELDS: &[(&str, u8, u8)] = &[
 /// otherwise p is used as is. `.local` keeps its scale relative to uv (read by text()).
 fn bond_prep(x: &mut Prep) -> Result<(), String> {
     let (w, h, off) = (x.k[0], x.k[1], x.k[3]);
+    fit_rows(x, w, h, off)
+}
+
+/// Rows of cells `w` × `h`, every other row shifted by `off`: with `tile`, whole cells per
+/// image (the row count a multiple of the shift's repeat).
+fn fit_rows(x: &mut Prep, w: f32, h: f32, off: f32) -> Result<(), String> {
     let l = x.l;
     let mut per = [0i32; 2];
     let (px, py) = (
@@ -554,10 +661,13 @@ mod tests {
     fn every_pattern_is_documented() {
         // SPEC.md is what authors (and models) read: each entry, parameter and field appears
         for b in BRICKS {
-            let at = crate::SPEC
-                .find(&format!("`{}(", b.name))
+            // the main topic, or the mesh topic for the stylised patterns
+            let key = format!("`{}(", b.name);
+            let doc = [crate::SPEC, crate::SPEC_MESH]
+                .into_iter()
+                .find(|d| d.contains(&key))
                 .unwrap_or_else(|| panic!("SPEC lacks `{}(", b.name));
-            let line = crate::SPEC[at..].lines().next().unwrap();
+            let line = doc[doc.find(&key).unwrap()..].lines().next().unwrap();
             // a variant documented as "same" as the previous entry lists only its defaults
             let same = line.contains(": same");
             for q in b.params {
@@ -578,6 +688,45 @@ mod tests {
                 assert!(line.contains(&format!("`.{}`", f.0)), "{}.{}", b.name, f.0);
             }
         }
+    }
+
+    #[test]
+    fn hex_cells_are_regular() {
+        let c = Coord {
+            p: crate::eval::N::Uv,
+            pw: 2,
+            sc: [1.0, 1.0],
+            per: [0, 0],
+        };
+        let at = |x: f32, y: f32| {
+            let mut o = [0.0f32; LANES];
+            hex(
+                &At {
+                    x,
+                    y,
+                    c: &c,
+                    seed: 1,
+                },
+                &[0.0, 0.05],
+                &mut o,
+            );
+            o
+        };
+        let h = HEX_H;
+        // centre: half a unit from every flat side, full mask
+        let o = at(0.5, h / 2.0);
+        assert!((o[2] - 0.5).abs() < 1e-5 && o[0] > 0.999, "{o:?}");
+        assert!(o[3].abs() < 1e-6 && o[4].abs() < 1e-6);
+        // between two centres of a row, and at a corner (three cells meet): on the border
+        assert!(at(1.0, h / 2.0)[2] < 1e-5);
+        let corner = at(1.0, h / 2.0 + 0.5 / 3f32.sqrt());
+        assert!(corner[2] < 1e-4, "{corner:?}");
+        // the six neighbours are one unit away: the next row is shifted by half a cell
+        let up = at(1.0, 1.5 * h);
+        assert!((up[7] - 1.0).abs() < 1e-5 && (up[8] - 1.5 * h).abs() < 1e-5);
+        assert_ne!(at(0.5, h / 2.0)[1], up[1]);
+        // inside one cell, one id
+        assert_eq!(at(0.4, 0.5)[1], at(0.6, 0.3)[1]);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# .ftex on the mesh: inputs, low poly, look, layers
+# .ftex on the mesh: inputs, low poly, stylised patterns, look, layers
 Complements `sculta tex --spec`.
 
 ## Mesh inputs
@@ -17,6 +17,11 @@ base = mix(#6b4a2b, #6fae3c, k) * (0.85 + 0.3*fid)
 rough = 0.9
 ```
 Worn edges: `base = mix(paint, metal_c, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`. Snow on tops: `mix(rock, white, smoothstep(0.6, 0.8, n.z + 0.2*noise(wpos.xy*3)))`. Strata: `stripes(wpos.z*8)`.
+
+## Stylised patterns
+- `ramp(t, c0, c1, …)`: colour ramp, stops evenly spaced over t 0..1 (clamped). Toon bands: `ramp(posterize(t, 4), …)`.
+- `hex(p, gap=0, bevel=0.05)`: regular hexagons one unit across → `.mask` (1 inside, 0 in the gap), `.id`, `.edge` (to border, units of p), `.local` (from centre), `.cell`, `.center`. Honeycomb, hex tiles.
+- `scatter(…, spin=1)` → `.local`: offset from the spot's centre in radii, turned by up to `spin` turns; stamp shapes there: `fill(ellipse(s.local, vec(0.9, 0.35)))` (leaves, flakes, splats).
 
 ## Look headers
 - `filter nearest`: crisp texels up close (pixel art, flat colours); default `linear`.

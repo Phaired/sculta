@@ -831,6 +831,14 @@ impl Cx {
                 };
                 self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), nl)
             }
+            "ramp" => {
+                simple(self)?;
+                if pos.len() < 3 {
+                    return self
+                        .e("ramp(t, c0, c1, ...) expects a position and at least two stops");
+                }
+                self.call_def(&ramp_def(pos.len() - 1, self.line), pos, &[])
+            }
             "text" => self.text(pos, named, false),
             "rand" => {
                 self.argc(name, pos, 0, 2)?;
@@ -867,5 +875,38 @@ impl Cx {
                 self.e(format!("unknown function '{name}'{hint}"))
             }
         }
+    }
+}
+
+/// `ramp(t, c0, …, cn)` as a block def: `s` is bound once (a slot), then the two
+/// neighbouring stops (picked by `sel`, which clamps) are mixed by its fraction.
+fn ramp_def(n: usize, line: usize) -> super::Def {
+    use super::Op;
+    let v = |x: &str| Expr::Var(x.into());
+    let call = |f: &str, a: Vec<Expr>| Expr::Call(f.into(), a, vec![]);
+    let stops: Vec<String> = (0..n).map(|i| format!("c{i}")).collect();
+    let sel = |i: Expr| {
+        let mut a = vec![i];
+        a.extend(stops.iter().map(|c| v(c)));
+        call("sel", a)
+    };
+    let s = Expr::Bin(
+        Op::Mul,
+        Box::new(call("clamp", vec![v("t")])),
+        Box::new(Expr::Num((n - 1) as f32)),
+    );
+    let next = Expr::Bin(Op::Add, Box::new(v("s")), Box::new(Expr::Num(1.0)));
+    let mut params = vec![("t".to_string(), None)];
+    params.extend(stops.iter().map(|c| (c.clone(), None)));
+    super::Def {
+        line,
+        name: "ramp".into(),
+        params,
+        locals: vec![(line, "s".into(), s)],
+        body: call(
+            "mix",
+            vec![sel(v("s")), sel(next), call("fract", vec![v("s")])],
+        ),
+        at: usize::MAX,
     }
 }

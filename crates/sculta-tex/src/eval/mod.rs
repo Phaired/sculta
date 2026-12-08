@@ -490,6 +490,7 @@ pub const FUNCS: &[&str] = &[
     "pick",
     "mod",
     "sel",
+    "ramp",
     "text",
     "sum",
     "prod",

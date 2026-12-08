@@ -14,7 +14,7 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 `base` (rgb or grey, required), `rough` (0.5), `metal` (0), `height` (0..1, 0.5), `alpha`, `emit` (rgb glow).
 
 ## Functions
-`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i). Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
+`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
 
 Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()` per pixel, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
@@ -26,7 +26,7 @@ Patterns → fields (`.name`):
 - `cells(p)`: unit cells → `.id` (0..1), `.local`, `.cell` (index), `.edge`.
 - `stripes(x, width=0.5, soft=0.05)`: band of period 1.
 - `irregular(x, amount=0.5)`: x unevenly spaced (rings, strata).
-- `scatter(p, density=0.3, size=0.3)`: sparse spots → `.mask`, `.d` (/radius), `.id`, `.center`.
+- `scatter(p, density=0.3, size=0.3, spin=1)`: sparse spots → `.mask`, `.d` (/radius), `.id`, `.center`, `.local` (turned).
 - `wood(p, rings=12, cut=0, depth=0.6, taper=0.3, irr=0.5, pores=0, rays=0, knots=0, early=0.25, diffuse=0)`: x = grain, a board per y unit; `cut` 0 flat, 1 quarter, 2 end → `.t` (years), `.ring` (0 early → 1 late), `.pore`, `.ray`, `.board`, `.edge`, `.knot`.
 - `weave(p, pat=0, a=2, b=1, w=0.9, irr=0.3)`: a yarn per unit; `pat` 0 plain, 1 twill a/b, 2 satin → `.h`, `.warp`, `.id`, `.fiber`, `.gap`.
 
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex`, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.

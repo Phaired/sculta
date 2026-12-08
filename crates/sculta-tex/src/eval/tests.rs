@@ -306,6 +306,9 @@ fn tile_seams_whatever_the_axis() {
         "bricks(pos.yx*vec(3, 5)).edge",
         "wood(pos.yx*vec(2, 3), knots=0.5).ring",
         "scatter(pos.yx*5).d",
+        "fill(rect(scatter(pos*5, size=0.5).local, vec(1.6, 0.5)))",
+        "hex(pos.yx*vec(3, 5)).edge",
+        "hex(pos*4.3).edge*hex(pos*4.3).id",
     ] {
         let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
         assert!(r < 2.5, "{e}: seam {r}");
@@ -394,6 +397,42 @@ fn irregular_and_scatter() {
         1e-6,
         "def",
     );
+}
+
+#[test]
+fn ramp_mixes_neighbouring_stops() {
+    near(val("ramp(0.25, 0, 1, 0.2)"), 0.5, 1e-5, "first half");
+    near(val("ramp(0.75, 0, 1, 0.2)"), 0.6, 1e-5, "second half");
+    near(val("ramp(1, 0, 1, 0.2)"), 0.2, 1e-5, "last stop");
+    near(val("ramp(-3, 0.3, 1)"), 0.3, 1e-5, "clamped below");
+    near(val("ramp(0.5, #000000, #ffffff).g"), 0.5, 1e-5, "colours");
+    // the position is bound once: an expensive t is not computed per stop
+    near(
+        val("ramp(fbm(vec(0.3, 0.7))*0, 0.1, 0.9)"),
+        0.1,
+        1e-5,
+        "expression",
+    );
+    assert!(fails("base = ramp(0.5, red)").contains("at least two stops"));
+}
+
+#[test]
+fn scatter_local_turns_with_the_spot() {
+    // spin 0: `.local` is the offset from the centre in radii, upright
+    let src = |spin: f32| {
+        format!(
+            "size 64\ns = scatter(uv*4, density=1, size=0.4, spin={spin})\n\
+             base = rgb(fill(rect(s.local, vec(1.6, 0.4))))"
+        )
+    };
+    let flat = gray(&src(0.0), 64);
+    let b = ink_box(&flat);
+    assert!(b[2] - b[0] > 0.5 && b[3] - b[1] > 0.5, "{b:?}");
+    let ink = |img: &crate::output::Images| img.base.iter().filter(|v| v[0] > 0.5).count();
+    assert!(ink(&flat) > 30);
+    let turned = gray(&src(1.0), 64);
+    assert!(flat.base != turned.base);
+    assert!(ink(&turned) > 30);
 }
 
 #[test]

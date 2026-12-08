@@ -67,6 +67,9 @@ pub struct Spot {
     /// Spot centre (in x, y units, unwrapped).
     pub cx: f32,
     pub cy: f32,
+    /// Radius (x, y units) and random angle 0..1 (turns) of the spot.
+    pub r: f32,
+    pub turn: f32,
 }
 
 /// Sparse random spots ("bombing"): each unit cell holds a spot with probability `chance`, of
@@ -95,6 +98,8 @@ pub fn scatter(x: f32, y: f32, per: [i32; 2], seed: u32, chance: f32, size: f32)
                     id: u01(hash_u32(h ^ 4)),
                     cx,
                     cy,
+                    r,
+                    turn: u01(hash_u32(h ^ 5)),
                 };
             }
         }
