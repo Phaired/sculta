@@ -6,7 +6,7 @@ use super::{
     pot_size, q8, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
     BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
     PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
-    NORMAL_PNG_BUDGET, REPEAT, TEXT_PX_MIN,
+    REPEAT, TEXT_PX_MIN,
 };
 use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
@@ -700,7 +700,7 @@ pub(super) fn bake_material(
     // weight: a lossless normal map over the budget falls back to a fine JPEG (4:4:4, q >= 95),
     // which keeps the relief closer than a half-size PNG would (fabric weaves vanish at half size)
     let mut n_mime = "image/png";
-    if detail.is_none() && n.as_ref().is_some_and(|n| n.len() > NORMAL_PNG_BUDGET) {
+    if detail.is_none() && n.as_ref().is_some_and(|n| n.len() > opts.normal_png_budget) {
         let png_kb = n.as_ref().map_or(0, Vec::len) / 1024;
         let j = jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q))?;
         relief = format!(", normal JPEG ({png_kb} KB as PNG)");

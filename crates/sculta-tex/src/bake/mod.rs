@@ -47,6 +47,8 @@ pub struct BakeOpts {
     /// Largest side of a baked image (atlases included): 2048 by default (web, mobile), up to
     /// [`MAX_IMAGE`]. Text that would not stay legible may raise one atlas, with a warning.
     pub max_image: u32,
+    /// A normal map heavier than this as PNG is written as a fine JPEG (bytes; 1 MiB).
+    pub normal_png_budget: usize,
     /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
     /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
     pub fs_root: Option<std::path::PathBuf>,
@@ -63,8 +65,15 @@ pub const DEFAULT_MAX_IMAGE: u32 = 2048;
 
 impl BakeOpts {
     /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]
-    /// and [`Self::max_size`]; an invalid value is ignored.
+    /// and [`Self::max_size`]; `SCULTA_TEX_NORMAL_PNG_KB` sets [`Self::normal_png_budget`]
+    /// (0: normal maps always JPEG). An invalid value is ignored.
     pub fn with_env_max(mut self) -> Self {
+        if let Some(kb) = std::env::var("SCULTA_TEX_NORMAL_PNG_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            self.normal_png_budget = kb.saturating_mul(1024);
+        }
         if let Some(m) = std::env::var("SCULTA_TEX_MAX")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
@@ -128,6 +137,7 @@ impl Default for BakeOpts {
             allow_fs: true,
             max_size: DEFAULT_MAX_IMAGE,
             max_image: DEFAULT_MAX_IMAGE,
+            normal_png_budget: NORMAL_PNG_BUDGET,
             fs_root: None,
             auto_size: true,
         }
