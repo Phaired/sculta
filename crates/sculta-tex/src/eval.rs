@@ -174,6 +174,7 @@ pub enum N {
 pub enum Sd {
     Circle,
     Rect,
+    Ellipse,
     Seg,
     Bez,
     /// Points, inner radius / outer radius.
@@ -235,6 +236,8 @@ pub struct TextN {
     pub slant: f32,
     /// Size of one pixel in units of p, times the resolution.
     pub px: f32,
+    /// `textd`: signed distance to the ink (units of p) instead of the coverage mask.
+    pub dist: bool,
 }
 
 type Lin = [[f32; 2]; 3];
@@ -415,8 +418,8 @@ pub const FUNCS: &[&str] = &[
 /// Vector-drawing functions. Not reserved: a `def` of the same name (written before they
 /// existed) replaces the built-in, and variables may use the names.
 pub const SHAPES: &[&str] = &[
-    "circle", "rect", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill", "stroke",
-    "bevel", "glow",
+    "circle", "rect", "ellipse", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill",
+    "stroke", "bevel", "glow", "textd",
 ];
 
 /// Most vertices of a `poly`.
@@ -1754,7 +1757,7 @@ impl Cx {
                 };
                 self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), nl)
             }
-            "text" => self.text(pos, named),
+            "text" => self.text(pos, named, false),
             "rand" => {
                 self.argc(name, pos, 0, 2)?;
                 let pr = self.params(name, pos, 0, named, &[("a", 0.0), ("b", 1.0)])?;
@@ -1891,6 +1894,9 @@ impl Cx {
     /// of d per uv unit, row 2 of its Lin, see `sc1`) so that `fill`/`stroke` antialias over
     /// about one pixel whatever the scaling of `p`.
     fn shape(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        if name == "textd" {
+            return self.text(pos, named, true);
+        }
         let one = |v: f32| {
             let mut c = Z;
             c[0] = v;
@@ -1964,6 +1970,7 @@ impl Cx {
         let names: &[&str] = match name {
             "circle" => &["p", "r"],
             "rect" => &["p", "size", "r"],
+            "ellipse" => &["p", "size"],
             "seg" => &["p", "a", "b"],
             "bez" => &["p", "a", "b", "c"],
             "star" => &["p", "r", "n", "inner"],
@@ -1982,7 +1989,7 @@ impl Cx {
         };
         let args = self.bind_args(name, pos, named, names, req)?;
         match name {
-            "circle" | "rect" | "seg" | "bez" | "star" => {
+            "circle" | "rect" | "ellipse" | "seg" | "bez" | "star" => {
                 let (p, _, lp) = self.typed(name, "p", args[0].unwrap(), true)?;
                 let px = foot(&lp);
                 let mut a = vec![(p, 2u8)];
@@ -2002,21 +2009,25 @@ impl Cx {
                             Sd::Star(n.round(), inner.clamp(0.0, 1.0))
                         }
                     }
-                    "rect" => {
+                    "rect" | "ellipse" => {
                         let (sz, tz, _) = self.num(args[1].unwrap(), name)?;
                         if !matches!(tz, Ty::F | Ty::V2) {
                             return self.e(format!(
-                                "rect: 'size' must be a vec2 (width, height) or a float, got {}",
+                                "{name}: 'size' must be a vec2 (width, height) or a float, got {}",
                                 tz.name()
                             ));
                         }
                         a.push((sz, tz.w()));
-                        let r = match args[2] {
-                            Some(e) => self.typed(name, "r", e, false)?.0,
-                            None => one(0.0),
-                        };
-                        a.push((r, 1));
-                        Sd::Rect
+                        if name == "ellipse" {
+                            Sd::Ellipse
+                        } else {
+                            let r = match args[2] {
+                                Some(e) => self.typed(name, "r", e, false)?.0,
+                                None => one(0.0),
+                            };
+                            a.push((r, 1));
+                            Sd::Rect
+                        }
                     }
                     _ => {
                         for (k, e) in args[1..].iter().enumerate() {
@@ -2403,8 +2414,10 @@ impl Cx {
 impl Cx {
     /// text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, font=0, p=uv,
     /// fit=vec(w,h), fit_ref="00")
-    fn text(&mut self, pos: &[Expr], named: &[(String, Expr)]) -> R {
-        self.argc("text", pos, 1, 1)?;
+    /// `textd(…)`, same arguments: signed distance to the ink in units of p (vertical units
+    /// when `aspect` is not 1), negative inside, for fill/stroke/bevel/glow.
+    fn text(&mut self, pos: &[Expr], named: &[(String, Expr)], dist: bool) -> R {
+        self.argc(if dist { "textd" } else { "text" }, pos, 1, 1)?;
         let mut consts = vec![];
         let (mut p, mut at) = (None, None);
         let (mut fit, mut rot, mut rot_k) = (None, None, 0.0f32);
@@ -2537,9 +2550,14 @@ impl Cx {
                 align: pr[2].clamp(-1.0, 1.0),
                 slant: if pr[5] >= 0.5 { 0.2 } else { 0.0 },
                 px: (foot[0] * aspect).max(foot[1]),
+                dist,
             })),
             Ty::F,
-            LZ,
+            if dist {
+                lin_sc([foot[0].max(foot[1]), 0.0])
+            } else {
+                LZ
+            },
         ))
     }
 }
@@ -3025,6 +3043,7 @@ fn ev_sd<const T: bool>(s: &SdN, x: &Ctx) -> V {
             let sz = [a[1][0], bc(&a[1], s.w[1], 1)];
             sd_rect(v2(&a[0]), sz, a[2][0])
         }
+        Sd::Ellipse => sd_ellipse(v2(&a[0]), [a[1][0], bc(&a[1], s.w[1], 1)]),
         Sd::Seg => sd_seg(v2(&a[0]), v2(&a[1]), v2(&a[2])),
         Sd::Bez => sd_bez(v2(&a[0]), v2(&a[1]), v2(&a[2]), v2(&a[3])),
         Sd::Star(n, inner) => sd_star(v2(&a[0]), a[1][0], *n, *inner),
@@ -3098,6 +3117,19 @@ fn sd_rect(p: [f32; 2], sz: [f32; 2], r: f32) -> f32 {
     let r = r.clamp(0.0, b[0].min(b[1]));
     let q = [p[0].abs() - b[0] + r, p[1].abs() - b[1] + r];
     q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - r
+}
+
+/// Ellipse of full size `sz` centred on the origin. Approximate distance (exact on the axes
+/// and on the edge, within a few % nearby), enough for edges and outlines.
+fn sd_ellipse(p: [f32; 2], sz: [f32; 2]) -> f32 {
+    let r = [(0.5 * sz[0].abs()).max(1e-6), (0.5 * sz[1].abs()).max(1e-6)];
+    let k0 = (p[0] / r[0]).hypot(p[1] / r[1]);
+    let k1 = (p[0] / (r[0] * r[0])).hypot(p[1] / (r[1] * r[1]));
+    if k1 > 0.0 {
+        k0 * (k0 - 1.0) / k1
+    } else {
+        -r[0].min(r[1])
+    }
 }
 
 /// Distance to the segment a-b.
@@ -3258,8 +3290,11 @@ fn text_mask(t: &TextN, x: &Ctx) -> (f32, f32) {
             (&num[..nd], w - t.gap)
         }
     };
+    // textd far from any ink: this cap, in units of p (one cap height of the text)
+    let far = |k: f32| if k > 0.0 { font::CAP / k } else { 1.0 };
+    let none = |k: f32| (if t.dist { far(k) } else { 0.0 }, f32::INFINITY);
     if items.is_empty() {
-        return (0.0, f32::INFINITY);
+        return none(t.k);
     }
     let cs = match &t.rot {
         Some(r) => {
@@ -3277,7 +3312,7 @@ fn text_mask(t: &TextN, x: &Ctx) -> (f32, f32) {
         let (c, s) = (cs[0].abs(), cs[1].abs());
         let kf = ((tw * c + th * s) / bw).max((tw * s + th * c) / bh);
         if !kf.is_finite() {
-            return (0.0, f32::INFINITY);
+            return none(t.k);
         }
         k = k.max(kf);
     }
@@ -3286,17 +3321,26 @@ fn text_mask(t: &TextN, x: &Ctx) -> (f32, f32) {
     let (dx, dy) = ((p[0] - a[0]) * t.aspect, a[1] - p[1]);
     let gy = (cs[0] * dy - cs[1] * dx) * k + 0.5 * font::CAP;
     let px = k * t.px / x.res as f32;
-    let reach = t.hw + px;
+    // textd looks one cap height around the ink (outlines, glows), text one pixel
+    let reach = t.hw + if t.dist { font::CAP } else { px };
     if !(font::Y_MIN - reach..=font::Y_MAX + reach).contains(&gy) {
-        return (0.0, f32::INFINITY);
+        return none(k);
     }
     let gx = (cs[0] * dx + cs[1] * dy) * k - t.slant * (gy - 0.5 * font::CAP)
         + 0.5 * w * (t.align + 1.0);
     if gx < -reach - 2.0 || gx > w + reach + 2.0 {
-        return (0.0, f32::INFINITY);
+        return none(k);
     }
     let d = f.dist(items, gx, gy, reach);
     let m = (0.5 + (t.hw - d) / px).clamp(0.0, 1.0);
+    if t.dist {
+        let frac = if m > 0.0 {
+            font::CAP / (k * t.px)
+        } else {
+            f32::INFINITY
+        };
+        return (((d - t.hw) / k).min(far(k)), frac);
+    }
     // cap height / image side
     let frac = if m > 0.0 {
         font::CAP / (k * t.px)
@@ -3959,6 +4003,112 @@ mod tests {
 
     fn near(a: f32, b: f32, eps: f32, what: &str) {
         assert!((a - b).abs() <= eps, "{what}: {a} vs {b}");
+    }
+
+    #[test]
+    fn shape_ellipse() {
+        // full size like rect: exact on the axes, 0 on the edge, the circle when round
+        near(
+            val("ellipse(vec(0, 0), vec(0.8, 0.4))"),
+            -0.2,
+            1e-6,
+            "centre",
+        );
+        near(
+            val("ellipse(vec(0.4, 0), vec(0.8, 0.4))"),
+            0.0,
+            1e-6,
+            "edge x",
+        );
+        near(
+            val("ellipse(vec(0, -0.2), vec(0.8, 0.4))"),
+            0.0,
+            1e-6,
+            "edge y",
+        );
+        near(
+            val("ellipse(vec(0.6, 0), vec(0.8, 0.4))"),
+            0.2,
+            0.02,
+            "out x",
+        );
+        near(
+            val("ellipse(vec(0, 0.3), vec(0.8, 0.4))"),
+            0.1,
+            0.01,
+            "out y",
+        );
+        let e = 0.4 * std::f32::consts::FRAC_1_SQRT_2;
+        near(
+            val(&format!("ellipse(vec({e}, {}), vec(0.8, 0.4))", e * 0.5)),
+            0.0,
+            1e-5,
+            "edge",
+        );
+        near(val("ellipse(vec(0.3, 0.4), 0.6)"), 0.2, 1e-5, "round");
+        // its fill antialiases over about a pixel like the other shapes
+        let img = render(
+            &build("base = fill(ellipse(uv - 0.5, vec(0.6, 0.3)))", 1).unwrap(),
+            256,
+            1,
+        );
+        let soft = img
+            .base
+            .iter()
+            .filter(|p| p[0] > 0.02 && p[0] < 0.98)
+            .count();
+        assert!(soft > 200 && soft < 2500, "edge pixels {soft}");
+    }
+
+    #[test]
+    fn shape_textd() {
+        // fill(textd) draws the same ink as text (within the 1-pixel ramp of each)
+        let args = "\"BAR\", at=vec(0.5,0.5), size=0.3, weight=0.2";
+        let t = render(&build(&format!("base = text({args})"), 1).unwrap(), 128, 1);
+        let d = render(
+            &build(&format!("base = fill(textd({args}))"), 1).unwrap(),
+            128,
+            1,
+        );
+        let diff = t
+            .base
+            .iter()
+            .zip(&d.base)
+            .filter(|(a, b)| (a[0] - b[0]).abs() > 0.5)
+            .count();
+        assert!(diff < 40, "{diff} pixels differ");
+        assert!(t.base.iter().filter(|p| p[0] > 0.5).count() > 500);
+        // signed: negative on a stroke, grows outward, capped at one cap height (= size)
+        let v = |code: &str| {
+            let img = render(&build(&format!("base = {code}"), 1).unwrap(), 64, 1);
+            img.base[32 * 64 + 32][0]
+        };
+        // "I" is one vertical stroke through the centre, half-width 0.5*0.2*0.3 = 0.03 (pixel
+        // centre 0.008 off its axis)
+        near(
+            v("textd(\"I\", size=0.3, weight=0.2)"),
+            -0.03,
+            0.01,
+            "on the stroke",
+        );
+        let far = v("textd(\"I\", at=vec(0.9,0.5), size=0.3, weight=0.2)");
+        assert!(far > 0.2 && far <= 0.3 + 1e-4, "far {far}");
+        // stroke/glow work on it: an outline ring around the text, and glow outside
+        let o = render(
+            &build(&format!("base = stroke(textd({args}) - 0.02, 0.02)"), 1).unwrap(),
+            128,
+            1,
+        );
+        let both = o
+            .base
+            .iter()
+            .zip(&t.base)
+            .filter(|(a, b)| a[0] > 0.9 && b[0] > 0.9)
+            .count();
+        assert!(o.base.iter().filter(|p| p[0] > 0.9).count() > 300 && both < 20);
+        // a def or variable named textd still wins
+        let c = build("def textd(a) = 0.25\nbase = rgb(textd(1))", 1).unwrap();
+        near(render(&c, 8, 1).base[0][0], 0.25, 1e-6, "def textd");
     }
 
     #[test]

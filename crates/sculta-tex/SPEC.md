@@ -35,14 +35,14 @@ Patterns (p in pattern units):
 - `stripes(x, width=0.5, soft=0.05)` → 1 in the band, else 0, period 1.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))`: nx×ny cells in ONE rectangle → `.i` `.j` (-1 outside), `.id` (j*nx+i), `.inside`, `.local`, `.center`, `.cell` (cell size), `.line` (dist. to nearest line, frame included).
 
-Shapes → signed distance d (p units, <0 inside, up = -y): `circle(p, r)`, `rect(p, size, r=0)` (centred, r corner), `star(p, r, n=5, inner=0.5)` (point up), `poly(p, v1, v2, v3, …)` (3..64 constant vec2), `seg(p, a, b)`, `bez(p, a, b, c)` (control b; both unsigned); n inner k soft constant. `min`/`max` union/intersection, `smin(a, b, k=0.05)` smooth union; `rot(p, deg)` turns a shape CCW; `radial(p, n)` repeats a shape drawn on the up axis n times. Masks: `fill(d, soft=auto)`, `stroke(d, w, soft=auto)` (band w wide), `bevel(d, w)` (0 at edge → 1 at depth w), `glow(d, r)` (1 inside → 0 at r out); auto soft: 1 px if p, d scaled by constants, else set it (half-width in d).
+Shapes → signed distance d (p units, <0 inside, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)` (centred, full size), `star(p, r, n=5, inner=0.5)` (point up), `poly(p, v1, v2, …)` (3..64 const vec2), `seg(p, a, b)`, `bez(p, a, b, c)` (control b; unsigned), `textd(…)` (text args: dist. to ink); n inner k soft constant. `min`/`max` union/inter., `smin(a, b, k=0.05)` smooth union; `rot(p, deg)` turns CCW; `radial(p, n)` repeats a shape drawn on the up axis n×. Masks: `fill(d, soft=auto)`, `stroke(d, w, soft=auto)` (band w wide), `bevel(d, w)` (0 at edge → 1 at depth w), `glow(d, r)` (1 inside → 0 at r out); auto soft = 1 px if p, d scaled by constants.
 ```
 d = smin(circle(uv - vec(0.38,0.6), 0.16), circle(uv - vec(0.64,0.62), 0.15), 0.04)
 base = mix(mix(white, black, fill(d - 0.02)), red, fill(d))
 height = 0.5 + 0.3*bevel(d, 0.05)
 ```
 
-Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask. `s`: `"string"`, string param or integer; `at`: centre (both may vary per pixel); `size`: cap height; `rot`: degrees CCW; `align`: -1 left, 1 right; `aspect`: real width/height of face (or cell); `weight`: stroke/size. `fit=vec(w,h)`: shrinks text into that box at `at` (no `size`: fills it); `fit_ref="00"`: scale as for that string (7 and 36 same size). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
+Text: `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask. `s`: `"string"`, string param or int; `at`: centre (both may vary per pixel); `size`: cap height; `rot`: degrees CCW; `align`: -1 left, 1 right; `aspect`: real width/height of face (or cell); `weight`: stroke/size. `fit=vec(w,h)`: shrinks text into that box at `at` (no `size`: fills it); `fit_ref="00"`: scale as for that string (7 and 36 same size). Labelled cells: `text(sel(g.i,"ODD","EVEN"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, `° € é è ê à ù ç`.
 
 Per seed (constant): `rand(a,b)`, `pick(a,b,c,…)` (picks one).
 
