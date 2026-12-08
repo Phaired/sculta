@@ -1140,7 +1140,15 @@ impl<'a> Parser<'a> {
     }
 
     fn map_scene_err(&mut self, ctx: &str, err: sculta_core::SceneError) -> String {
-        let typed = crate::LangError::from_scene(ctx, err);
+        let mut typed = crate::LangError::from_scene(ctx, err);
+        // A revolve hint pushed for this statement explains most self-intersections of thin
+        // walls; warnings are dropped with the rolled-back statement, so carry it in the error.
+        if let crate::LangError::InvariantViolation { reason, .. } = &mut typed {
+            if let Some(h) = self.scene.eval_warnings.iter().rev().find(|w| w.contains("open profile, closed through the axis")) {
+                let tail = h.split_once(": open profile").map(|(_, t)| t).unwrap_or(h);
+                reason.push_str(&format!("; revolve: open profile{tail}"));
+            }
+        }
         let msg = typed.to_string();
         if typed.is_invariant_violation() {
             self.invariant_err = Some(typed);
@@ -3068,6 +3076,17 @@ impl<'a> Parser<'a> {
                 let prof = prof_val.as_vec2_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 3, 128);
+                // An open profile is closed through the axis (r=0), which makes a solid. Agents
+                // writing a thin wall (lampshade, cup, ring) expect a ring and get a solid or a
+                // self-intersecting result: say how to close the profile instead.
+                if let (Some(&(r0, z0)), Some(&(r1, z1))) = (prof.first(), prof.last()) {
+                    let open = (r0 - r1).hypot(z0 - z1) >= 1e-7;
+                    if open && prof.len() >= 3 && r0 > 1e-7 && r1 > 1e-7 {
+                        self.scene.push_warning(format!(
+                            "{ctx}: open profile, closed through the axis (r=0) into a solid; for a ring or thin wall (lampshade, cup) end the list with its first point ({r0}, {z0})"
+                        ));
+                    }
+                }
                 sculta_core::primitives::make_revolve(&prof, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "arc_tube" => {
