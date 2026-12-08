@@ -223,4 +223,11 @@ The loop that produced the palette:
 
 This branch (`showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
 
+### Also on this fork
+
+Two geometry fixes from branch [`feat/geom-fixes`](https://github.com/Phaired/sculta/tree/feat/geom-fixes), merged here but not proposed upstream:
+
+- **Cuts after `deform("lattice")` stay watertight.** Before deforming, only the edges that are too long are split, so a groove cut into a lattice-shaped body passes `--strict`. A mouse body drops from 28,640 to about 4,600 faces.
+- **`bevel("all", r, segs=8)` rounds.** Any edge set gets a real fillet with spherical corners where the three fillets share a centre, instead of falling back to a one-segment chamfer. `segs=1` is unchanged.
+
 License: GPL-3.0, same as Sculta ([`LICENSE`](LICENSE)).
