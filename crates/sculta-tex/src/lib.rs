@@ -232,7 +232,13 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             .collect();
         let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
         let mut data: Vec<f32> = rows.into_iter().flat_map(|r| r.0).collect();
-        noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
+        let ch = if bp.grad {
+            data = noise::gradient(&data, r, res as f32, c.tile);
+            2
+        } else {
+            noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
+            ch
+        };
         bufs.push(Buf {
             res: r,
             ch,
@@ -430,6 +436,9 @@ pub fn write_textures(
             px.and_then(|p| bake::text_warning(&format!("seed {s}"), p))
                 .map(|w| format!("WARN tex: {w}")),
         );
+        if done.is_empty() {
+            lines.extend(aspect_warning(&c, set));
+        }
         done.push((s, img, nrm));
     }
     let items: Vec<(u32, &Images, &[[f32; 3]])> =
@@ -438,6 +447,16 @@ pub fn write_textures(
     output::contact_sheet(&items, &cs).map_err(|e| format!("{}: {e}", cs.display()))?;
     lines.push(format!("contact sheet: {}", cs.display()));
     Ok(lines)
+}
+
+/// A standalone render reads `aspect` as 1 (square image) unless it is set: say so when the
+/// script uses it, since on a face of the model it is width/height (`tile` ignores it).
+fn aspect_warning(c: &Compiled, set: &[(String, Value)]) -> Option<String> {
+    (c.uses_aspect && !c.tile && !set.iter().any(|(k, _)| k == "aspect")).then(|| {
+        "WARN tex: reads `aspect`, 1 here (square image); on its face it is width/height: \
+         preview with --set aspect=W/H"
+            .to_string()
+    })
 }
 
 /// Mean colour `[r, g, b, 1]` (display sRGB, averaged in linear light) of a texture rendered at
@@ -681,6 +700,24 @@ mod tests {
             write_textures("size 32\nbase = rgb(rand(0,1))", &[1, 2], &[], 0, &dir).unwrap();
         assert_eq!(lines.len(), 3);
         assert!(dir.join("s02/base.png").exists() && dir.join("contact.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_textures_warns_once_when_aspect_is_left_at_one() {
+        let dir = std::env::temp_dir().join(format!("sculta_tex_aspect_{}", std::process::id()));
+        let src = "size 32\nbase = rgb(uv.x*aspect)";
+        let warn = |set: &[(String, Value)], src: &str| {
+            let l = write_textures(src, &[1, 2], set, 0, &dir).unwrap();
+            l.iter()
+                .filter(|l| l.starts_with("WARN") && l.contains("aspect"))
+                .count()
+        };
+        assert_eq!(warn(&[], src), 1);
+        // set by --set, unused, or a tile texture (aspect ignored): no warning
+        assert_eq!(warn(&[("aspect".into(), Value::Num(3.0))], src), 0);
+        assert_eq!(warn(&[], "size 32\nbase = rgb(uv.x)"), 0);
+        assert_eq!(warn(&[], "size 32 tile\nbase = rgb(uv.x*aspect)"), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -96,6 +96,7 @@ pub enum F1 {
     Cos,
     Sqrt,
     Neg,
+    Sign,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum F2 {
@@ -248,6 +249,8 @@ pub struct BlurPass {
     pub node: N,
     pub w: u8,
     pub radius: f32,
+    /// `grad`: the buffer keeps the image-space gradient of the float `node` (2 channels).
+    pub grad: bool,
 }
 
 pub struct Compiled {
@@ -419,7 +422,7 @@ pub const FUNCS: &[&str] = &[
 /// existed) replaces the built-in, and variables may use the names.
 pub const SHAPES: &[&str] = &[
     "circle", "rect", "ellipse", "seg", "bez", "poly", "star", "smin", "rot", "radial", "fill",
-    "stroke", "bevel", "glow", "textd",
+    "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
 
 /// Most vertices of a `poly`.
@@ -1723,6 +1726,7 @@ impl Cx {
                     } else {
                         pr[0].clamp(0.0, 1.0)
                     },
+                    grad: false,
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -1896,6 +1900,32 @@ impl Cx {
     fn shape(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
         if name == "textd" {
             return self.text(pos, named, true);
+        }
+        if name == "sign" || name == "grad" {
+            if let Some((n, _)) = named.first() {
+                return self.e(format!("{name} has no named argument '{n}'"));
+            }
+            self.argc(name, pos, 1, 1)?;
+            let (a, t, _) = self.num(&pos[0], name)?;
+            if name == "sign" {
+                return self.fold(N::Un(F1::Sign, Box::new(a), t.w()), t, LZ);
+            }
+            if t != Ty::F {
+                return self.e(format!(
+                    "grad expects a float (a distance or a height), got {}",
+                    t.name()
+                ));
+            }
+            // like blur: a pass renders the value over the whole image, then its gradient
+            let k = self.blurs.len() as u16;
+            self.blurs.push(BlurPass {
+                stmt: self.out.len(),
+                node: a,
+                w: 1,
+                radius: 0.0,
+                grad: true,
+            });
+            return Ok((N::Blur(k, 2), Ty::V2, LZ));
         }
         let one = |v: f32| {
             let mut c = Z;
@@ -2764,6 +2794,15 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                     F1::Cos => v.cos(),
                     F1::Sqrt => v.max(0.0).sqrt(),
                     F1::Neg => -v,
+                    F1::Sign => {
+                        if v > 0.0 {
+                            1.0
+                        } else if v < 0.0 {
+                            -1.0
+                        } else {
+                            0.0
+                        }
+                    }
                 };
             }
             o
@@ -4003,6 +4042,55 @@ mod tests {
 
     fn near(a: f32, b: f32, eps: f32, what: &str) {
         assert!((a - b).abs() <= eps, "{what}: {a} vs {b}");
+    }
+
+    #[test]
+    fn eval_sign() {
+        near(val("sign(-0.3)"), -1.0, 0.0, "negative");
+        near(val("sign(2)"), 1.0, 0.0, "positive");
+        near(val("sign(0)"), 0.0, 0.0, "zero");
+        near(val("sign(vec(-2, 3)).y"), 1.0, 0.0, "per component");
+        // a def named sign still wins
+        near(val("sign(-1)"), -1.0, 0.0, "builtin");
+        let c = build("def sign(x) = 0.5\nbase = rgb(sign(-1))", 1).unwrap();
+        near(render(&c, 8, 1).base[0][0], 0.5, 1e-6, "def sign");
+    }
+
+    #[test]
+    fn eval_grad() {
+        // units of the value per uv unit, exact on a linear ramp (borders included)
+        let c = build(
+            "g = grad(uv.x*2 + uv.y*0.5)\nbase = rgb(g.x*0.25, g.y, 0)",
+            1,
+        )
+        .unwrap();
+        let img = render(&c, 64, 1);
+        for (u, v) in [(0.5, 0.5), (0.01, 0.3), (0.99, 0.99)] {
+            near(px(&img, u, v)[0], 0.5, 1e-3, "d/du");
+            near(px(&img, u, v)[1], 0.5, 1e-3, "d/dv");
+        }
+        // a distance has a unit gradient pointing outward: lit from the left, the right
+        // side of a disc is darker
+        let lit = "d = circle(uv - 0.5, 0.3)\ng = grad(d)\nbase = rgb(length(g), 0.5 + 0.5*dot(g, vec(-1, 0)), 0)";
+        let img = render(&build(lit, 1).unwrap(), 128, 1);
+        near(px(&img, 0.5, 0.5 + 0.2)[0], 1.0, 0.02, "unit length");
+        near(px(&img, 0.3, 0.5)[1], 1.0, 0.02, "left faces the light");
+        near(px(&img, 0.7, 0.5)[1], 0.0, 0.02, "right faces away");
+        // tile: wraps around the seam
+        let t = build(
+            "size 64 tile\ng = grad(sin(uv.x*6.2832))\nbase = rgb(0.5 + g.x/16)",
+            1,
+        )
+        .unwrap();
+        let img = render(&t, 64, 1);
+        near(
+            px(&img, 0.0, 0.5)[0],
+            0.5 + std::f32::consts::TAU / 16.0,
+            0.02,
+            "seam",
+        );
+        // a float only
+        assert!(build("base = rgb(grad(uv).x)", 1).is_err());
     }
 
     #[test]

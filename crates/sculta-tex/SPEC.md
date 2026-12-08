@@ -17,7 +17,7 @@ One .ftex = ONE material, rendered on CPU: base colour (sRGB), ORM (R=AO 1, G=ro
 `base` (rgb or grey float, REQUIRED), `rough` (default 0.5), `metal` (0), `height` (0..1, default 0.5, → normal map), optional `alpha` and `emit` (rgb glow: emissive texture × `mat(emissive=)`, default 1).
 
 ## Functions
-Math: `rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp(x[,lo,hi])`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract`, `floor`, `abs`, `sin`, `cos`, `sqrt`, `atan2(y,x)`, `min`, `max` (2+ args), `pow`, `mod(a,b)`, `length`, `dot`, `posterize(x, n)` (n flat levels: painted), `lum(rgb)`, `hash(x)` → stable random [0,1) per value (`hash(b.id)`), `sel(i, a0, …, an)` → a_k, k = floor(i) clamped (floats, colours, strings for `text`).
+Math: `rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp(x[,lo,hi])`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract`, `floor`, `abs`, `sign`, `sin`, `cos`, `sqrt`, `atan2(y,x)`, `min`, `max` (2+ args), `pow`, `mod(a,b)`, `length`, `dot`, `posterize(x, n)` (n flat levels), `lum(rgb)`, `hash(x)` → stable random [0,1) per value, `sel(i, a0, …, an)` → a_k, k = floor(i) clamped (floats, colours, strings for `text`).
 
 Loops: `sum(i, 0..3, expr)`, `prod`, `min`, `max` — `a..b` excludes b: i = 0, 1, 2, constant (≤ 256): `max(k, 0..3, text(sel(k,"A","B","C"), at=vec(0.2+0.3*k, 0.5)))`.
 
@@ -26,7 +26,7 @@ Noises (0..1, mean 0.5; frequency = coordinate multiplier):
 - `fbm(p, oct=5, gain=0.5, lac=2)` fractal clouds; `ridged(…)` same args, thin ridges (veins, cracks).
 - `voronoi(p, jitter=1)` → `.f1` (dist. to centre), `.f2`, `.edge` (dist. to cell border), `.id` (0..1 per cell), `.cell` (vec2).
 - `warp(p, amount=0.3, oct=3, freq=1)` → p distorted by fbm (vec2), organic.
-- `gauss()` per-pixel gaussian noise; `blur(expr, r=0.01)` blurs over the image (r: fraction of width).
+- `gauss()` per-pixel gaussian noise; `blur(expr, r=0.01)` blurs over the image (r: fraction of width); `grad(x)` → vec2 per uv: `dot(grad(d), vec(-1,-1))` lights a bevel.
 - Anisotropic: `fbm(pos*vec(2,300))` = horizontal streaks.
 
 Patterns (p in pattern units):
@@ -71,7 +71,7 @@ height = 0.5*m + 0.25*e*m + 0.06*l*m + 0.1*g
 
 ## In Sculta
 `mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", <param>=value | [one per instance])`, baked into the GLB by `tex` builds; UVs automatic (metric, upright, never mirrored).
-- Resolution: header `size` is a minimum, raised (≤ 2048 px per variant) until the smallest text is 16 px and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material; `WARN tex: text in 'm' is 6 px tall (min 12)`: raise `size=` or text size. Masked text (`text(...)*step(face, 0.5)`, unused side of `mix`, unused variable) doesn't count.
+- Resolution: header `size` is a minimum, raised (≤ 2048 px per variant) until the smallest text is 16 px and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake prints `text N px` per material; `WARN tex: text in 'm' is 6 px tall (min 12)`: raise `size=` or text size. Masked or unused text doesn't count.
 - `tile` .ftex: repeats every `tile` script units (`layout`, `edge` ignored). With `variants=N` or per-instance lists, each instance (copy by `add(at=[…])`, array, radial; else each separate solid) has its own variant.
 - No `tile` (labels, decals): the image covers each instance's main face (largest; a top wins within 10%) and faces like it (parallel, aspect within ×1.5: a slab's bottom); tops: u → +X, v → +Y; round faces (cyl, cone, sphere, torus): u CCW seen from above from a seam at -X, front (-Y) at u=0.25, image top up; `cyl(axis=x)`: seam on top (+Z), u=0.25 front, 0.5 bottom, image top → +X; `axis=y`: seam -X, u=0.25 top, image top → +Y. Other faces (slab sides, chip rim, can caps): plain `edge="#hex"` (default: image border average). `layout="all"` (every face), `"top"`, `"bottom"`, `"sides"` (comma list). A .ftex reading `face` draws every face (default `all`).
 - Per-instance list: instance k (copy order; else `order`: default x then depth then height, `"x"`, `"-y"`, `"xy"` (last axis = major key), `"angle"` = CCW from +X seen from above) takes element k % len.

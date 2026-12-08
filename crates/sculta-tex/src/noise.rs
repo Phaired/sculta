@@ -341,6 +341,37 @@ pub fn stripes(x: f32, width: f32, soft: f32) -> f32 {
     }
 }
 
+/// Gradient of a 1-channel `res`×`res` image in units per uv (`scale` = pixels per uv):
+/// central differences, one-sided at the borders unless `tile` wraps. 2 channels (d/du, d/dv).
+pub fn gradient(data: &[f32], res: usize, scale: f32, tile: bool) -> Vec<f32> {
+    let n = res as i64;
+    let at = |x: i64, y: i64| data[(y * n + x) as usize];
+    let mut out = vec![0.0; res * res * 2];
+    for y in 0..n {
+        for x in 0..n {
+            let d = |dx: i64, dy: i64| {
+                let (mut x0, mut y0, mut x1, mut y1) = (x - dx, y - dy, x + dx, y + dy);
+                if tile {
+                    (x0, y0, x1, y1) = (
+                        x0.rem_euclid(n),
+                        y0.rem_euclid(n),
+                        x1.rem_euclid(n),
+                        y1.rem_euclid(n),
+                    );
+                } else {
+                    (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(n - 1), y1.min(n - 1));
+                }
+                let steps = if tile { 2 } else { (x1 - x0 + y1 - y0).max(1) };
+                (at(x1, y1) - at(x0, y0)) * scale / steps as f32
+            };
+            let i = ((y * n + x) * 2) as usize;
+            out[i] = d(1, 0);
+            out[i + 1] = d(0, 1);
+        }
+    }
+    out
+}
+
 /// Separable in-place Gaussian blur of a `res`x`res` image with `ch` interleaved channels.
 /// sigma in pixels. tile=true: wrapped edges, otherwise clamp. Approximated by 3 successive
 /// box blurs (O(n) sliding window). Rows are parallelized with rayon.
