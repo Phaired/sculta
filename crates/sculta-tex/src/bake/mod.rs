@@ -17,6 +17,7 @@ mod encode;
 mod extras;
 mod material;
 mod order;
+mod palette;
 #[cfg(test)]
 mod tests;
 pub use {atlas::MAX_IMAGE, order::*};

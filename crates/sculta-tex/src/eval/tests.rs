@@ -317,7 +317,7 @@ fn tile_seams_whatever_the_axis() {
     assert!(e.contains("cannot repeat seamlessly"), "{e}");
 }
 
-/// The wood and weave recipes (written with primitives only) tile seamlessly.
+/// The wood and weave recipes (library defs, written with primitives only) tile seamlessly.
 #[test]
 fn recipes_rebuild_wood_and_weave_seamlessly() {
     for (name, src) in [
