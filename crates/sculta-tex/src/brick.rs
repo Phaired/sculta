@@ -429,11 +429,49 @@ pub const BRICKS: &[Brick] = &[
         seeded: true,
         dist: &["edge"],
         // rows of unit-wide cells, √3/2 apart, every other one shifted by half a cell
-        prep: Some(|x| fit_rows(x, 1.0, HEX_H, 0.5)),
+        prep: Some(hex_prep),
         fold: None,
         eval: hex,
     },
 ];
+
+/// Rows of hexagons; with `tile`, the cell count (within ±25 % of the asked one, an even
+/// row count) that keeps them closest to regular: `pos*6` on a square tile gets 7 × 8.
+fn hex_prep(x: &mut Prep) -> Result<(), String> {
+    fit_rows(x, 1.0, HEX_H, 0.5)?;
+    let [n0, m0] = x.c.per;
+    if !x.tile || n0 <= 0 || m0 <= 0 {
+        return Ok(());
+    }
+    // asked size of the image in cells (columns, rows)
+    let (px, py) = (n0 as f32 / x.c.sc[0], m0 as f32 * HEX_H / x.c.sc[1]);
+    let mut best = (f32::MAX, n0, m0);
+    let lo = ((px * 0.8).floor() as i32).max(1);
+    for n in lo..=((px * 1.25).ceil() as i32).max(lo) {
+        let rows = n as f32 * py / (px * HEX_H);
+        for m in [
+            (rows / 2.0).floor() as i32 * 2,
+            (rows / 2.0).ceil() as i32 * 2,
+        ] {
+            if m < 2 {
+                continue;
+            }
+            let stretch = ((n as f32 / px) / (m as f32 * HEX_H / py)).ln().abs();
+            let cost = stretch + 0.25 * (n as f32 / px).ln().abs();
+            if cost < best.0 {
+                best = (cost, n, m);
+            }
+        }
+    }
+    let (_, n, m) = best;
+    x.c.sc = [n as f32 / px, m as f32 * HEX_H / py];
+    x.c.per = [n, m];
+    x.out[2] = [
+        x.out[2][0] / n0 as f32 * n as f32,
+        x.out[2][1] / m0 as f32 * m as f32,
+    ];
+    Ok(())
+}
 
 /// Row spacing of the hexagon grid: the hexagons are regular, one unit across the flats.
 const HEX_H: f32 = 0.866_025_4;
@@ -727,6 +765,33 @@ mod tests {
         assert_ne!(at(0.5, h / 2.0)[1], up[1]);
         // inside one cell, one id
         assert_eq!(at(0.4, 0.5)[1], at(0.6, 0.3)[1]);
+    }
+
+    #[test]
+    fn tiled_hexagons_stay_regular() {
+        // pos*6 on a square tile: 6 × 6 would stretch rows by 15 %; 7 × 8 stays within 1 %
+        let l: crate::eval::Lin = [[6.0, 0.0], [0.0, 6.0], [0.0; 2]];
+        let mut c = Coord {
+            p: crate::eval::N::Uv,
+            pw: 2,
+            sc: [1.0, 1.0],
+            per: [0, 0],
+        };
+        let mut k = [0.0, 0.05];
+        let mut x = Prep {
+            k: &mut k,
+            c: &mut c,
+            l: &l,
+            out: [[0.0; 2]; 3],
+            tile: true,
+        };
+        hex_prep(&mut x).unwrap();
+        let (sc, per) = (x.c.sc, x.c.per);
+        assert_eq!(per[1] % 2, 0, "{per:?}");
+        // cells across the image over rows × row height: the image's own aspect (1)
+        let ratio = per[0] as f32 / (per[1] as f32 * HEX_H);
+        assert!((ratio - 1.0).abs() < 0.02, "{per:?} {ratio}");
+        assert!((sc[0] / sc[1] - 1.0).abs() < 0.02, "{sc:?}");
     }
 
     #[test]

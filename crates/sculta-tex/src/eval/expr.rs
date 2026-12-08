@@ -2,7 +2,7 @@
 use super::{
     brick, builtins, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1,
     sc_row, suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty,
-    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, MESH, MESH_W, N, NK, R,
+    BRICKS, F1, F2, F3, INPUTS, LATE, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, MESH, MESH_W, N, NK, R,
     SHAPES, V, Z,
 };
 
@@ -461,6 +461,11 @@ impl Cx {
             }
             Ok(())
         };
+        if LATE.contains(&name) {
+            if let Some(d) = self.defs.get(name).cloned() {
+                return self.call_def(&d, pos, named);
+            }
+        }
         if SHAPES.contains(&name) {
             if let Some(d) = self.defs.get(name).cloned() {
                 return self.call_def(&d, pos, named);

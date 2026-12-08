@@ -8,7 +8,7 @@ A .ftex that reads one of these is painted over the part's own surface (one atla
 - `edge`: metres to the facet's nearest sharp edge (> 10° bend); `curv`: that edge's bend (1 = 90° convex, -1 concave).
 Not with `tile`, `blur`, `grad`. `uv` still runs over each region in metres / `tile`.
 
-Low poly (one flat colour per facet, light from above):
+Low poly (on a `| flat()` part `n` is constant per facet: one flat colour each, light from above):
 ```
 size 512
 filter nearest
@@ -20,7 +20,7 @@ Worn edges: `base = mix(paint, metal_c, (1 - smoothstep(0.002, 0.006, edge))*(cu
 
 ## Stylised patterns
 - `ramp(t, c0, c1, …)`: colour ramp, stops evenly spaced over t 0..1 (clamped). Toon bands: `ramp(posterize(t, 4), …)`.
-- `hex(p, gap=0, bevel=0.05)`: regular hexagons one unit across → `.mask` (1 inside, 0 in the gap), `.id`, `.edge` (to border, units of p), `.local` (from centre), `.cell`, `.center`. Honeycomb, hex tiles.
+- `hex(p, gap=0, bevel=0.05)`: regular hexagons one unit across → `.mask` (1 inside, 0 in the gap), `.id`, `.edge` (to border, units of p), `.local` (from centre), `.cell`, `.center`. With `tile` the count shifts (≤ 25 %) to stay regular. Honeycomb, hex tiles.
 - `scatter(…, spin=1)` → `.local`: offset from the spot's centre in radii, turned by up to `spin` turns; stamp shapes there: `fill(ellipse(s.local, vec(0.9, 0.35)))` (leaves, flakes, splats).
 
 ## Look headers

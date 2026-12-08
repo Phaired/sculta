@@ -414,6 +414,19 @@ fn ramp_mixes_neighbouring_stops() {
         "expression",
     );
     assert!(fails("base = ramp(0.5, red)").contains("at least two stops"));
+    // added late: a variable or a `def` of that name still works
+    near(
+        val_src("ramp = 0.3\nbase = rgb(ramp)"),
+        0.3,
+        1e-6,
+        "variable",
+    );
+    near(
+        val_src("def ramp(x) = x\nbase = rgb(ramp(0.4))"),
+        0.4,
+        1e-6,
+        "def",
+    );
 }
 
 #[test]

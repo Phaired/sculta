@@ -490,7 +490,6 @@ pub const FUNCS: &[&str] = &[
     "pick",
     "mod",
     "sel",
-    "ramp",
     "text",
     "sum",
     "prod",
@@ -504,12 +503,17 @@ pub const SHAPES: &[&str] = &[
     "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
 
-/// Every built-in function name: [`FUNCS`], [`SHAPES`] and the patterns of the registry
+/// Functions added after scripts could name things so: not reserved, a `def` of the same
+/// name replaces the built-in and variables may use the names (like [`SHAPES`]).
+pub const LATE: &[&str] = &["ramp"];
+
+/// Every built-in function name: [`FUNCS`], [`SHAPES`], [`LATE`] and the patterns of the registry
 /// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.
 pub fn builtins() -> impl Iterator<Item = &'static str> {
     FUNCS
         .iter()
         .chain(SHAPES)
+        .chain(LATE)
         .copied()
         .chain(BRICKS.iter().map(|b| b.name))
 }
