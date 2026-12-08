@@ -3756,7 +3756,19 @@ mod tests {
         assert!(
             fails("s = scatter(uv)\nbase = rgb(s.bogus)").contains("fields: mask, d, id, center")
         );
-        assert!(fails("irregular = 1\nbase = rgb(irregular)").contains("reserved"));
+        // added after users could name things so: a variable or a `def` of that name still works
+        near(
+            val_src("irregular = 0.25\nbase = rgb(irregular)"),
+            0.25,
+            1e-6,
+            "variable",
+        );
+        near(
+            val_src("def cells(p) = 0.5\nbase = rgb(cells(uv))"),
+            0.5,
+            1e-6,
+            "def",
+        );
     }
 
     #[test]
@@ -4142,6 +4154,9 @@ mod tests {
     }
 
     /// Value of a float expression (constants folded, else rendered at the image centre).
+    fn val_src(src: &str) -> f32 {
+        gray(src, 1).base[0][0]
+    }
     fn val(expr: &str) -> f32 {
         gray(&format!("base = {expr}"), 1).base[0][0]
     }
