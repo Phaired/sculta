@@ -1,5 +1,6 @@
 # Denim: 3/1 twill, indigo warp over white weft, faded
 size 512 tile
+bump 0.5
 scale 64
 t = weave(pos, pat=1, a=3, b=1, w=0.92, irr=0.4)
 fade = fbm(pos*0.05, oct=3)

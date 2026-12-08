@@ -1,5 +1,6 @@
 # Cork board: agglomerated granules
 size 512 tile
+bump 0.6
 scale 10
 v = voronoi(pos*3, jitter=1)
 g = smoothstep(0.0, 0.15, v.edge)
