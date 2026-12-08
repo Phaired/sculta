@@ -3,7 +3,7 @@ use super::extras::{self, constant};
 use super::{
     atlas_grid, auto_size, bake_detail, border_average, chart_info, charts, fit_cells, grid_of,
     instance_indices, jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes,
-    pot_size, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
+    pot_size, q8, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
     BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
     PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
     REPEAT,
@@ -176,7 +176,7 @@ pub(super) fn bake_material(
         Option<f32>,
         Vec<Option<[f32; 3]>>,
     );
-    let (maps, uvs, wrap, info, text_px, consts): Baked = if one_tile {
+    let (mut maps, uvs, wrap, info, text_px, consts): Baked = if one_tile {
         if auto {
             size = auto_size(
                 size,
@@ -516,6 +516,33 @@ pub(super) fn bake_material(
         glb.set_geometry(g.p, &pos, &nrm, &idx, Some(&uv), Some(&tan));
         if detail.is_some() {
             glb.set_uv1(g.p, &uv1);
+        }
+    }
+    // roughness / metalness the .ftex leaves unset: the script's `mat(roughness=, metallic=)`
+    // when it sets one (the ORM map replaces the factors, which become 1); else the .ftex
+    // defaults (0.5, 0)
+    let pbr = &glb.json["materials"][mi]["pbrMetallicRoughness"];
+    let dflt = sculta_core::Material::default();
+    let factor = |k: &str, core: f32, ftex: f32| match pbr[k].as_f64() {
+        Some(v) if (v as f32 - core).abs() > 1e-6 => v as f32,
+        _ => ftex,
+    };
+    let keep = [
+        (
+            c0.rough.is_none(),
+            1,
+            factor("roughnessFactor", dflt.roughness, 0.5),
+        ),
+        (
+            c0.metal.is_none(),
+            2,
+            factor("metallicFactor", dflt.metallic, 0.0),
+        ),
+    ];
+    for (unset, ch, v) in keep {
+        if unset {
+            let b = q8(v);
+            maps.orm.chunks_exact_mut(3).for_each(|p| p[ch] = b);
         }
     }
     // --- images + material

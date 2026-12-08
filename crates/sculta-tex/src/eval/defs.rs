@@ -296,8 +296,10 @@ impl Cx {
         self.stack.push(name.clone());
         // the caller's parameters and locals are out of scope: what they hid comes back
         let outer = self.frames.last().cloned().unwrap_or_default();
+        // in reverse: a name bound twice in that frame ends at what its first binding hid
         let hidden: Vec<(String, Saved)> = outer
             .into_iter()
+            .rev()
             .map(|(n, old)| {
                 let cur = self.take(&n);
                 self.unbind(&n, old);

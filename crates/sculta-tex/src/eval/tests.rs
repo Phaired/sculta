@@ -1453,6 +1453,26 @@ fn block_defs_return_records() {
         1e-6,
         "one-line def",
     );
+    // a def returning another def's record, directly or through a local
+    let src =
+        "def f(x) =\n  return {y=x+1}\ndef g(x) = f(x*2)\ndef h(x) =\n  r = g(x)\n  return r\n";
+    near(
+        val_src(&format!("{src}base = rgb(h(0.25).y/2)")),
+        0.75,
+        1e-6,
+        "forwarded record",
+    );
+    // a def sees the program's names, not those of the def calling it
+    let src = "a = 3\ndef f(x) = x + a\ndef g(a) = f(1) + a\nbase = rgb(g(10)/100)";
+    near(val_src(src), 0.14, 1e-6, "lexical scope");
+    let src =
+        "a = 3\ndef f(x) = x + a\ndef g(a) =\n  a = a*2\n  return {y=f(1)}\nbase = rgb(g(10).y/10)";
+    near(
+        val_src(src),
+        0.4,
+        1e-6,
+        "a local rebinding a parameter stays hidden",
+    );
     for (src, msg) in [
         (
             "def f(x) =\n  return {a=x}\nr = f(1)\nbase = rgb(r)",

@@ -1584,3 +1584,47 @@ fn bake_extension_outputs() {
             && g.json.get("extensionsUsed").is_none()
     );
 }
+
+/// `mat(roughness=, metallic=)` survive a .ftex that leaves rough / metal unset.
+#[test]
+fn bake_keeps_script_roughness_and_metalness() {
+    let orm_px = |g: &Glb| {
+        let t = g.json["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
+            .as_u64()
+            .unwrap() as usize;
+        let img = &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+        let b = g
+            .blob(img["bufferView"].as_u64().unwrap() as usize)
+            .unwrap();
+        let px = jpeg_decoder::Decoder::new(std::io::Cursor::new(b))
+            .decode()
+            .unwrap();
+        (px[1], px[2])
+    };
+    let mut m = textured(bevelled_slab(), tex("size 32 tile\nbase = rgb(0.5)"));
+    let (g, _) = bake(&m);
+    let (r, mt) = orm_px(&g);
+    assert!(
+        (r as i32 - 128).abs() <= 2 && mt <= 2,
+        "ftex defaults: {r} {mt}"
+    );
+    m.materials[0].roughness = 0.2;
+    m.materials[0].metallic = 1.0;
+    let (g, _) = bake(&m);
+    let (r, mt) = orm_px(&g);
+    assert!(
+        (r as i32 - 51).abs() <= 2 && mt >= 253,
+        "script values: {r} {mt}"
+    );
+    // a .ftex that sets them wins
+    let mut m = textured(
+        bevelled_slab(),
+        tex("size 32 tile\nbase = rgb(0.5)\nrough = 0.9\nmetal = 0"),
+    );
+    m.materials[0].metallic = 1.0;
+    let (r, mt) = orm_px(&bake(&m).0);
+    assert!(
+        (r as i32 - 230).abs() <= 2 && mt <= 2,
+        "ftex values: {r} {mt}"
+    );
+}
