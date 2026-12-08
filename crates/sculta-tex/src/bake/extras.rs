@@ -1,7 +1,11 @@
 //! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`, `transmission`, `subsurface`): 8-bit planes, constants
 //! detected across the programs of a material, and their glTF `KHR_materials_*` wiring (a
-//! constant becomes a factor, a varying output a lossless map).
-use super::encode::{png_bytes, q8, Maps};
+//! constant becomes a factor, a varying output a lossless map, JPEG past [`EXT_PNG_BUDGET`]).
+use super::encode::{jpeg_bytes, png_bytes, q8, Maps};
+
+/// A PNG extension map above this many bytes is written as a JPEG of quality [`EXT_JPEG_Q`].
+pub(super) const EXT_PNG_BUDGET: usize = 512 << 10;
+const EXT_JPEG_Q: u8 = 92;
 use super::Glb;
 use crate::eval::Ty;
 use crate::{extra, Compiled, EXTRAS};
@@ -77,9 +81,17 @@ pub(super) fn wire(
     let set = |i: usize| maps.extra.iter().any(|p| p.0 == i);
     let (mut bytes, mut warn) = (0usize, vec![]);
     let mut image = |glb: &mut Glb, ch: u8, data: Vec<u8>, what: &str| -> Result<usize, String> {
-        let png = png_bytes(w, h, ch, &data)?;
-        bytes += png.len();
-        let im = glb.add_image(png, "image/png", &format!("{name}_{what}"));
+        let mut img = (png_bytes(w, h, ch, &data)?, "image/png");
+        // a large scalar map (coat, transmission, subsurface) goes JPEG like a normal map;
+        // directions (aniso) and alpha-packed maps stay lossless
+        if ch == 3 && what != "aniso" && img.0.len() > EXT_PNG_BUDGET {
+            let j = jpeg_bytes(w, h, &data, EXT_JPEG_Q)?;
+            if j.len() < img.0.len() {
+                img = (j, "image/jpeg");
+            }
+        }
+        bytes += img.0.len();
+        let im = glb.add_image(img.0, img.1, &format!("{name}_{what}"));
         Ok(glb.add_texture(im, sampler, &format!("{name}_{what}")))
     };
     // factor of a float output, or 1 and the texture's index
