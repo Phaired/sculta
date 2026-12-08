@@ -183,6 +183,59 @@ fn facets(tris: &[SurfTri]) -> (Vec<u32>, Vec<Vec<Seg>>) {
     (facet, segs)
 }
 
+/// Shading group of each triangle: connected across edges whose corner normals agree on both
+/// sides (smooth shading), so a flat-shaded facet stands alone and a smooth patch stays whole.
+fn shading_groups(tris: &[SurfTri]) -> (Vec<u32>, usize) {
+    let q = |v: f32| (v as f64 * 1e5).round() as i64;
+    let key = |p: [f32; 3]| [q(p[0]), q(p[1]), q(p[2])];
+    let same = |a: [f32; 3], b: [f32; 3]| dot(a, b) > 0.9995;
+    // per undirected edge: (triangle, normal at the lower end, normal at the upper end)
+    type Side = (u32, [f32; 3], [f32; 3]);
+    let mut edges: HashMap<EdgeKey, Vec<Side>> = HashMap::new();
+    for (t, tr) in tris.iter().enumerate() {
+        for e in 0..3 {
+            let (i, j) = (e, (e + 1) % 3);
+            let (a, b) = (key(tr.p[i]), key(tr.p[j]));
+            let side = if a <= b {
+                (t as u32, tr.n[i], tr.n[j])
+            } else {
+                (t as u32, tr.n[j], tr.n[i])
+            };
+            edges
+                .entry(if a <= b { (a, b) } else { (b, a) })
+                .or_default()
+                .push(side);
+        }
+    }
+    let mut parent: Vec<u32> = (0..tris.len() as u32).collect();
+    for around in edges.values() {
+        for (i, &(a, na0, na1)) in around.iter().enumerate() {
+            for &(b, nb0, nb1) in &around[i + 1..] {
+                if tris[a as usize].inst == tris[b as usize].inst
+                    && same(na0, nb0)
+                    && same(na1, nb1)
+                {
+                    let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                    parent[ra.max(rb) as usize] = ra.min(rb);
+                }
+            }
+        }
+    }
+    let mut id = vec![u32::MAX; tris.len()];
+    let mut n = 0u32;
+    let g = (0..tris.len() as u32)
+        .map(|t| {
+            let r = find(&mut parent, t) as usize;
+            if id[r] == u32::MAX {
+                id[r] = n;
+                n += 1;
+            }
+            id[r]
+        })
+        .collect();
+    (g, n as usize)
+}
+
 /// Shelf packing of `sizes` (w, h in pixels) into a `res` square: origins, or None.
 fn pack(sizes: &[(u32, u32)], res: u32) -> Option<Vec<(u32, u32)>> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
@@ -223,12 +276,13 @@ impl Surface {
             return Err("no triangle to texture".into());
         }
         let (facet, segs) = facets(tris);
-        // few facets (low poly): a rectangle per facet, so that a facet's colour never bleeds
-        // into its neighbour's texels; else the UV charts
+        // few flat-shaded facets (low poly): a rectangle per facet, so that a facet's colour
+        // never bleeds into its neighbour's texels; smooth patches keep their UV chart whole
+        let (group, ng) = shading_groups(tris);
         let mut ids: HashMap<(u32, u32), u32> = HashMap::new();
-        let tris: Vec<SurfTri> = if segs.len() <= MAX_FACET_CHARTS {
+        let tris: Vec<SurfTri> = if ng <= MAX_FACET_CHARTS {
             tris.iter()
-                .zip(&facet)
+                .zip(&group)
                 .map(|(t, &f)| {
                     let n = ids.len() as u32;
                     SurfTri {
@@ -585,5 +639,55 @@ mod tests {
             .unwrap();
         assert_eq!(a[6], b[6]);
         assert!((a[10] - 0.5).abs() < 1e-4 && (a[11] - 0.5).abs() < 1e-4 && a[12].abs() < 1e-6);
+    }
+
+    /// A smooth-shaded curve keeps its UV chart whole; flat shading splits it per facet.
+    #[test]
+    fn smooth_charts_stay_whole() {
+        let strip = |smooth: bool| -> Vec<SurfTri> {
+            let (k, r) = (64, 1.0f32);
+            let at = |i: usize| {
+                let a = std::f32::consts::PI * i as f32 / k as f32;
+                ([r * a.cos(), r * a.sin()], a * r)
+            };
+            let mut out = vec![];
+            for i in 0..k {
+                let ((c0, s0), (c1, s1)) = (at(i), at(i + 1));
+                let fa = std::f32::consts::PI * (i as f32 + 0.5) / k as f32;
+                let (n0, n1, nf) = (
+                    [c0[0], c0[1], 0.0],
+                    [c1[0], c1[1], 0.0],
+                    [fa.cos(), fa.sin(), 0.0],
+                );
+                let (n0, n1) = if smooth { (n0, n1) } else { (nf, nf) };
+                let (p00, p10) = ([c0[0], c0[1], 0.0], [c1[0], c1[1], 0.0]);
+                let (p01, p11) = ([c0[0], c0[1], 1.0], [c1[0], c1[1], 1.0]);
+                out.push(SurfTri {
+                    p: [p00, p10, p11],
+                    n: [n0, n1, n1],
+                    uv: [[s0, 0.0], [s1, 0.0], [s1, 1.0]],
+                    inst: 0,
+                    chart: 0,
+                });
+                out.push(SurfTri {
+                    p: [p00, p11, p01],
+                    n: [n0, n1, n0],
+                    uv: [[s0, 0.0], [s1, 1.0], [s0, 1.0]],
+                    inst: 0,
+                    chart: 0,
+                });
+            }
+            out
+        };
+        let smooth = Surface::build(&strip(true), 256, 1.0, 1).unwrap();
+        let flat = Surface::build(&strip(false), 256, 1.0, 1).unwrap();
+        assert_eq!(smooth.overlap + flat.overlap, 0);
+        // one chart: about 0.8 of the atlas for a pi x 1 m strip
+        assert!(
+            smooth.density > 1.3 * flat.density,
+            "{} {}",
+            smooth.density,
+            flat.density
+        );
     }
 }
