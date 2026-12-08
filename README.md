@@ -16,6 +16,7 @@
   <a href="#from-ten-lines-to-a-material">Code ↔ render</a> ·
   <a href="#scenes">Scenes</a> ·
   <a href="#from-realistic-to-low-poly">Low poly</a> ·
+  <a href="#fur">Fur</a> ·
   <a href="#writing-materials-with-an-llm">LLM loop</a> ·
   <a href="#limits">Limits</a>
 </p>
@@ -163,6 +164,20 @@ Noise also takes a 3D point. `fbm(wpos*6)` samples the solid at each surface poi
 
 Every pattern above is in [`examples/textures/stylised/`](examples/textures/stylised/), 3 to 10 lines each.
 
+## Fur
+
+One header line turns a material into fur. `shells 24 0.025 0.4` exports 24 extra layers of the part, stacked 2.5 cm out and drooping as they go; `alpha` says where a hair stands on each layer and `comb` leans the layers along the hair flow. The shells are plain glTF meshes with alpha masks, so any viewer shows them. The rug and the plush below share one material in a 2 MB GLB.
+
+<p align="center">
+  <img src="docs/showcase/fur.jpg" alt="A fur rug and a faceted plush covered in striped tabby fur" width="100%">
+</p>
+
+<p align="center">
+  <a href="examples/textures/fur.ftex"><img src="docs/showcase/card_fur.jpg" alt="Fur shells, 11 lines of .ftex, next to a close-up of the plush" width="100%"></a>
+</p>
+
+Script: [`fur.sculta`](examples/textures/fur.sculta), two parts and one `mat()` each.
+
 ## What's in the language
 
 | Family | Built-ins |
@@ -172,7 +187,8 @@ Every pattern above is in [`examples/textures/stylised/`](examples/textures/styl
 | Layouts | `bricks` `tiles` `grid` `stripes` |
 | Natural structures | `wood` (rings, cathedrals, pores, rays, knots; flat, quarter or end grain), `weave` (plain, twill, satin) |
 | Vector drawing | SDFs `circle rect ellipse star poly seg bez`, `smin` `rot` `radial`, masks `fill stroke bevel glow`, `text` |
-| Stylised | `ramp` `posterize` `hex` `herringbone` `chevron` `dist` `outline` `dither` |
+| Stylised | `ramp` `posterize` `hex` `herringbone` `chevron` `strands` `dist` `outline` `dither` |
+| Fur | `shells N LEN DROOP` header, `alpha` and `comb` outputs |
 | Mesh inputs | `wpos` `n` `fpos` `fid` `iid` `edge` `curv` (3D noise, one colour per facet, worn edges) |
 | Language | params, `use "…"` imports, `def` functions, loops `sum/min/max(i, 0..n, …)`, per-seed `rand`/`pick`, swizzles, colours |
 
@@ -189,7 +205,7 @@ And in a scene:
 
 The loop that produced the palette:
 
-1. **Load the reference.** `sculta tex --spec` (1,600 tokens) in the system prompt, or `inspect({topic: "tex"})` over MCP. Rare details sit in `--spec more` (1,264 tokens), read only when needed.
+1. **Load the reference.** `sculta tex --spec` (1,600 tokens) in the system prompt, or `inspect({topic: "tex"})` over MCP. Rare details sit in `--spec more` (1,292 tokens), read only when needed.
 2. **Ask.** *"Carrara marble, soft grey veins, polished."* The model answers with about 150 tokens of `.ftex`.
 3. **Check.** `sculta tex m.ftex --check` names the line of each error and suggests a fix (`did you mean 'fbm'?`).
 4. **Look.** `--seeds 1..4` writes a contact sheet; `sculta tex preview scene.glb out.png` renders a baked GLB, PBR-lit, without a GPU.
@@ -201,7 +217,7 @@ The loop that produced the palette:
 - **CPU baking.** Multi-threaded; big atlases with many variants take seconds, not milliseconds.
 - **Tiling is strict.** Rotations that are not multiples of 45° and non-integer ratios are refused, with an error that suggests the fix.
 
-<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched. Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
+<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched (alpha masks keep their glTF cutoff). Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
 
 ## About this fork
 
