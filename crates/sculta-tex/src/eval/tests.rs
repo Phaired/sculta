@@ -1560,3 +1560,25 @@ fn unread_outputs_warn() {
     assert!(c.warnings[0].contains("did you mean 'height'"));
     assert!(c.warnings[1].contains("not an output"));
 }
+
+/// Mesh inputs: read after the program's own names, refused with tile, blur or grad.
+#[test]
+fn mesh_inputs_compile() {
+    let c = build(
+        "base = rgb(wpos.z + fid + iid + edge + curv + n.z + fpos.x)",
+        1,
+    )
+    .unwrap();
+    assert!(c.uses_mesh);
+    // a variable named like an input shadows it
+    assert!(
+        !build("n = 2\nedge = 0.5\nbase = rgb(n*edge)", 1)
+            .unwrap()
+            .uses_mesh
+    );
+    assert!(fails("size 64 tile\nbase = rgb(fid)").contains("cannot read it (remove `tile`)"));
+    assert!(fails("b = blur(uv.x)\nbase = rgb(fid*b)").contains("blur() or grad()"));
+    assert!(
+        fails("f = fid\nbase = rgb(blur(f))").contains("cannot be combined with the mesh inputs")
+    );
+}

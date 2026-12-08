@@ -30,6 +30,7 @@ pub mod parse;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod preview;
+pub mod surface;
 #[expect(
     clippy::unwrap_used,
     reason = "ported from forma-tex: checked invariants"
@@ -71,6 +72,8 @@ struct Slots {
     /// Pass that last computed each on-demand slot, and the current pass.
     done: Vec<Cell<u32>>,
     pass: u32,
+    /// Mesh inputs of the current sample (surface bakes).
+    mesh: [f32; eval::MESH_W],
 }
 
 impl Slots {
@@ -81,6 +84,7 @@ impl Slots {
             ink: Cell::new(f32::INFINITY),
             done: vec![Cell::new(0); n],
             pass: 0,
+            mesh: [0.0; eval::MESH_W],
         }
     }
 
@@ -114,6 +118,7 @@ impl Slots {
             blurs,
             res,
             tile: c.tile,
+            mesh: &self.mesh,
             ink: &self.ink,
             taint: &self.text,
             lazy: Some(Lazy {
@@ -204,10 +209,19 @@ pub(crate) fn on_render_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 /// Full render at resolution `res` (blur passes, then the supersampled main pass), on a pool
 /// of large-stack threads (see `render_pool`).
 pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
-    on_render_pool(|| render_here(c, res, aa))
+    on_render_pool(|| render_here(c, res, aa, None))
 }
 
-fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
+/// Render of a texture reading the mesh inputs over the atlas of `surf` (see [`surface`]):
+/// each sample takes the user `uv` and mesh values of the triangle under it; texels off the
+/// charts stay 0. The relief keeps its strength per user `uv` unit whatever the atlas size.
+pub fn render_surface(c: &Compiled, surf: &surface::Surface, aa: u32) -> Images {
+    let mut img = on_render_pool(|| render_here(c, surf.res, aa, Some(surf)));
+    img.bump *= surf.px_per_uv / surf.res as f32;
+    img
+}
+
+fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>) -> Images {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
     for (bp, &bp_text) in c.blurs.iter().zip(&c.blur_text) {
@@ -284,17 +298,30 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                 let mut accx = vec![[0.0f32; 3]; nx];
                 for sy in 0..aa {
                     for sx in 0..aa {
-                        let uv = [
+                        let mut uv = [
                             (x as f32 + (sx as f32 + 0.5) / aa as f32) / res as f32,
                             (y as f32 + (sy as f32 + 0.5) / aa as f32) / res as f32,
                         ];
+                        // surface bake: the user uv and the mesh values of the triangle here,
+                        // anti-aliasing widths per user uv unit
+                        let mut rres = res;
+                        if let Some(s) = surf {
+                            match s.at(uv[0] * res as f32, uv[1] * res as f32) {
+                                None => continue,
+                                Some((u, m)) => {
+                                    uv = u;
+                                    slots.mesh = m;
+                                    rres = s.px_per_uv.round().max(1.0) as u32;
+                                }
+                            }
+                        }
                         run(
                             c,
                             c.stmts.len(),
                             &mut slots,
                             uv,
                             [x as u32, y as u32],
-                            res,
+                            rres,
                             &bufs,
                         );
                         // only text that reaches an output map counts for legibility

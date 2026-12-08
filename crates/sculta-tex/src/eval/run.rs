@@ -54,6 +54,8 @@ pub struct Ctx<'a> {
     pub blurs: &'a [Buf],
     pub res: u32,
     pub tile: bool,
+    /// Mesh inputs of the sample (zeros outside a surface bake).
+    pub mesh: &'a [f32; super::MESH_W],
     /// Smallest cap height (fraction of the image side) of the text whose ink the expression
     /// being evaluated can show, +inf if none. Text multiplied by 0, or on the unused side of
     /// a `mix`, is dropped, so a masked-out label does not trip the legibility guard.
@@ -153,6 +155,12 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             let mut o = Z;
             o[0] = x.uv[0];
             o[1] = x.uv[1];
+            o
+        }
+        N::Mesh(off, w) => {
+            let mut o = Z;
+            let k = *off as usize;
+            o[..*w as usize].copy_from_slice(&x.mesh[k..k + *w as usize]);
             o
         }
         N::Pos(s) => {

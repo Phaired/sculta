@@ -8,6 +8,7 @@ use super::{
     PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
     REPEAT,
 };
+use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
 
 #[expect(clippy::too_many_arguments, reason = "internal step of bake_glb")]
@@ -176,7 +177,83 @@ pub(super) fn bake_material(
         Option<f32>,
         Vec<Option<[f32; 3]>>,
     );
-    let (mut maps, uvs, wrap, info, text_px, consts): Baked = if one_tile {
+    let (mut maps, uvs, wrap, info, text_px, consts): Baked = if c0.uses_mesh {
+        if n_var > 1 {
+            return Err(
+                "a .ftex reading mesh inputs (wpos, n, fid, iid, edge, curv) has one \
+                        variant per material: vary it per instance with iid"
+                    .into(),
+            );
+        }
+        // triangles in the script frame (Z up), metres
+        let fr = |c: [f32; 3]| if is_yup { [c[0], -c[2], c[1]] } else { c };
+        let mut tris: Vec<SurfTri> = vec![];
+        let mut first_chart = 0u32;
+        for g in &geo {
+            let (chart, nc) = charts(g);
+            for (t, &ch) in chart.iter().enumerate() {
+                tris.push(SurfTri {
+                    p: [0, 1, 2].map(|k| fr(g.pcw[t * 3 + k])),
+                    n: [0, 1, 2].map(|k| fr(g.ncw[t * 3 + k])),
+                    uv: [0, 1, 2].map(|k| g.uvc[t * 3 + k]),
+                    inst: g.lab[t * 3],
+                    chart: first_chart + ch,
+                });
+            }
+            first_chart += nc as u32;
+        }
+        // the header size is the atlas side (no automatic increase: the charts share it)
+        let res = pot_size(size, max_size);
+        let surf = Surface::build(&tris, res, tile_m, seed)?;
+        if surf.overlap > 0 {
+            warn.push(format!(
+                "'{name}': {} texels are claimed by two UV charts (overlapping UVs)",
+                surf.overlap
+            ));
+        }
+        let mut img = crate::render_surface(&c0, &surf, c0.aa);
+        // texels off the charts: the mean of the others (neutral distant mip levels)
+        let off: Vec<bool> = (0..res * res)
+            .map(|i| {
+                surf.at((i % res) as f32 + 0.5, (i / res) as f32 + 0.5)
+                    .is_none()
+            })
+            .collect();
+        let on = off.iter().filter(|o| !**o).count().max(1) as f32;
+        let mut mean = [0.0f32; 3];
+        for (p, _) in img.base.iter().zip(&off).filter(|x| !*x.1) {
+            for k in 0..3 {
+                mean[k] += p[k] / on;
+            }
+        }
+        for (p, _) in img.base.iter_mut().zip(&off).filter(|x| *x.1) {
+            *p = mean;
+        }
+        let n = output::normals(&img);
+        let mut m = Maps::new(res, res, c0.alpha.is_some(), c0.emit.is_some(), &xs);
+        m.paste(&img, &n, 0, 0, 0);
+        let mut k = 0usize;
+        let uvs = geo
+            .iter()
+            .map(|g| {
+                let nt = g.pc.len() / 3;
+                let v: Vec<[f32; 2]> = (k..k + nt).flat_map(|t| surf.corner_uv[t]).collect();
+                k += nt;
+                v
+            })
+            .collect();
+        (
+            m,
+            uvs,
+            CLAMP_TO_EDGE,
+            format!(
+                "surface atlas {res}px, {:.0} px/m, {first_chart} charts",
+                surf.density
+            ),
+            c0.text_px(res),
+            xs.iter().map(|&i| constant(&[&c0], i)).collect(),
+        )
+    } else if one_tile {
         if auto {
             size = auto_size(
                 size,

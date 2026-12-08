@@ -1628,3 +1628,21 @@ fn bake_keeps_script_roughness_and_metalness() {
         "ftex values: {r} {mt}"
     );
 }
+
+/// A .ftex reading mesh inputs is laid out over the surface: valid GLB, UVs in the atlas,
+/// a colour per facet from its height.
+#[test]
+fn bake_surface_reads_mesh_inputs() {
+    let src =
+        "size 128\nbase = mix(#ff0000, #0000ff, fpos.z > 0)*(0.5 + 0.5*fid)\nrough = 0.4 + 0.2*n.z";
+    let (g, rep) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(
+        rep.lines[0].contains("surface atlas 128px"),
+        "{:?}",
+        rep.lines
+    );
+    assert!(uvs(&g)
+        .iter()
+        .all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 3);
+}

@@ -143,6 +143,8 @@ pub enum N {
     Slot(u16),
     Uv,
     Pos(f32),
+    /// Mesh input (see [`MESH`]): offset in the sample's mesh values, width.
+    Mesh(u8, u8),
     Un(F1, Box<N>, u8),
     Bi(F2, Box<N>, Box<N>, u8, u8, u8),
     Tri(F3, Box<[N; 3]>, [u8; 3], u8),
@@ -272,6 +274,8 @@ pub struct Compiled {
     pub bump: f32,
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
+    /// The source reads a mesh input ([`MESH`]): the bake lays it out over the mesh surface.
+    pub uses_mesh: bool,
     pub uses_aspect: bool,
     /// The source takes the `color` of the script's `mat()`: it reads the built-in input
     /// `color` or declares `param color`.
@@ -349,6 +353,23 @@ impl Compiled {
 /// `face` (0 side, 1 top, 2 bottom), `aspect` (width/height of the textured face) and `color`
 /// (colour, default white: the `color=` of the script's `mat()`, per instance with a list).
 pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
+
+/// Mesh inputs, read per texel when the bake lays the texture out over the mesh surface:
+/// (name, offset in the sample's mesh values, width). `wpos` world position (script frame,
+/// metres), `n` surface normal, `fid` / `iid` random 0..1 per facet / per instance, `edge`
+/// distance (m) to the nearest sharp edge of the facet, `curv` that edge's bend (1 = 90°
+/// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours).
+pub const MESH: [(&str, u8, u8); 7] = [
+    ("wpos", 0, 3),
+    ("n", 3, 3),
+    ("fid", 6, 1),
+    ("iid", 7, 1),
+    ("edge", 8, 1),
+    ("curv", 9, 1),
+    ("fpos", 10, 3),
+];
+/// Mesh values per sample (see [`MESH`]).
+pub const MESH_W: usize = 13;
 
 #[derive(Clone)]
 struct Var {
@@ -428,6 +449,8 @@ struct Cx {
     env: [f32; 2],
     color: [f32; 3],
     used: [bool; 3],
+    /// A mesh input is read.
+    mesh: bool,
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -841,6 +864,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         env,
         color,
         used: [false; 3],
+        mesh: false,
     };
     for d in &p.defs {
         if reserved(&d.name) {
@@ -1010,6 +1034,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         aa: p.aa,
         bump: p.bump,
         uses_face: cx.used[0],
+        uses_mesh: cx.mesh,
         uses_aspect: cx.used[1],
         uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
         has_text: cx.has_text,
@@ -1025,6 +1050,7 @@ fn pure_const(n: &N) -> bool {
         N::Slot(_)
         | N::Uv
         | N::Pos(_)
+        | N::Mesh(..)
         | N::Noise(..)
         | N::Brick(..)
         | N::Warp(..)

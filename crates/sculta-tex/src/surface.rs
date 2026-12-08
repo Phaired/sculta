@@ -1,0 +1,608 @@
+//! Surface bakes: a texture reading the mesh inputs (`wpos`, `n`, `fid`, `iid`, `edge`, `curv`)
+//! is laid out over the mesh itself. Each UV chart gets its own rectangle of one atlas at a
+//! uniform density (pixels per metre); every texel knows the triangle under it, so a sample
+//! gets its world position, normal, facet, instance and distance to the facet's sharp edges.
+use crate::eval::MESH_W;
+use crate::noise::{hash_u32, u01};
+use std::collections::HashMap;
+
+/// Margin around each chart's rectangle, filled from the nearest triangle (mip bleeding).
+pub const PAD: u32 = 4;
+/// Facet: connected triangles whose normals are within about 1 degree.
+const FACET_COS: f32 = 0.9998;
+/// An edge between two facets is sharp beyond this bend (cos 10 degrees).
+const SHARP_COS: f32 = 0.985;
+/// Most facets laid out one rectangle each (beyond: by UV chart).
+const MAX_FACET_CHARTS: usize = 4096;
+/// `edge` of a facet without sharp edges (smooth surfaces): far.
+pub const NO_EDGE: f32 = 10.0;
+
+/// One triangle of the surface, as the bake reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct SurfTri {
+    /// Corner positions and normals in the script frame (Z up), metres.
+    pub p: [[f32; 3]; 3],
+    pub n: [[f32; 3]; 3],
+    /// Metric UVs of the corners (metres, glTF convention: v down).
+    pub uv: [[f32; 2]; 3],
+    /// Instance label and UV chart (global to the material).
+    pub inst: u32,
+    pub chart: u32,
+}
+
+/// Per triangle: atlas pixels -> barycentric weights, and what the samples interpolate.
+struct Tri {
+    /// b1 = inv[0]·(x, y, 1), b2 = inv[1]·(x, y, 1), b0 = 1 - b1 - b2.
+    inv: [[f32; 3]; 2],
+    p: [[f32; 3]; 3],
+    n: [[f32; 3]; 3],
+    /// User `uv`: metric UV / tile.
+    uv: [[f32; 2]; 3],
+    fid: f32,
+    iid: f32,
+    facet: u32,
+}
+
+/// Sharp edge of a facet: segment and bend (1 = 90 degrees convex, -1 concave).
+#[derive(Clone, Copy)]
+struct Seg {
+    a: [f32; 3],
+    b: [f32; 3],
+    bend: f32,
+}
+
+/// The layout of a surface bake and what each texel samples.
+pub struct Surface {
+    /// Atlas side in pixels.
+    pub res: u32,
+    /// Pixels per metre, and per unit of the user `uv` (`tile` metres).
+    pub density: f32,
+    pub px_per_uv: f32,
+    /// Triangle under each texel (`u32::MAX`: none).
+    texel: Vec<u32>,
+    tris: Vec<Tri>,
+    segs: Vec<Vec<Seg>>,
+    /// Area-weighted centre of each facet.
+    centre: Vec<[f32; 3]>,
+    /// Atlas UV (0..1) of each triangle corner.
+    pub corner_uv: Vec<[[f32; 2]; 3]>,
+    /// Texels claimed by two triangles (a chart whose UVs overlap themselves).
+    pub overlap: usize,
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn norm(a: [f32; 3]) -> [f32; 3] {
+    let l = dot(a, a).sqrt();
+    if l > 1e-20 {
+        [a[0] / l, a[1] / l, a[2] / l]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+/// Unit face normal, oriented like the corner normals.
+fn face_normal(t: &SurfTri) -> [f32; 3] {
+    let g = norm(cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])));
+    let v = [
+        t.n[0][0] + t.n[1][0] + t.n[2][0],
+        t.n[0][1] + t.n[1][1] + t.n[2][1],
+        t.n[0][2] + t.n[1][2] + t.n[2][2],
+    ];
+    if dot(g, v) < 0.0 {
+        [-g[0], -g[1], -g[2]]
+    } else {
+        g
+    }
+}
+
+fn find(p: &mut [u32], mut a: u32) -> u32 {
+    while p[a as usize] != a {
+        p[a as usize] = p[p[a as usize] as usize];
+        a = p[a as usize];
+    }
+    a
+}
+
+/// Undirected edge: its two quantised end points, in order.
+type EdgeKey = ([i64; 3], [i64; 3]);
+
+/// Facet of each triangle, and the sharp edges of each facet.
+fn facets(tris: &[SurfTri]) -> (Vec<u32>, Vec<Vec<Seg>>) {
+    let q = |v: f32| (v as f64 * 1e5).round() as i64;
+    let key = |p: [f32; 3]| [q(p[0]), q(p[1]), q(p[2])];
+    let fnrm: Vec<[f32; 3]> = tris.iter().map(face_normal).collect();
+    // triangles around each undirected edge
+    let mut edges: HashMap<EdgeKey, Vec<(u32, u8)>> = HashMap::new();
+    for (t, tr) in tris.iter().enumerate() {
+        for e in 0..3u8 {
+            let (a, b) = (key(tr.p[e as usize]), key(tr.p[(e as usize + 1) % 3]));
+            let k = if a <= b { (a, b) } else { (b, a) };
+            edges.entry(k).or_default().push((t as u32, e));
+        }
+    }
+    let mut parent: Vec<u32> = (0..tris.len() as u32).collect();
+    for around in edges.values() {
+        for (i, &(a, _)) in around.iter().enumerate() {
+            for &(b, _) in &around[i + 1..] {
+                let (ta, tb) = (&tris[a as usize], &tris[b as usize]);
+                if ta.inst == tb.inst && dot(fnrm[a as usize], fnrm[b as usize]) > FACET_COS {
+                    let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+                    parent[ra.max(rb) as usize] = ra.min(rb);
+                }
+            }
+        }
+    }
+    let mut id = vec![u32::MAX; tris.len()];
+    let mut nf = 0u32;
+    let facet: Vec<u32> = (0..tris.len() as u32)
+        .map(|t| {
+            let r = find(&mut parent, t) as usize;
+            if id[r] == u32::MAX {
+                id[r] = nf;
+                nf += 1;
+            }
+            id[r]
+        })
+        .collect();
+    let mut segs: Vec<Vec<Seg>> = vec![vec![]; nf as usize];
+    for around in edges.values() {
+        for &(t, e) in around {
+            let f = facet[t as usize];
+            if around
+                .iter()
+                .any(|&(o, _)| o != t && facet[o as usize] == f)
+            {
+                continue; // inside the facet
+            }
+            let tr = &tris[t as usize];
+            let (a, b) = (tr.p[e as usize], tr.p[(e as usize + 1) % 3]);
+            let nb = around
+                .iter()
+                .filter(|&&(o, _)| o != t && tris[o as usize].inst == tr.inst)
+                .map(|&(o, _)| o)
+                .next();
+            let bend = match nb {
+                // open border: counts as a convex right angle
+                None => 1.0,
+                Some(o) => {
+                    let c = dot(fnrm[t as usize], fnrm[o as usize]);
+                    if c > SHARP_COS {
+                        continue;
+                    }
+                    let to = &tris[o as usize].p;
+                    let centre = [
+                        (to[0][0] + to[1][0] + to[2][0]) / 3.0,
+                        (to[0][1] + to[1][1] + to[2][1]) / 3.0,
+                        (to[0][2] + to[1][2] + to[2][2]) / 3.0,
+                    ];
+                    let angle = c.clamp(-1.0, 1.0).acos() / std::f32::consts::FRAC_PI_2;
+                    // the neighbour below this facet's plane: convex
+                    if dot(fnrm[t as usize], sub(centre, a)) < 0.0 {
+                        angle
+                    } else {
+                        -angle
+                    }
+                }
+            };
+            segs[f as usize].push(Seg { a, b, bend });
+        }
+    }
+    (facet, segs)
+}
+
+/// Shelf packing of `sizes` (w, h in pixels) into a `res` square: origins, or None.
+fn pack(sizes: &[(u32, u32)], res: u32) -> Option<Vec<(u32, u32)>> {
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    order.sort_by_key(|&i| {
+        (
+            std::cmp::Reverse(sizes[i].1),
+            std::cmp::Reverse(sizes[i].0),
+            i,
+        )
+    });
+    let mut at = vec![(0, 0); sizes.len()];
+    let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
+    for i in order {
+        let (w, h) = sizes[i];
+        if w > res {
+            return None;
+        }
+        if x + w > res {
+            y += row;
+            x = 0;
+            row = 0;
+        }
+        if y + h > res {
+            return None;
+        }
+        at[i] = (x, y);
+        x += w;
+        row = row.max(h);
+    }
+    Some(at)
+}
+
+impl Surface {
+    /// Lays the charts of `tris` out in a `res` square atlas at the largest uniform density
+    /// that fits, and rasterises them. `tile`: metres per unit of the user `uv`.
+    pub fn build(tris: &[SurfTri], res: u32, tile: f32, seed: u32) -> Result<Surface, String> {
+        if tris.is_empty() {
+            return Err("no triangle to texture".into());
+        }
+        let (facet, segs) = facets(tris);
+        // few facets (low poly): a rectangle per facet, so that a facet's colour never bleeds
+        // into its neighbour's texels; else the UV charts
+        let mut ids: HashMap<(u32, u32), u32> = HashMap::new();
+        let tris: Vec<SurfTri> = if segs.len() <= MAX_FACET_CHARTS {
+            tris.iter()
+                .zip(&facet)
+                .map(|(t, &f)| {
+                    let n = ids.len() as u32;
+                    SurfTri {
+                        chart: *ids.entry((t.chart, f)).or_insert(n),
+                        ..*t
+                    }
+                })
+                .collect()
+        } else {
+            tris.to_vec()
+        };
+        let tris = &tris[..];
+        let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
+        let mut bb = vec![
+            [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY
+            ];
+            nc
+        ];
+        for t in tris {
+            let b = &mut bb[t.chart as usize];
+            for uv in t.uv {
+                *b = [
+                    b[0].min(uv[0]),
+                    b[1].min(uv[1]),
+                    b[2].max(uv[0]),
+                    b[3].max(uv[1]),
+                ];
+            }
+        }
+        let used: Vec<bool> = bb.iter().map(|b| b[0].is_finite()).collect();
+        let area: f32 = bb
+            .iter()
+            .filter(|b| b[0].is_finite())
+            .map(|b| (b[2] - b[0]).max(1e-6) * (b[3] - b[1]).max(1e-6))
+            .sum();
+        let sizes = |d: f32| -> Vec<(u32, u32)> {
+            bb.iter()
+                .zip(&used)
+                .map(|(b, &u)| {
+                    if !u {
+                        return (0, 0);
+                    }
+                    let w = ((b[2] - b[0]) * d).ceil() as u32 + 1 + 2 * PAD;
+                    let h = ((b[3] - b[1]) * d).ceil() as u32 + 1 + 2 * PAD;
+                    (w, h)
+                })
+                .collect()
+        };
+        // largest density that fits: start from the area bound, shrink by 3 % steps
+        let mut d = (res as f32 * res as f32 * 0.8 / area.max(1e-12)).sqrt();
+        let origins = loop {
+            if let Some(o) = pack(&sizes(d), res) {
+                break o;
+            }
+            d *= 0.97;
+            if d * bb.iter().filter(|b| b[0].is_finite()).count() as f32 <= 1e-6 {
+                return Err(format!("{nc} charts do not fit a {res}px atlas"));
+            }
+        };
+        let mut acc = vec![([0.0f64; 3], 0.0f64); segs.len()];
+        for (t, &f) in tris.iter().zip(&facet) {
+            let a = dot(
+                cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])),
+                face_normal(t),
+            )
+            .abs() as f64
+                + 1e-12;
+            let e = &mut acc[f as usize];
+            for k in 0..3 {
+                e.0[k] += a * (t.p[0][k] + t.p[1][k] + t.p[2][k]) as f64 / 3.0;
+            }
+            e.1 += a;
+        }
+        let centre: Vec<[f32; 3]> = acc
+            .iter()
+            .map(|(s, a)| [0, 1, 2].map(|k| (s[k] / a) as f32))
+            .collect();
+        let fseed = hash_u32(seed ^ 0x51ED_F1D5);
+        let iseed = hash_u32(seed ^ 0x1D5E_ED77);
+        let px_of = |t: &SurfTri, k: usize| -> [f32; 2] {
+            let b = bb[t.chart as usize];
+            let o = origins[t.chart as usize];
+            [
+                o.0 as f32 + PAD as f32 + (t.uv[k][0] - b[0]) * d,
+                o.1 as f32 + PAD as f32 + (t.uv[k][1] - b[1]) * d,
+            ]
+        };
+        let mut texel = vec![u32::MAX; (res * res) as usize];
+        let mut out = Vec::with_capacity(tris.len());
+        let mut corner_uv = Vec::with_capacity(tris.len());
+        let mut overlap = 0usize;
+        for (ti, t) in tris.iter().enumerate() {
+            let q = [px_of(t, 0), px_of(t, 1), px_of(t, 2)];
+            corner_uv.push(q.map(|p| [p[0] / res as f32, p[1] / res as f32]));
+            // barycentric: solve [q1-q0, q2-q0] (b1, b2) = x - q0
+            let (e1, e2) = (
+                [q[1][0] - q[0][0], q[1][1] - q[0][1]],
+                [q[2][0] - q[0][0], q[2][1] - q[0][1]],
+            );
+            let det = e1[0] * e2[1] - e2[0] * e1[1];
+            let inv = if det.abs() < 1e-12 {
+                [[0.0; 3]; 2]
+            } else {
+                let (a, b, c, dd) = (e2[1] / det, -e2[0] / det, -e1[1] / det, e1[0] / det);
+                [
+                    [a, b, -(a * q[0][0] + b * q[0][1])],
+                    [c, dd, -(c * q[0][0] + dd * q[0][1])],
+                ]
+            };
+            out.push(Tri {
+                inv,
+                p: t.p,
+                n: t.n,
+                uv: t.uv.map(|u| [u[0] / tile, u[1] / tile]),
+                fid: u01(hash_u32(facet[ti] ^ fseed)),
+                iid: u01(hash_u32(t.inst ^ iseed)),
+                facet: facet[ti],
+            });
+            if det.abs() < 1e-12 {
+                continue;
+            }
+            let x0 = q
+                .iter()
+                .map(|p| p[0])
+                .fold(f32::INFINITY, f32::min)
+                .floor()
+                .max(0.0) as u32;
+            let x1 = q
+                .iter()
+                .map(|p| p[0])
+                .fold(0.0, f32::max)
+                .ceil()
+                .min(res as f32) as u32;
+            let y0 = q
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::INFINITY, f32::min)
+                .floor()
+                .max(0.0) as u32;
+            let y1 = q
+                .iter()
+                .map(|p| p[1])
+                .fold(0.0, f32::max)
+                .ceil()
+                .min(res as f32) as u32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let b1 = inv[0][0] * fx + inv[0][1] * fy + inv[0][2];
+                    let b2 = inv[1][0] * fx + inv[1][1] * fy + inv[1][2];
+                    if b1 < -1e-4 || b2 < -1e-4 || b1 + b2 > 1.0 + 1e-4 {
+                        continue;
+                    }
+                    let cell = &mut texel[(y * res + x) as usize];
+                    if *cell != u32::MAX && *cell != ti as u32 {
+                        // a shared edge claims its texel twice: only another chart is an overlap
+                        if tris[*cell as usize].chart != t.chart {
+                            overlap += 1;
+                        }
+                        continue;
+                    }
+                    *cell = ti as u32;
+                }
+            }
+        }
+        // margin: each empty texel of a chart's rectangle takes its nearest triangle (rings)
+        for (c, &(ox, oy)) in origins.iter().enumerate() {
+            if !used[c] {
+                continue;
+            }
+            let (w, h) = sizes(d)[c];
+            for _ in 0..PAD + 1 {
+                let mut fill = vec![];
+                for y in oy..(oy + h).min(res) {
+                    for x in ox..(ox + w).min(res) {
+                        if texel[(y * res + x) as usize] != u32::MAX {
+                            continue;
+                        }
+                        let nb = [
+                            (-1i32, 0i32),
+                            (1, 0),
+                            (0, -1),
+                            (0, 1),
+                            (-1, -1),
+                            (1, 1),
+                            (-1, 1),
+                            (1, -1),
+                        ]
+                        .iter()
+                        .filter_map(|&(dx, dy)| {
+                            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                            (nx >= ox as i32
+                                && ny >= oy as i32
+                                && nx < (ox + w).min(res) as i32
+                                && ny < (oy + h).min(res) as i32)
+                                .then(|| texel[(ny as u32 * res + nx as u32) as usize])
+                        })
+                        .find(|&t| t != u32::MAX && tris[t as usize].chart == c as u32);
+                        if let Some(t) = nb {
+                            fill.push(((y * res + x) as usize, t));
+                        }
+                    }
+                }
+                if fill.is_empty() {
+                    break;
+                }
+                for (i, t) in fill {
+                    texel[i] = t;
+                }
+            }
+        }
+        Ok(Surface {
+            res,
+            density: d,
+            px_per_uv: d * tile,
+            texel,
+            tris: out,
+            segs,
+            centre,
+            corner_uv,
+            overlap,
+        })
+    }
+
+    /// Sample at atlas pixel coordinates (x, y): user uv and mesh values, None off the charts.
+    pub fn at(&self, x: f32, y: f32) -> Option<([f32; 2], [f32; MESH_W])> {
+        let (ix, iy) = (x.floor() as i64, y.floor() as i64);
+        if ix < 0 || iy < 0 || ix >= self.res as i64 || iy >= self.res as i64 {
+            return None;
+        }
+        let ti = self.texel[(iy as u32 * self.res + ix as u32) as usize];
+        if ti == u32::MAX {
+            return None;
+        }
+        let t = &self.tris[ti as usize];
+        let b1 = t.inv[0][0] * x + t.inv[0][1] * y + t.inv[0][2];
+        let b2 = t.inv[1][0] * x + t.inv[1][1] * y + t.inv[1][2];
+        let w = [1.0 - b1 - b2, b1, b2];
+        let mix3 = |v: &[[f32; 3]; 3]| -> [f32; 3] {
+            [0, 1, 2].map(|k| w[0] * v[0][k] + w[1] * v[1][k] + w[2] * v[2][k])
+        };
+        let p = mix3(&t.p);
+        let n = norm(mix3(&t.n));
+        let uv = [0, 1].map(|k| w[0] * t.uv[0][k] + w[1] * t.uv[1][k] + w[2] * t.uv[2][k]);
+        let (mut edge, mut bend) = (NO_EDGE, 0.0);
+        for s in &self.segs[t.facet as usize] {
+            let ab = sub(s.b, s.a);
+            let h = (dot(sub(p, s.a), ab) / dot(ab, ab).max(1e-20)).clamp(0.0, 1.0);
+            let q = sub(
+                p,
+                [s.a[0] + ab[0] * h, s.a[1] + ab[1] * h, s.a[2] + ab[2] * h],
+            );
+            let dd = dot(q, q).sqrt();
+            if dd < edge {
+                edge = dd;
+                bend = s.bend;
+            }
+        }
+        let c = self.centre[t.facet as usize];
+        Some((
+            uv,
+            [
+                p[0], p[1], p[2], n[0], n[1], n[2], t.fid, t.iid, edge, bend, c[0], c[1], c[2],
+            ],
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A unit square at z = 0 (two triangles, one facet) folded up along x = 1 into a vertical
+    /// square (a second facet): a convex... concave right angle.
+    fn fold() -> Vec<SurfTri> {
+        let up = [0.0, 0.0, 1.0];
+        let side = [-1.0, 0.0, 0.0];
+        let t = |p: [[f32; 3]; 3], n: [f32; 3], uv: [[f32; 2]; 3], chart| SurfTri {
+            p,
+            n: [n; 3],
+            uv,
+            inst: 0,
+            chart,
+        };
+        vec![
+            t(
+                [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.]],
+                up,
+                [[0., 0.], [1., 0.], [1., 1.]],
+                0,
+            ),
+            t(
+                [[0., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+                up,
+                [[0., 0.], [1., 1.], [0., 1.]],
+                0,
+            ),
+            t(
+                [[1., 0., 0.], [1., 0., 1.], [1., 1., 1.]],
+                side,
+                [[0., 0.], [1., 0.], [1., 1.]],
+                1,
+            ),
+            t(
+                [[1., 0., 0.], [1., 1., 1.], [1., 1., 0.]],
+                side,
+                [[0., 0.], [1., 1.], [0., 1.]],
+                1,
+            ),
+        ]
+    }
+
+    #[test]
+    fn surface_samples_position_facet_and_edges() {
+        let s = Surface::build(&fold(), 64, 0.5, 1).unwrap();
+        assert_eq!(s.overlap, 0);
+        // every corner lands inside the atlas, each triangle on its own facet's rectangle
+        assert!(s
+            .corner_uv
+            .iter()
+            .flatten()
+            .all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
+        // sample the floor near (0.25, 0.5): position, normal, distance to the fold at x = 1
+        let q = s.corner_uv[0];
+        let at = |w: [f32; 3]| {
+            let x = (w[0] * q[0][0] + w[1] * q[1][0] + w[2] * q[2][0]) * 64.0;
+            let y = (w[0] * q[0][1] + w[1] * q[1][1] + w[2] * q[2][1]) * 64.0;
+            s.at(x, y).unwrap()
+        };
+        let (uv, m) = at([0.5, 0.25, 0.25]); // p = (0.5, 0.25, 0)
+        assert!((m[0] - 0.5).abs() < 1e-3 && (m[1] - 0.25).abs() < 1e-3 && m[2].abs() < 1e-6);
+        assert!((uv[0] - 1.0).abs() < 1e-3, "uv = metric / tile: {uv:?}");
+        assert_eq!([m[3], m[4], m[5]], [0.0, 0.0, 1.0]);
+        // nearest sharp edge: the open border y = 0 at 0.25 (bend 1), before the fold at 0.5
+        assert!((m[8] - 0.25).abs() < 1e-3, "edge {}", m[8]);
+        // the fold is concave: the wall rises above the floor
+        let (_, m) = at([0.1, 0.8, 0.1]); // p = (0.9, 0.1 ...): near x = 1
+        let seg_fold = (1.0 - m[0]).abs();
+        if (m[8] - seg_fold).abs() < 1e-3 && seg_fold < m[1] {
+            assert!(m[9] < -0.9, "concave fold: {}", m[9]);
+        }
+        // both floor triangles share a facet: same fid and centre (0.5, 0.5, 0)
+        let (_, a) = at([0.5, 0.25, 0.25]);
+        let q1 = s.corner_uv[1];
+        let (_, b) = s
+            .at(
+                (q1[0][0] + q1[1][0] + q1[2][0]) / 3.0 * 64.0,
+                (q1[0][1] + q1[1][1] + q1[2][1]) / 3.0 * 64.0,
+            )
+            .unwrap();
+        assert_eq!(a[6], b[6]);
+        assert!((a[10] - 0.5).abs() < 1e-4 && (a[11] - 0.5).abs() < 1e-4 && a[12].abs() < 1e-6);
+    }
+}

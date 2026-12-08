@@ -2,7 +2,8 @@
 use super::{
     brick, builtins, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1,
     sc_row, suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty,
-    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, N, NK, R, SHAPES, V, Z,
+    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, MESH, MESH_W, N, NK, R,
+    SHAPES, V, Z,
 };
 
 impl Cx {
@@ -38,6 +39,7 @@ impl Cx {
                 blurs: &[],
                 res: 1,
                 tile: false,
+                mesh: &[0.0; MESH_W],
                 ink: &Cell::new(f32::INFINITY),
                 taint: &[],
                 lazy: None,
@@ -104,6 +106,22 @@ impl Cx {
                     None if self.strs.contains_key(n) => self.e(format!(
                         "'{n}' is a string: it is only valid in text({n}, ...)"
                     )),
+                    None if MESH.iter().any(|m| m.0 == n) => {
+                        let &(_, off, w) = MESH.iter().find(|m| m.0 == n).unwrap();
+                        if self.tile {
+                            return self.e(format!(
+                                "'{n}' is a mesh input: a `tile` texture cannot read it (remove `tile`)"
+                            ));
+                        }
+                        if !self.blurs.is_empty() {
+                            return self.e(format!(
+                                "'{n}' is a mesh input: it cannot be combined with blur() or grad()"
+                            ));
+                        }
+                        self.mesh = true;
+                        let ty = if w == 3 { Ty::V3 } else { Ty::F };
+                        Ok((N::Mesh(off, w), ty, LZ))
+                    }
                     None if n == "color" => {
                         self.used[2] = true;
                         let c = self.color;
@@ -759,6 +777,9 @@ impl Cx {
                 let pr = self.params(name, pos, 1, named, &[("r", 0.01)])?;
                 let (a, t, _) = self.num(&pos[0], name)?;
                 let w = t.w();
+                if self.mesh {
+                    return self.e("blur() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
                 if self.blurs.len() >= MAX_PASSES {
                     return self.e(format!(
                         "too many blur/grad passes ({MAX_PASSES} max per texture)"

@@ -118,6 +118,9 @@ impl Cx {
                 ));
             }
             // like blur: a pass renders the value over the whole image, then its gradient
+            if self.mesh {
+                return self.e("grad() cannot be combined with the mesh inputs (wpos, n, ...)");
+            }
             if self.blurs.len() >= MAX_PASSES {
                 return self.e(format!(
                     "too many blur/grad passes ({MAX_PASSES} max per texture)"
