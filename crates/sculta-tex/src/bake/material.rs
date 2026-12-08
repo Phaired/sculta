@@ -6,7 +6,7 @@ use super::{
     pot_size, q8, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
     BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
     PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
-    NORMAL_PNG_BUDGET, REPEAT,
+    NORMAL_PNG_BUDGET, REPEAT, TEXT_PX_MIN,
 };
 use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
@@ -433,7 +433,9 @@ pub(super) fn bake_material(
             let mut want = auto_size(size, text, extent, auto_limit);
             // legible text may raise this atlas above `max_image` (never above MAX_IMAGE)
             let need = (cols * want).next_power_of_two().min(MAX_IMAGE);
-            if text.is_some() && want > size && need > max_image {
+            // ... only when its text would stay under TEXT_PX_MIN within the cap
+            let capped = (max_image / cols.max(1)) as f32;
+            if text.is_some_and(|f| f * capped < TEXT_PX_MIN) && want > size && need > max_image {
                 warn.push(format!(
                     "'{name}': atlas raised to {need}px (> {max_image}) to keep its text legible"
                 ));
