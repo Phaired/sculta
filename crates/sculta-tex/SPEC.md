@@ -1,5 +1,5 @@
 # .ftex: procedural textures
-One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map from `height` (glTF). Each seed = a variant.
+One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Each seed = a variant.
 
 ## Syntax
 - One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile` = seamless, `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (relief).
@@ -18,8 +18,8 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 
 Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()` per pixel, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
-Patterns → fields (`.name`):
-- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.cell` (centre), `.vtx` (to a corner).
+Patterns → fields (`.center` a position in p units, `.cell` an index; same `seed=` → same layout):
+- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.center` (= `.cell`), `.vtx` (to a corner).
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask`, `.id`, `.edge` (to joint), `.local` (0..1), `.cell` (col, row).
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))` → `.i` `.j` (-1 outside), `.id`, `.inside`, `.local`, `.center`, `.cell` (size), `.line`.
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron strands panels dist dither`, vec3 noise, matcap, layers `coat sheen subsurface`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron strands panels dist dither`, vec3 noise, matcap, layers `coat sheen subsurface`…: `tex-mesh` (`--spec mesh`).

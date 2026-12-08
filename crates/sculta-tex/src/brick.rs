@@ -147,6 +147,8 @@ pub const BRICKS: &[Brick] = &[
             ("edge", 2, 1),
             ("id", 3, 1),
             ("cell", 4, 2),
+            // the same centre under the name every pattern uses for a position
+            ("center", 4, 2),
             ("vtx", 6, 1),
         ],
         vec2: false,
@@ -296,12 +298,15 @@ pub const BRICKS: &[Brick] = &[
         fields: &[("t", 0, 1)],
         vec2: false,
         reserved: false,
-        periodic: false,
+        // with `tile` a linear coordinate is fitted to whole periods and the offset repeats
+        periodic: true,
         seeded: true,
         dist: &[],
         prep: None,
         fold: None,
-        eval: |a, k, o| o[0] = noise::irregular(a.x, k[0], a.seed),
+        eval: |a, k, o| {
+            o[0] = noise::irregular_p(a.x, k[0], a.seed, a.c.per[0]) / a.c.sc[0];
+        },
     },
     Brick {
         name: "scatter",

@@ -1850,3 +1850,31 @@ fn vtx_corners_shared_flow_and_cell_lookups_tile() {
     let b = dir("size 64 tile\nbase = rgb(strands(pos*8, flow=1, freq=2, field=3).mask)");
     assert!(a != b, "another field bends another way");
 }
+
+#[test]
+fn irregular_warp_and_shared_seeds_tile() {
+    // irregular bands repeat with the tile
+    let r = seam_ratio("size 64 tile\nbase = rgb(stripes(irregular(pos.x*6, amount=1)))");
+    assert!(r < 2.5, "irregular seam {r}");
+    // warp(uv) keeps the coordinate's frequency: no warning
+    let c = build("size 64 tile\nbase = rgb(fbm(warp(uv, amount=0.2)*4))", 1).unwrap();
+    assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    let r = seam_ratio("size 64 tile\nbase = rgb(fbm(warp(uv, amount=0.2)*4))");
+    assert!(r < 2.5, "warp seam {r}");
+    // the same seed= gives the same cells; .center is .cell
+    let same = gray(
+        "size 64 tile\nbase = rgb(abs(voronoi(pos*5, seed=3).id - voronoi(pos*5, seed=3).id))",
+        64,
+    );
+    assert!(same.base.iter().all(|p| p[0] == 0.0));
+    let diff = gray(
+        "size 64 tile\nbase = rgb(abs(voronoi(pos*5).id - voronoi(pos*5).id))",
+        64,
+    );
+    assert!(diff.base.iter().any(|p| p[0] > 0.0));
+    let c = gray(
+        "size 64 tile\nv = voronoi(pos*5)\nbase = rgb(length(v.center - v.cell))",
+        64,
+    );
+    assert!(c.base.iter().all(|p| p[0] == 0.0));
+}

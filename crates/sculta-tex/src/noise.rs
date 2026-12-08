@@ -37,11 +37,28 @@ pub fn u01(h: u32) -> f32 {
 /// by slow trends plus step-to-step variation, so that unit steps of the result are 0.5x..2x
 /// wide at `irr = 1`. A function of `t` alone: every step keeps its width wherever it is read.
 pub fn irregular(t: f32, irr: f32, seed: u32) -> f32 {
+    irregular_p(t, irr, seed, 0)
+}
+
+/// [`irregular`] that repeats every `per` units of t (0: never): the offset is periodic, so
+/// whole bands stay whole across a tile seam.
+pub fn irregular_p(t: f32, irr: f32, seed: u32, per: i32) -> f32 {
     if irr <= 0.0 {
         return t;
     }
-    let trend = fbm(t * 0.11, 0.37, [0, 0], seed ^ 5, 3, 0.55, 2.3) - 0.5;
-    let step = value(t * 0.9, 0.61, [0, 0], seed ^ 3) - 0.5;
+    // frequency f rounded to whole periods over `per`
+    let fit = |f: f32| {
+        if per > 0 {
+            let n = ((per as f32 * f).round() as i32).max(1);
+            (n as f32 / per as f32, [n, 0])
+        } else {
+            (f, [0, 0])
+        }
+    };
+    let (f1, p1) = fit(0.11);
+    let (f2, p2) = fit(0.9);
+    let trend = fbm(t * f1, 0.37, p1, seed ^ 5, 3, 0.55, 2.3) - 0.5;
+    let step = value(t * f2, 0.61, p2, seed ^ 3) - 0.5;
     t + irr * (3.0 * trend + 0.9 * step)
 }
 

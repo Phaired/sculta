@@ -11,11 +11,14 @@ impl Cx {
         err(self.line, m)
     }
 
+    /// Seed of a call: its own per call site, or, with `seed=k` (k ≠ 0), the same for every
+    /// call that passes k, so `voronoi(p, seed=1)` and `voronoi(q, seed=1)` share their cells.
     pub(super) fn next_seed(&mut self, user: u32) -> u32 {
         self.site += 1;
-        noise::hash_u32(
-            self.seed ^ self.site.wrapping_mul(0x85eb_ca6b) ^ user.wrapping_mul(0xc2b2_ae35),
-        )
+        if user != 0 {
+            return noise::hash_u32(self.seed ^ user.wrapping_mul(0xc2b2_ae35) ^ 0x5EED);
+        }
+        noise::hash_u32(self.seed ^ self.site.wrapping_mul(0x85eb_ca6b))
     }
 
     pub(super) fn num(&mut self, e: &Expr, what: &str) -> R {
@@ -794,14 +797,18 @@ impl Cx {
                 if t != Ty::V2 {
                     return self.e(format!("warp expects a vec2 coordinate, got {}", t.name()));
                 }
-                let c = self.coord(p, t, &l, name, Some(2))?;
+                // warp returns p moved by a noise: fitting only sets the noise's frequency
+                let c = self.coord(p, t, &l, name, Some(1))?;
                 let s = self.next_seed(pr[3] as u32);
-                // integer freq to stay periodic
-                let fq = if self.tile {
+                // integer freq to stay periodic; a noise lattice needs 2 cells per period
+                let mut fq = if self.tile {
                     pr[2].round().max(1.0)
                 } else {
                     pr[2]
                 };
+                if self.tile && c.per.iter().any(|&n| n > 0 && (n as f32 * fq) < 2.0) {
+                    fq *= 2.0;
+                }
                 Ok((
                     N::Warp(Box::new(c), pr[0], (pr[1] as u32).clamp(1, 8), fq, s),
                     Ty::V2,
