@@ -813,7 +813,8 @@ pub(super) fn bake_material(
     } else if rough_only {
         glb.set_pbr_factors(mi, 1.0, 0.0);
     }
-    if maps.alpha.is_some() {
+    // with fur shells the skin stays opaque: its alpha is the hair height of the layers
+    if maps.alpha.is_some() && c0.look.shells.is_none() {
         glb.set_alpha_blend(mi);
     }
     if c0.look.unlit {
@@ -828,6 +829,40 @@ pub(super) fn bake_material(
         }
     }
     let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
+    let mut fur = String::new();
+    if c0.comb.is_some() && c0.look.shells.is_none() {
+        warn.push(format!(
+            "comb of '{name}' ignored: it leans fur shells (header `shells N LEN`)"
+        ));
+    }
+    if let Some([n, um, pct]) = c0.look.shells {
+        let sh = crate::glb::Shells {
+            n,
+            len: um as f32 * 1e-6,
+            droop: pct as f32 / 100.0,
+        };
+        // `comb`: read at each vertex's uv (wrapped into the tile)
+        let comb = c0.comb.map(|slot| {
+            let c0 = &c0;
+            move |uvs: &[[f32; 2]]| -> Vec<[f32; 2]> {
+                let w: Vec<[f32; 2]> = uvs.iter().map(|u| u.map(|x| x.rem_euclid(1.0))).collect();
+                crate::sample(c0, slot, &w, 256)
+                    .into_iter()
+                    .map(|v| {
+                        [v[0], v[1]].map(|x| {
+                            if x.is_finite() {
+                                x.clamp(-2.0, 2.0)
+                            } else {
+                                0.0
+                            }
+                        })
+                    })
+                    .collect()
+            }
+        });
+        let k = glb.add_shells(mi, sh, world, comb.as_ref().map(|f| f as crate::glb::Comb))?;
+        fur = format!(", {n} fur shells ({k} draws)");
+    }
     *image_bytes += xb;
     warn.extend(xw);
     let text = text_px
@@ -835,7 +870,7 @@ pub(super) fn bake_material(
         .unwrap_or_default();
     Ok((
         format!(
-            "{name}: {info}{text}{}{relief}, verts {nv0}->{nv1}, {} KB",
+            "{name}: {info}{text}{}{relief}{fur}, verts {nv0}->{nv1}, {} KB",
             detail
                 .as_ref()
                 .map(|(_, ds, dt)| format!(", detail {ds}px = {dt} m"))

@@ -1974,3 +1974,70 @@ fn bake_same_material_with_other_params_shares_one_atlas() {
     assert!(b[1] > 0.8 && b[0] < 0.2, "x=1 green: {b:?}");
     assert!(c[2] > 0.8 && c[0] < 0.2, "x=2 blue: {c:?}");
 }
+
+/// Positions of primitive `prim` of the first mesh.
+fn prim_positions(g: &Glb, prim: usize) -> Vec<[f32; 3]> {
+    let at = &g.json["meshes"][0]["primitives"][prim]["attributes"];
+    let (p, _) = g
+        .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
+        .unwrap();
+    p.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+}
+
+#[test]
+fn shells_close_over_sharp_edges_and_lean_with_comb() {
+    let fur = |comb: &str| {
+        let src = format!("size 64 tile\nshells 4 0.02\nbase = rgb(0.5)\nalpha = 1\n{comb}");
+        bake(&textured(make_box(0.2, 0.2, 0.2, 1), tex(&src))).0
+    };
+    let g = fur("");
+    let mats = g.json["materials"].as_array().unwrap();
+    assert_eq!(mats.len(), 5, "skin + 4 layers");
+    assert!(mats[0].get("alphaMode").is_none(), "the skin stays opaque");
+    let cut: Vec<f64> = mats[1..]
+        .iter()
+        .map(|m| {
+            assert_eq!(m["alphaMode"], "MASK");
+            m["alphaCutoff"].as_f64().unwrap()
+        })
+        .collect();
+    assert!(cut.windows(2).all(|w| w[0] < w[1]), "{cut:?}");
+    let img = &mats[0]["pbrMetallicRoughness"]["baseColorTexture"]["index"];
+    assert!(mats[1..]
+        .iter()
+        .all(|m| &m["pbrMetallicRoughness"]["baseColorTexture"]["index"] == img));
+    // top layer: the copies of a corner (one per face) stay together, 2 cm out diagonally
+    let top = prim_positions(&g, 4);
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+    let skin = prim_positions(&g, 0);
+    for (i, p) in skin.iter().enumerate() {
+        for (j, q) in skin.iter().enumerate() {
+            if near(*p, *q) {
+                assert!(
+                    near(top[i], top[j]),
+                    "split corner {:?} / {:?}",
+                    top[i],
+                    top[j]
+                );
+            }
+        }
+    }
+    let out = (0..3)
+        .map(|k| (top[0][k] - skin[0][k]).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    assert!((out - 0.02).abs() < 2e-3, "{out}");
+    // comb along u leans the tips sideways, within the faces' planes
+    let combed = prim_positions(&fur("comb = vec(1, 0)"), 4);
+    let shift: f32 = combed
+        .iter()
+        .zip(&top)
+        .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt())
+        .sum::<f32>()
+        / top.len() as f32;
+    assert!(shift > 0.005, "{shift}");
+    let e = crate::build("size 64 tile\nbase = rgb(0.5)\ncomb = 1", 1)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("vec2"), "{e}");
+}

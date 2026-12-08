@@ -14,7 +14,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod merge;
+mod shells;
 pub use merge::MergeReport;
+pub use shells::{Comb, Shells};
 
 /// Primitive geometry: (positions, normals if present, indices).
 pub type PrimGeom = (Vec<[f32; 3]>, Option<Vec<[f32; 3]>>, Vec<u32>);

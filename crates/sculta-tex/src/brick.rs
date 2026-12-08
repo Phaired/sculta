@@ -518,6 +518,8 @@ pub const BRICKS: &[Brick] = &[
             ("id", 2, 1),
             ("mask", 3, 1),
             ("root", 4, 2),
+            // the flow direction here (unit, p axes): `comb = s.dir` leans fur shells with it
+            ("dir", 6, 2),
         ],
         vec2: true,
         reserved: false,
@@ -825,13 +827,16 @@ fn strands(a: &At, k: &[f32], o: &mut [f32]) {
         }
     }
     let cov = (best[0] * 4.0).min(1.0);
-    o[..6].copy_from_slice(&[
+    let (dx, dy) = dir(a.x, a.y);
+    o[..8].copy_from_slice(&[
         best[0],
         best[1],
         best[2],
         cov,
         best[4] / a.c.sc[0],
         best[5] / a.c.sc[1],
+        dx,
+        dy,
     ]);
 }
 

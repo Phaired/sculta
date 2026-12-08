@@ -224,6 +224,8 @@ pub struct Look {
     pub nearest: bool,
     pub lossless: bool,
     pub unlit: bool,
+    /// Fur shells (prototype): layers, hair length in µm, droop in % of the length.
+    pub shells: Option<[u32; 3]>,
 }
 
 #[derive(Debug, Clone)]
@@ -785,7 +787,15 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
                 (Some(Tok::Id(k)), t)
                     if matches!(
                         k.as_str(),
-                        "size" | "aa" | "scale" | "bump" | "tile" | "filter" | "lossless" | "unlit"
+                        "size"
+                            | "aa"
+                            | "scale"
+                            | "bump"
+                            | "tile"
+                            | "filter"
+                            | "lossless"
+                            | "unlit"
+                            | "shells"
                     ) && t != Some(&Tok::Eq) =>
                 {
                     header(&mut p, k, &toks[1..], line)?;
@@ -955,6 +965,21 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
         },
         "lossless" => p.look.lossless = true,
         "unlit" => p.look.unlit = true,
+        // `shells N LEN [DROOP]`: N layers, hair LEN metres long, tips droop by DROOP × LEN
+        "shells" => {
+            let n = num(0)?.clamp(1.0, 64.0) as u32;
+            let len = num(1)?.clamp(0.0, 1.0);
+            let droop = if rest.len() > 2 {
+                num(2)?.clamp(0.0, 2.0)
+            } else {
+                0.0
+            };
+            p.look.shells = Some([
+                n,
+                (len * 1e6).round() as u32,
+                (droop * 100.0).round() as u32,
+            ]);
+        }
         _ => unreachable!(),
     }
     Ok(())

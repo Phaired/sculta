@@ -292,6 +292,9 @@ pub struct Compiled {
     pub emit: Option<(u16, Ty)>,
     /// Outputs of [`EXTRAS`] the source sets: (index in `EXTRAS`, slot, type).
     pub extras: Vec<(usize, u16, Ty)>,
+    /// `comb` output (vec2, uv axes): where fur shells lean, read per vertex (see
+    /// [`crate::sample`]); not an image.
+    pub comb: Option<u16>,
     pub size: u32,
     pub tile: bool,
     /// Axes that repeat (u, v), see [`crate::parse::Program::wrap`].
@@ -765,7 +768,7 @@ pub fn extra(name: &str) -> usize {
 }
 
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 16] = [
+pub const OUTPUTS: [&str; 17] = [
     "base",
     "rough",
     "metal",
@@ -782,6 +785,7 @@ pub const OUTPUTS: [&str; 16] = [
     "aniso_rot",
     "transmission",
     "subsurface",
+    "comb",
 ];
 
 /// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
@@ -1047,6 +1051,20 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         get("height", true)?,
         get("alpha", true)?,
     );
+    let comb = match cx.vars.get("comb") {
+        None => None,
+        Some(v) if v.ty != Ty::V2 => {
+            return err(
+                at("comb"),
+                format!(
+                    "output 'comb' must be a vec2 (where fur shells lean, e.g. comb = 0.5*strands(pos*40).dir), it is a {}{}",
+                    v.ty.name(),
+                    taken("comb")
+                ),
+            );
+        }
+        Some(v) => Some(v.slot),
+    };
     let mut extras = vec![];
     for (i, x) in EXTRAS.iter().enumerate() {
         let Some(v) = cx.vars.get(x.name) else {
@@ -1075,6 +1093,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .into_iter()
         .flatten()
         .chain(extras.iter().map(|e| e.1))
+        .chain(comb)
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
     let mut warnings = unread_outputs(&cx);
@@ -1095,6 +1114,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
     Ok(Compiled {
         warnings,
         extras,
+        comb,
         rough,
         metal,
         height,
