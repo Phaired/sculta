@@ -307,15 +307,20 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             continue;
         }
         if ch == '"' {
-            let st = i + 1;
-            i = st;
+            // `\"` and `\\` put a quote or a backslash in the string
+            i += 1;
+            let mut t = String::new();
             while i < c.len() && c[i] != '"' {
+                if c[i] == '\\' && matches!(c.get(i + 1), Some('"' | '\\')) {
+                    i += 1;
+                }
+                t.push(c[i]);
                 i += 1;
             }
             if i >= c.len() {
                 return err(line, "missing closing quote '\"'");
             }
-            out.push(Tok::Str(c[st..i].iter().collect()));
+            out.push(Tok::Str(t));
             i += 1;
             continue;
         }
@@ -964,10 +969,12 @@ fn split_code(raw: &str) -> Vec<String> {
     let mut cur = String::new();
     let mut in_str = false;
     let mut prev = ' '; // last non-blank character outside strings
+    let mut esc = false; // after a backslash in a string
     for &ch in &c {
         if in_str {
             cur.push(ch);
-            in_str = ch != '"';
+            in_str = esc || ch != '"';
+            esc = !esc && ch == '\\';
             continue;
         }
         match ch {

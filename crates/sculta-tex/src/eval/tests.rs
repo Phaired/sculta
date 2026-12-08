@@ -1878,3 +1878,15 @@ fn irregular_warp_and_shared_seeds_tile() {
     );
     assert!(c.base.iter().all(|p| p[0] == 0.0));
 }
+
+#[test]
+fn strings_escape_quotes_and_every_key_has_a_glyph() {
+    // `\"` and `\\` inside a string; `;` and `#` stay in it
+    let a = gray("size 64\nbase = rgb(text(\"a\\\"b;#\\\\\", size=0.3))", 64);
+    let b = gray("size 64\nbase = rgb(text(\"a?b??\", size=0.3))", 64);
+    assert!(
+        a.base != b.base,
+        "the quote and the backslash are drawn, not '?'"
+    );
+    assert!(build("size 16\nbase = rgb(text(\"[{|}]~^`@\", size=0.3))", 1).is_ok());
+}
