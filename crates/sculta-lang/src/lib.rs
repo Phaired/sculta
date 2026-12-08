@@ -161,14 +161,15 @@ pub const SPEC_PIPE: &str = r#"Sculta-Pipe (Z-up, watertight, default m; scalars
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if c] (a mesh list pipes as its union; add/cut/union([..])); math +-*/% sqrt sin cos atan2 abs pi; more math/loops/logic: topic lang; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
-revolve([(r,z),...],segs=32) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
-arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
+revolve([(r,z),...],segs=32) (open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
+arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
 Ops (| or op(m,...); add/cut take at=):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
+Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). First model: topic start.
+Topics (inspect): start(worked example) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -246,6 +247,18 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         // Served in full by `tex` builds (sculta-mcp, `sculta spec`), which hold the .ftex reference.
         "tex-more" => Ok("Sculta-Pipe // .ftex details (shapes, text, placement on parts): needs a build with feature `tex`."),
         "tex-mesh" => Ok("Sculta-Pipe // .ftex on the mesh (mesh inputs, low poly, look headers, layers, export settings): needs a build with feature `tex`."),
+        "start" | "example" => Ok(
+            "Sculta-Pipe // Worked example (table + bowl with handle), runs as is:\n\
+             oak.ftex:  size 512 tile ; param tint = #a8784a ; w = wood(pos*4, rings=24, pores=80) ; base = mix(tint, tint*0.6, 0.7*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.3*w.pore) ; rough = 0.55   (one statement per line)\n\
+             table.sculta:\n\
+             H = 0.45\n\
+             top = box(0.6, 0.4, 0.03, z0=H-0.03) | bevel(top_rim, 0.004) | mat(\"oak\", tex=\"oak.ftex\", tile=0.6, along=\"long\")\n\
+             legs = box(0.04, 0.04, H-0.03, z0=0, at=[(0.26,0.16,0), (-0.26,0.16,0), (0.26,-0.16,0), (-0.26,-0.16,0)]) | mat(\"oak\")\n\
+             bowl = revolve([(0.06,0), (0.09,0.07), (0.085,0.07), (0.055,0.006), (0,0.006), (0,0), (0.06,0)], segs=48) | move(0,0,H) | mat(\"glaze\", color=(0.9,0.9,0.86), roughness=0.2)\n\
+             handle = arc_tube(center=(0,0,0), rx=0.03, rz=0.03, start=-90, end=90, r=0.006) | move(0.085,0,H+0.035) | mat(\"glaze\")\n\
+             Run: `sculta tex oak.ftex --check` then `sculta eval --strict --scene --out table.glb --render v.png --view iso table.sculta` (one call: export + preview; WARN floating = a part rests on nothing).\n\
+             Pitfalls: prims are centred (use z0= to stand on a height); revolve wall = closed list (last point = first); `_name` = helper, not exported; texture colour params are `#rrggbb` without a [range]; wpos in .ftex is world metres."
+        ),
         "lang" => Ok(
             "Sculta-Pipe // Language (values, loops, logic):\n\
              - Loops: `[e for x in range(a, b, step) for (u, v) in pts if c]` — clauses nest left to right (later ones may use earlier variables); iterate `range(...)` or any list; `(a, b)` unpacks tuples; `if` filters. Limits: 512 items per clause, 8192 iterations per script, 16 clauses.\n\
@@ -257,7 +270,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Meshes from lists: `union([m1, m2])` / `add([...])` / `group([...])` (no base part), `m | add([...])`, `m | cut([...])`.\n\
              - Example: `ROUGE = [1, 3, 5]` then `rouge = union([box(1,1,1) | move(2 * i, 0, 0) for i in range(37) if i in ROUGE])`.",
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, lang)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: start, deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, lang)")),
     }
 }
 

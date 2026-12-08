@@ -43,7 +43,7 @@ fn print_help() {
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso | --camera FILE] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           sculta spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene|tex|tex-more|tex-mesh|lang] [--gbnf]"
+           sculta spec [--dialect pipe|compact] [--topic start|deform|curves|uv|remesh|scene|tex|tex-more|tex-mesh|lang] [--gbnf]"
     ));
     if cfg!(feature = "tex") {
         write_stdout_line("sculta tex <file.ftex> [--seeds 1..4] [--out DIR] [--size N] [--set k=v] [--check] | sculta tex --spec   (feature \"tex\")");
@@ -170,7 +170,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene|tex|tex-more|tex-mesh|lang)");
+                            eprintln!("ERR: --topic requires value (start|deform|curves|uv|remesh|scene|tex|tex-more|tex-mesh|lang)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());

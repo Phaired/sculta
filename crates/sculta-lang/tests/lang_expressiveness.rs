@@ -720,10 +720,14 @@ fn test_low_poly_torus_revolve_pipe() {
     assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
     // Five-sided: the rim ring has exactly 5 vertices at z = 1.
     assert_eq!(m.verts.iter().filter(|v| (v.z - 1.0).abs() < 1e-9 && v.x.hypot(v.y) > 0.5).count(), 5);
-    let (s, obs) = eval_strict("ring2 = revolve([(2, 0), (2.5, 0), (2.5, 0.3), (2, 0.3)], segs=3)");
+    // A ring needs a closed profile (last point = first); the open one is a solid disc and warns.
+    let (s, obs) = eval_strict("ring2 = revolve([(2, 0), (2.5, 0), (2.5, 0.3), (2, 0.3), (2, 0)], segs=3)");
     assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
     let inv = MeshInvariants::compute(s.get_part("ring2").unwrap());
     assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0 && inv.volume > 0.0);
+    assert_eq!(inv.genus, 1, "closed profile off the axis revolves into a ring");
+    let (_, obs) = eval_strict("disc = revolve([(2, 0), (2.5, 0), (2.5, 0.3), (2, 0.3)], segs=3)");
+    assert!(obs.warnings.iter().any(|w| w.contains("open profile, closed through the axis")), "{:?}", obs.warnings);
     let (s, obs) = eval_strict("p = pipe(1, 0.6, 2, segs=3)");
     assert!(obs.warnings.is_empty(), "unexpected warnings: {:?}", obs.warnings);
     let m = s.get_part("p").unwrap();
