@@ -1,5 +1,4 @@
 # .ftex on the mesh: inputs, low poly, stylised patterns, look, layers
-Complements `sculta tex --spec`.
 
 ## Mesh inputs
 Reading one paints the part's own surface (one atlas, uniform px/m), not a tile:
@@ -16,7 +15,7 @@ k = smoothstep(0.2, 0.9, n.z)
 base = mix(#6b4a2b, #6fae3c, k) * (0.85 + 0.3*fid)
 rough = 0.9
 ```
-Worn edges: `mix(paint, metal_c, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`. Snow on tops: `mix(rock, white, smoothstep(0.6, 0.8, n.z + 0.2*noise(wpos.xy*3)))`. Strata: `stripes(wpos.z*8)`.
+Per facet: `step(0.5, fpos.z)` (borders on facet edges). Worn edges: `mix(paint, metal_c, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`. Snow on tops: `mix(rock, white, smoothstep(0.6, 0.8, n.z + 0.2*noise(wpos.xy*3)))`. Strata: `stripes(wpos.z*8)`.
 Solid noise: `noise perlin fbm ridged` take a vec3 (`fbm(wpos*6)`): no seams, no UVs needed (not with `tile`). Triplanar for 2D patterns:
 ```
 def slab(q) = bricks(q*5, w=1, h=1).mask
@@ -39,7 +38,7 @@ t = slab(wpos.yz)*w.x + slab(wpos.xz)*w.y + slab(wpos.xy)*w.z
 
 ## Layers
 Extra outputs, each a glTF extension (constant → factor, varying → map):
-- `coat` (0..1 clear varnish), `coat_rough` (0.03).
+- `coat` (0..1 varnish), `coat_rough` (0.03).
 - `specular` (1: dielectric reflection strength), `ior` (1.5, one value per material).
 - `sheen` (rgb, cloth rim), `sheen_rough` (0.5).
 - `aniso` (0..1 brushed metal), `aniso_rot` (deg).
