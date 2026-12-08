@@ -1,5 +1,5 @@
 //! Rig-ready glTF export: pivoted group nodes, joint hints in node `extras`, socket (attachment)
-//! nodes and a looping `spin` clip, so a game engine (Godot, Unity, Unreal, Blender) or a rigging
+//! nodes and a looping `spin_loop` clip, so a game engine (Godot, Unity, Unreal, Blender) or a rigging
 //! tool can animate the asset without re-placing origins by hand.
 //!
 //! Everything here is applied after the scene writer, on the finished `.glb`: group nodes are
@@ -49,7 +49,7 @@ pub struct GroupRig {
     pub axis: Option<Vec3>,
     /// Joint limits: degrees for a hinge/ball, model units for a slider.
     pub limits: Option<[f64; 2]>,
-    /// Constant spin in turns per second, exported as a looping `spin` clip.
+    /// Constant spin in turns per second, exported as the looping `spin_loop` clip.
     pub spin: Option<f64>,
 }
 
@@ -380,7 +380,7 @@ pub fn apply_rig(
             }
         }
 
-        // 7. One looping `spin` clip for every group with a spin rate.
+        // 7. One looping `spin_loop` clip for every group with a spin rate.
         let spins: Vec<(&String, f64, [f64; 3])> = rig
             .groups
             .iter()
@@ -432,7 +432,10 @@ pub fn apply_rig(
                 .as_array_mut()
                 .ok_or("bad animations")?
                 .push(serde_json::json!({
-                    "name": "spin", "samplers": samplers, "channels": channels
+                    // glTF has no loop flag: Godot loops clips whose name ends in "loop", and
+                    // the extras say so for other importers.
+                    "name": "spin_loop", "samplers": samplers, "channels": channels,
+                    "extras": {"sculta": {"loop": true, "length_s": len}}
                 }));
         }
         Ok(())

@@ -1938,6 +1938,12 @@ impl<'a> Parser<'a> {
                 if spin.is_some_and(|r| !r.is_finite()) {
                     return Err(format!("{ctx}: spin must be a finite number of turns per second"));
                 }
+                let leaf = sculta_core::rig::clean_path(&path).rsplit('/').next().unwrap_or("").to_string();
+                if self.scene.get_part(&leaf).is_ok() {
+                    self.scene.eval_warnings.push(format!(
+                        "{ctx}: group '{path}' ends with the part name '{leaf}'; engines then see two nodes '{leaf}' (rename the group, e.g. '{leaf}_assy')"
+                    ));
+                }
                 let g = self.scene.rig.group_mut(&path);
                 g.joint = kind.or(g.joint).or(Some(sculta_core::rig::JointKind::Hinge));
                 if axis.is_some() {

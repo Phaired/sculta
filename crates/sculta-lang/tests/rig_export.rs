@@ -88,7 +88,8 @@ fn joint_writes_extras_socket_and_looping_spin_clip() {
     assert!((w[0] - 0.48).abs() < 1e-6 && (w[1] - 0.13).abs() < 1e-6 && (w[2] + 0.1).abs() < 1e-6, "{w:?}");
     // One clip, 2 s (the slower spin), both tracks closing whole turns.
     let anim = &json["animations"][0];
-    assert_eq!(anim["name"], "spin");
+    assert_eq!(anim["name"], "spin_loop");
+    assert_eq!(anim["extras"]["sculta"]["loop"], true);
     let targets: Vec<u64> = anim["channels"].as_array().expect("channels").iter().map(|c| c["target"]["node"].as_u64().expect("node")).collect();
     assert!(targets.contains(&(rotor as u64)) && targets.contains(&(ball as u64)));
     for smp in anim["samplers"].as_array().expect("samplers") {
