@@ -8,6 +8,7 @@
 //!
 //! Ported from the standalone forma-tex crate.
 pub mod bake;
+pub mod brick;
 #[expect(
     clippy::unwrap_used,
     reason = "ported from forma-tex: compiler invariants"

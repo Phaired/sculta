@@ -1,8 +1,8 @@
 //! Compiles the AST to a typed tree (static types, folded constants, tiling periods), then
 //! evaluates it per sample.
+use crate::brick::{self, At, Prep, BRICKS};
 use crate::font;
-use crate::natural::{self, WeaveP, WoodP};
-use crate::noise::{self, BrkP};
+use crate::noise;
 use crate::parse::{err, named_color, Def, Error, Expr, Op, Program, Value};
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -17,10 +17,8 @@ pub enum Ty {
     F,
     V2,
     V3,
-    Vor,
-    Brk,
-    Wood,
-    Weave,
+    /// Record of a pattern builtin: index into [`BRICKS`].
+    Rec(u8),
     /// Grid: index into `Cx::grids` (cell size, cell count).
     Grid(u16),
 }
@@ -30,10 +28,8 @@ impl Ty {
             Ty::F => 1,
             Ty::V2 => 2,
             Ty::V3 => 3,
-            Ty::Vor => 6,
-            Ty::Wood => 7,
-            Ty::Weave => 5,
-            Ty::Brk | Ty::Grid(_) => 8,
+            Ty::Rec(b) => BRICKS[b as usize].width(),
+            Ty::Grid(_) => 8,
         }
     }
     fn name(self) -> &'static str {
@@ -41,10 +37,7 @@ impl Ty {
             Ty::F => "float",
             Ty::V2 => "vec2",
             Ty::V3 => "vec3",
-            Ty::Vor => "voronoi",
-            Ty::Brk => "bricks",
-            Ty::Wood => "wood",
-            Ty::Weave => "weave",
+            Ty::Rec(b) => BRICKS[b as usize].name,
             Ty::Grid(_) => "grid",
         }
     }
@@ -60,36 +53,6 @@ impl Ty {
     }
 }
 
-const VOR_FIELDS: &[(&str, u8, u8)] = &[
-    ("f1", 0, 1),
-    ("f2", 1, 1),
-    ("edge", 2, 1),
-    ("id", 3, 1),
-    ("cell", 4, 2),
-];
-const BRK_FIELDS: &[(&str, u8, u8)] = &[
-    ("mask", 0, 1),
-    ("id", 1, 1),
-    ("edge", 2, 1),
-    ("local", 3, 2),
-    ("cell", 5, 2),
-];
-const WOOD_FIELDS: &[(&str, u8, u8)] = &[
-    ("t", 0, 1),
-    ("ring", 1, 1),
-    ("pore", 2, 1),
-    ("ray", 3, 1),
-    ("board", 4, 1),
-    ("edge", 5, 1),
-    ("knot", 6, 1),
-];
-const WEAVE_FIELDS: &[(&str, u8, u8)] = &[
-    ("h", 0, 1),
-    ("warp", 1, 1),
-    ("id", 2, 1),
-    ("fiber", 3, 1),
-    ("gap", 4, 1),
-];
 /// `.inside` (= i >= 0) and `.cell` (constant) are derived at compile time.
 const GRID_FIELDS: &[(&str, u8, u8)] = &[
     ("i", 0, 1),
@@ -178,10 +141,8 @@ pub enum N {
     Lum(Box<N>),
     Hash(Box<N>, u8, u32),
     Noise(Box<Coord>, NK, u32, f32, f32, u32),
-    Vor(Box<Coord>, f32, u32),
-    Brk(Box<Coord>, BrkP),
-    Wood(Box<Coord>, WoodP, u32),
-    Weave(Box<Coord>, WeaveP, u32),
+    /// Pattern builtin: coordinate, [`BRICKS`] index, parameter values, seed.
+    Brick(Box<Coord>, u8, Box<[f32]>, u32),
     Grid(Box<N>, GridP),
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
@@ -266,7 +227,7 @@ pub struct TextN {
     pub dist: bool,
 }
 
-type Lin = [[f32; 2]; 3];
+pub type Lin = [[f32; 2]; 3];
 const LZ: Lin = [[0.0; 2]; 3];
 
 pub struct BlurPass {
@@ -425,10 +386,7 @@ pub const FUNCS: &[&str] = &[
     "perlin",
     "fbm",
     "ridged",
-    "voronoi",
     "warp",
-    "bricks",
-    "tiles",
     "stripes",
     "gauss",
     "blur",
@@ -450,8 +408,12 @@ pub const SHAPES: &[&str] = &[
     "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
 
-/// Natural structures (see [`natural`]); overridable by a `def` like [`SHAPES`].
-pub const NATURAL: &[&str] = &["wood", "weave"];
+/// Name a `def` or a variable cannot take.
+fn reserved(name: &str) -> bool {
+    matches!(name, "uv" | "pos")
+        || FUNCS.contains(&name)
+        || BRICKS.iter().any(|b| b.reserved && b.name == name)
+}
 
 /// Most vertices of a `poly`.
 const MAX_POLY: usize = 64;
@@ -611,7 +573,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         used: [false; 3],
     };
     for d in &p.defs {
-        if matches!(d.name.as_str(), "uv" | "pos") || FUNCS.contains(&d.name.as_str()) {
+        if reserved(&d.name) {
             return err(
                 d.line,
                 format!("'{}' is reserved, pick another name", d.name),
@@ -625,7 +587,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
             cx.defs.insert(p.defs[nd].name.clone(), p.defs[nd].clone());
             nd += 1;
         }
-        if matches!(s.name.as_str(), "uv" | "pos") || FUNCS.contains(&s.name.as_str()) {
+        if reserved(&s.name) {
             return err(
                 s.line,
                 format!("'{}' is reserved, pick another name", s.name),
@@ -792,12 +754,7 @@ fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
     match n {
         N::Slot(s) => f(*s, cond),
         N::Const(_) | N::Uv | N::Pos(_) | N::Gauss(_) | N::Blur(..) => {}
-        N::Noise(c, ..)
-        | N::Vor(c, ..)
-        | N::Brk(c, _)
-        | N::Warp(c, ..)
-        | N::Wood(c, ..)
-        | N::Weave(c, ..) => each_slot(&c.p, cond, f),
+        N::Noise(c, ..) | N::Brick(c, ..) | N::Warp(c, ..) => each_slot(&c.p, cond, f),
         N::Sel(i, o, _) => {
             each_slot(i, cond, f);
             for x in o {
@@ -890,11 +847,8 @@ fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
         | N::Uv
         | N::Pos(_)
         | N::Noise(..)
-        | N::Vor(..)
-        | N::Brk(..)
+        | N::Brick(..)
         | N::Warp(..)
-        | N::Wood(..)
-        | N::Weave(..)
         | N::Gauss(_) => false,
         N::Sel(i, o, _) => m(i) || o.iter().any(|x| m(&x.0)),
         N::Un(_, a, _)
@@ -1032,7 +986,7 @@ impl Cx {
                         names.extend(["uv", "pos"]);
                         let hint = if FUNCS.contains(&n.as_str())
                             || SHAPES.contains(&n.as_str())
-                            || NATURAL.contains(&n.as_str())
+                            || brick::find(n).is_some()
                         {
                             format!(" ({n} is a function: write {n}(...))")
                         } else {
@@ -1074,10 +1028,7 @@ impl Cx {
             Expr::Field(a, f) => {
                 let (n, t, l) = self.expr(a)?;
                 let fields = match t {
-                    Ty::Vor => Some(VOR_FIELDS),
-                    Ty::Brk => Some(BRK_FIELDS),
-                    Ty::Wood => Some(WOOD_FIELDS),
-                    Ty::Weave => Some(WEAVE_FIELDS),
+                    Ty::Rec(b) => Some(BRICKS[b as usize].fields),
                     Ty::Grid(_) => Some(GRID_FIELDS),
                     _ => None,
                 };
@@ -1107,7 +1058,7 @@ impl Cx {
                     let nt = Ty::from_w(w);
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
-                        (Ty::Brk | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        (Ty::Rec(_) | Ty::Grid(_), "local") => [[0.0; 2], [0.0; 2], l[2]],
                         // distance in units of p: its scale, for fill()/stroke()
                         (Ty::Grid(_), "line") => {
                             lin_sc([l[0][0].hypot(l[0][1]).max(l[1][0].hypot(l[1][1])), 0.0])
@@ -1335,11 +1286,13 @@ impl Cx {
             }
             return self.shape(name, pos, named);
         }
-        if NATURAL.contains(&name) {
-            if let Some(d) = self.defs.get(name).cloned() {
-                return self.call_def(&d, pos, named);
+        if let Some(b) = brick::find(name) {
+            if !BRICKS[b as usize].reserved {
+                if let Some(d) = self.defs.get(name).cloned() {
+                    return self.call_def(&d, pos, named);
+                }
             }
-            return self.natural(name, pos, named);
+            return self.brick(b, pos, named);
         }
         match name {
             "rgb" | "vec" => {
@@ -1594,14 +1547,6 @@ impl Cx {
                     LZ,
                 ))
             }
-            "voronoi" => {
-                self.argc(name, pos, 1, 3)?;
-                let pr = self.params(name, pos, 1, named, &[("jitter", 1.0), ("seed", 0.0)])?;
-                let (p, t, l) = self.expr(&pos[0])?;
-                let c = self.coord(p, t, &l, name)?;
-                let s = self.next_seed(pr[1] as u32);
-                Ok((N::Vor(Box::new(c), pr[0].clamp(0.0, 1.0), s), Ty::Vor, LZ))
-            }
             "warp" => {
                 self.argc(name, pos, 1, 5)?;
                 let pr = self.params(
@@ -1628,76 +1573,6 @@ impl Cx {
                     Ty::V2,
                     l,
                 ))
-            }
-            "bricks" | "tiles" => {
-                self.argc(name, pos, 1, 8)?;
-                let spec: &[(&str, f32)] = if name == "bricks" {
-                    &[
-                        ("w", 2.0),
-                        ("h", 1.0),
-                        ("mortar", 0.06),
-                        ("offset", 0.5),
-                        ("jitter", 0.0),
-                        ("bevel", 0.06),
-                        ("seed", 0.0),
-                    ]
-                } else {
-                    &[
-                        ("w", 1.0),
-                        ("h", 1.0),
-                        ("mortar", 0.06),
-                        ("offset", 0.0),
-                        ("jitter", 0.0),
-                        ("bevel", 0.06),
-                        ("seed", 0.0),
-                    ]
-                };
-                let pr = self.params(name, pos, 1, named, spec)?;
-                let (p, t, l) = self.expr(&pos[0])?;
-                if t != Ty::V2 {
-                    return self.e(format!(
-                        "{name} expects a vec2 coordinate, got {}",
-                        t.name()
-                    ));
-                }
-                let (w, h, off) = (pr[0].max(1e-3), pr[1].max(1e-3), pr[3]);
-                let mut c = self.coord(p, t, &l, name)?;
-                let mut per = [0i32; 2];
-                if self.tile {
-                    let (px, py) = (l[0][0].abs(), l[1][1].abs());
-                    if px > 1e-4 {
-                        let n = (px / w).round().max(1.0);
-                        c.sc[0] = n * w / px;
-                        per[0] = n as i32;
-                    }
-                    if py > 1e-4 {
-                        let mut m = 1.0;
-                        while m < 8.0 && ((off * m).fract() > 0.02 && (off * m).fract() < 0.98) {
-                            m += 1.0;
-                        }
-                        let n = ((py / h / m).round().max(1.0)) * m;
-                        c.sc[1] = n * h / py;
-                        per[1] = n as i32;
-                    }
-                } else {
-                    c.sc = [1.0, 1.0];
-                }
-                c.per = per;
-                // scale of `.local` relative to uv (3rd row, read by text())
-                let mut l = l;
-                l[2] = [l[0][0].abs() * c.sc[0] / w, l[1][1].abs() * c.sc[1] / h];
-                let s = self.next_seed(pr[6] as u32);
-                let bp = BrkP {
-                    w,
-                    h,
-                    mortar: pr[2],
-                    offset: off,
-                    jitter: pr[4].clamp(0.0, 1.0),
-                    bevel: pr[5].max(0.0),
-                    per,
-                    seed: s,
-                };
-                Ok((N::Brk(Box::new(c), bp), Ty::Brk, l))
             }
             "grid" => {
                 self.argc(name, pos, 1, 3)?;
@@ -1842,8 +1717,8 @@ impl Cx {
                 let cands = FUNCS
                     .iter()
                     .chain(SHAPES)
-                    .chain(NATURAL)
                     .copied()
+                    .chain(BRICKS.iter().map(|b| b.name))
                     .chain(self.defs.keys().map(|s| s.as_str()));
                 let hint = suggest(name, cands);
                 self.e(format!("unknown function '{name}'{hint}"))
@@ -2642,73 +2517,40 @@ impl Cx {
 }
 
 impl Cx {
-    /// `wood(p, …)` / `weave(p, …)`: constant parameters, p in board / yarn units.
-    fn natural(&mut self, name: &str, pos: &[Expr], named: &[(String, Expr)]) -> R {
-        let spec: &[(&str, f32)] = if name == "wood" {
-            &[
-                ("rings", 12.0),
-                ("cut", 0.0),
-                ("depth", 0.6),
-                ("taper", 0.3),
-                ("irr", 0.5),
-                ("pores", 0.0),
-                ("rays", 0.0),
-                ("knots", 0.0),
-                ("seed", 0.0),
-            ]
-        } else {
-            &[
-                ("pat", 0.0),
-                ("a", 2.0),
-                ("b", 1.0),
-                ("w", 0.9),
-                ("irr", 0.3),
-                ("seed", 0.0),
-            ]
-        };
+    /// Pattern builtin ([`BRICKS`]): coordinate, then constant parameters (positional or
+    /// named, `seed` last).
+    fn brick(&mut self, id: u8, pos: &[Expr], named: &[(String, Expr)]) -> R {
+        let b = &BRICKS[id as usize];
+        let name = b.name;
+        let mut spec: Vec<(&str, f32)> = b.params.iter().map(|q| (q.name, q.def)).collect();
+        spec.push(("seed", 0.0));
         self.argc(name, pos, 1, 1 + spec.len())?;
-        let pr = self.params(name, pos, 1, named, spec)?;
+        let pr = self.params(name, pos, 1, named, &spec)?;
+        let mut k: Vec<f32> = b.params.iter().zip(&pr).map(|(q, &v)| q.apply(v)).collect();
         let (p, t, l) = self.expr(&pos[0])?;
-        if t != Ty::V2 {
+        if b.vec2 && t != Ty::V2 {
             return self.e(format!(
                 "{name} expects a vec2 coordinate, got {}",
                 t.name()
             ));
         }
-        let c = Box::new(self.coord(p, t, &l, name)?);
-        let s = self.next_seed(*pr.last().unwrap() as u32);
-        if name == "wood" {
-            let wp = WoodP {
-                rings: pr[0].max(0.1),
-                cut: pr[1].round().clamp(0.0, 2.0) as u8,
-                depth: pr[2].max(0.0),
-                taper: pr[3],
-                irr: pr[4].max(0.0),
-                pores: pr[5].max(0.0),
-                rays: pr[6].max(0.0),
-                knots: pr[7].clamp(0.0, 1.0),
+        let mut c = self.coord(p, t, &l, name)?;
+        let mut out = [[0.0; 2]; 3];
+        if let Some(f) = b.prep {
+            let mut x = Prep {
+                k: &mut k,
+                c: &mut c,
+                l: &l,
+                out,
+                tile: self.tile,
             };
-            return Ok((N::Wood(c, wp, s), Ty::Wood, LZ));
-        }
-        let pat = pr[0].round().clamp(0.0, 2.0) as u8;
-        let (a, b) = (pr[1].round().max(1.0) as i32, pr[2].round().max(1.0) as i32);
-        let wp = WeaveP {
-            pat,
-            a: if pat == 2 { a.max(3) } else { a },
-            b,
-            w: pr[3].clamp(0.05, 1.0),
-            irr: pr[4].max(0.0),
-        };
-        if self.tile {
-            let rep = natural::weave_repeat(&wp);
-            if c.per.iter().any(|&q| q > 0 && q % rep != 0) {
-                return self.e(format!(
-                    "weave: with `tile`, the yarn count per image ({:?}) must be a multiple of the pattern repeat {rep}",
-                    c.per
-                ));
+            if let Err(m) = f(&mut x) {
+                return self.e(m);
             }
+            out = x.out;
         }
-        Ok((N::Weave(c, wp, s), Ty::Weave, LZ))
+        let s = self.next_seed(*pr.last().unwrap() as u32);
+        Ok((N::Brick(Box::new(c), id, k.into(), s), Ty::Rec(id), out))
     }
 }
 
@@ -2719,11 +2561,8 @@ fn pure_const(n: &N) -> bool {
         | N::Uv
         | N::Pos(_)
         | N::Noise(..)
-        | N::Vor(..)
-        | N::Brk(..)
+        | N::Brick(..)
         | N::Warp(..)
-        | N::Wood(..)
-        | N::Weave(..)
         | N::Gauss(_)
         | N::Text(_)
         | N::Blur(..) => false,
@@ -3097,34 +2936,17 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             };
             o
         }
-        N::Vor(c, jit, s) => {
+        N::Brick(c, b, k, s) => {
             let (px, py) = coord(c, x);
-            let v = noise::voronoi(px, py, c.per, *s, *jit);
-            [
-                v.f1,
-                v.f2,
-                v.edge,
-                v.id,
-                v.cx / c.sc[0],
-                v.cy / c.sc[1],
-                0.0,
-                0.0,
-            ]
-        }
-        N::Wood(c, wp, s) => {
-            let (px, py) = coord(c, x);
-            let w = natural::wood(px, py, c.per, *s, wp);
-            [w.t, w.ring, w.pore, w.ray, w.board, w.edge, w.knot, 0.0]
-        }
-        N::Weave(c, wp, s) => {
-            let (px, py) = coord(c, x);
-            let w = natural::weave(px, py, c.per, *s, wp);
-            [w.h, w.warp, w.id, w.fiber, w.gap, 0.0, 0.0, 0.0]
-        }
-        N::Brk(c, bp) => {
-            let (px, py) = coord(c, x);
-            let b = noise::bricks(px, py, bp);
-            [b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row, 0.0]
+            let mut o = Z;
+            let at = At {
+                x: px,
+                y: py,
+                c,
+                seed: *s,
+            };
+            (BRICKS[*b as usize].eval)(&at, k, &mut o);
+            o
         }
         N::Grid(p, g) => {
             let p = ev_t::<T>(p, x);
