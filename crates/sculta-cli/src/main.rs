@@ -683,7 +683,7 @@ fn main() {
             }
             #[cfg(feature = "tex")]
             if let Some(png) = render_path.take_if(|_| textured) {
-                if let Err(e) = tex::render(&scene, export_scene, &png, render_size, &render_view, &tex_dir, tex_fs) {
+                if let Err(e) = tex::render(&scene, export_scene, &png, render_size, &render_view, camera_path.as_deref(), &tex_dir, tex_fs) {
                     fail_output(format!("render failed: tex: {e}"));
                 }
             }

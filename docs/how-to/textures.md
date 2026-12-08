@@ -126,10 +126,10 @@ In `.ftex` loops (`sum(i, a..b, expr)`, `prod`, `min`, `max`) the range excludes
 ```sh
 sculta eval --scene --out scene.glb scene.sculta
 sculta tex preview scene.glb shot.png --size 1400x900 --cam 1050,-1100,1750:-500,150,780:52
-sculta eval --scene --render shot.png --view cam:1050,-1100,1750:-500,150,780:52 scene.sculta
+sculta render --scene --camera cam.json --out shot.png scene.sculta
 ```
 
-`--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `--cam-gltf` (and `--view cam-gltf:`) keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
+`--cam eye:target[:fov]` takes **script coordinates**: Z up, script units (here mm), the numbers of the `.sculta`; fov in degrees, default 40. The GLB records its script unit (`asset.extras.sculta_unit`); for a GLB without it pass `--unit mm` (default m). `sculta render --camera cam.json` takes the same JSON frame as for untextured scenes (`eye`, `target` in script coordinates, `width`, `height`, `fov_y_degrees`; perspective only). `--cam-gltf` keeps glTF coordinates: Y up, metres, script `(x, y, z)` = glTF `(x, z, -y)`. Without a camera: `--view overview|34`, or `--mat name [--dist m]` for a close-up.
 
 ## What the GLB holds
 

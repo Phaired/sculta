@@ -43,24 +43,43 @@ pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>,
     Ok(Some(report.summary()))
 }
 
-/// Textured preview of the scene (or its last part) written to `png`.
-pub fn render(scene: &Scene, whole_scene: bool, png: &Path, size: usize, view: &str, base_dir: &Path, fs: Fs) -> Result<(), String> {
+/// Textured preview of the scene (or its last part) written to `png`: framed by `view`
+/// (`quad`, `iso`...) or by the upstream `--camera` JSON frame (eye, target in script units,
+/// width, height, fov_y_degrees).
+#[allow(clippy::too_many_arguments)]
+pub fn render(
+    scene: &Scene,
+    whole_scene: bool,
+    png: &Path,
+    size: usize,
+    view: &str,
+    camera: Option<&Path>,
+    base_dir: &Path,
+    fs: Fs,
+) -> Result<(), String> {
     let glb = if whole_scene { scene.export_scene_glb_bytes(true) } else { scene.export_part_glb_bytes(None) }.map_err(|e| e.to_string())?;
     let mut o = opts(fs);
     o.max_size = 1024;
     let (baked, _) = sculta_tex::bake_glb(&glb, base_dir, &o)?;
-    // Free camera of the textured preview: `--view cam:ex,ey,ez:tx,ty,tz[:fov]` in script
-    // coordinates (Z up, script units), `--view cam-gltf:...` in glTF ones (Y up, metres).
-    let cam = if let Some(c) = view.strip_prefix("cam:") {
-        Some(sculta_tex::preview::parse_cam_script(c, scene.unit.meters_per_unit() as f32, true)?)
-    } else if let Some(c) = view.strip_prefix("cam-gltf:") {
-        Some(sculta_tex::preview::parse_cam(c)?)
-    } else {
-        None
-    };
-    if let Some(v) = cam {
-        let s = size as u32;
-        return sculta_tex::preview_png(&baked, png, s, s, v, &sculta_tex::preview::RenderOpts::default());
+    if let Some(path) = camera {
+        let text = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let cam: sculta_core::render::Camera =
+            serde_json::from_slice(&text).map_err(|e| format!("camera {}: {e}", path.display()))?;
+        if cam.ortho_height.is_some() {
+            return Err(format!("camera {}: the textured preview is perspective only, give fov_y_degrees", path.display()));
+        }
+        if !(1..=4096).contains(&cam.width) || !(1..=4096).contains(&cam.height) {
+            return Err(format!("camera {}: width and height must each be in 1..=4096", path.display()));
+        }
+        let f = |v: [f64; 3]| [v[0] as f32, v[1] as f32, v[2] as f32];
+        let v = sculta_tex::preview::look_at_script(
+            f(cam.eye),
+            f(cam.target),
+            cam.fov_y_degrees.unwrap_or(40.0) as f32,
+            scene.unit.meters_per_unit() as f32,
+        )?;
+        let opts = sculta_tex::preview::RenderOpts::default();
+        return sculta_tex::preview_png(&baked, png, cam.width as u32, cam.height as u32, v, &opts);
     }
     let bytes = sculta_tex::preview_view_png(&baked, size as u32, view)?;
     std::fs::write(png, bytes).map_err(|e| format!("cannot write '{}': {e}", png.display()))

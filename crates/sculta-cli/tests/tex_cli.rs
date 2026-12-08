@@ -268,3 +268,26 @@ fn help_starts_with_the_title() {
         assert!(usage < t && t < examples, "{out}");
     }
 }
+
+/// `render --camera FILE` frames a textured scene too (it used to fall back to the quad view).
+#[cfg(feature = "tex")]
+#[test]
+fn render_honours_the_camera_on_a_textured_scene() {
+    let dir = tmp("camera");
+    std::fs::write(dir.join("plank.sculta"), SCRIPT).expect("write script");
+    std::fs::write(
+        dir.join("cam.json"),
+        r#"{"eye":[0.5,-2,1],"target":[0,0,0],"up":[0,0,1],"width":96,"height":64,"fov_y_degrees":35}"#,
+    )
+    .expect("write camera");
+    let (ok, _, err) = sculta(&dir, &["render", "--camera", "cam.json", "--out", "cam.png", "plank.sculta"]);
+    assert!(ok, "{err}");
+    let png = std::fs::read(dir.join("cam.png")).expect("png");
+    let wh = |b: &[u8], o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    assert_eq!((wh(&png, 16), wh(&png, 20)), (96, 64), "the frame's size");
+    std::fs::write(dir.join("ortho.json"), r#"{"eye":[0,-2,1],"target":[0,0,0],"up":[0,0,1],"width":64,"height":64,"ortho_height":1}"#)
+        .expect("write camera");
+    let (ok, _, err) = sculta(&dir, &["render", "--camera", "ortho.json", "--out", "o.png", "plank.sculta"]);
+    assert!(!ok && err.contains("perspective only"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
