@@ -22,6 +22,11 @@ pub struct WoodP {
     pub rays: f32,
     /// Chance of a knot per board width of length (0 = none).
     pub knots: f32,
+    /// Centre of the early → late wood transition in the ring (0..1).
+    pub early: f32,
+    /// Pores: 0 large in early wood only (ring-porous: oak, ash), 1 even across the ring
+    /// (diffuse-porous: maple, beech, birch).
+    pub diffuse: f32,
 }
 
 /// `wood()` result. `x` runs along the grain, `y` across; one board per unit of `y` (end
@@ -138,20 +143,23 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
         }
     }
     let ring = t - t.floor();
-    let early = 1.0 - smooth(0.12, 0.38, ring);
+    let e = p.early - 0.25;
+    let early = 1.0 - smooth(0.12 + e, 0.38 + e, ring);
+    // pore size follows the early wood (ring-porous) or stays even (diffuse-porous)
+    let pz = early + p.diffuse * (0.5 - early);
     let pore = if p.pores > 0.0 {
         if end {
             let (pp, s) = per_scale(per[0], p.pores);
             let (pq, t) = per_scale(per[1], p.pores);
             let v = noise::voronoi(x * s, y * t, [pp, pq], seed ^ 0x9A3, 1.0);
-            1.0 - smooth(0.1 + 0.2 * early, 0.18 + 0.25 * early, v.f1)
+            1.0 - smooth(0.1 + 0.2 * pz, 0.18 + 0.25 * pz, v.f1)
         } else {
             streaks(
                 x,
                 fy * p.pores + u1 * 53.0,
                 per[0],
                 p.pores / 14.0,
-                0.14 + 0.26 * early,
+                0.14 + 0.26 * pz,
                 seed ^ 0x9A3,
             )
         }
@@ -357,6 +365,8 @@ mod tests {
         pores: 40.0,
         rays: 20.0,
         knots: 0.0,
+        early: 0.25,
+        diffuse: 0.0,
     };
 
     #[test]
@@ -413,6 +423,19 @@ mod tests {
             }
         }
         assert!(early.0 / early.1 as f32 > 2.0 * late.0 / late.1 as f32);
+        // diffuse-porous: pores as large in late wood as in early wood
+        let dp = WoodP { diffuse: 1.0, ..WP };
+        let (mut e, mut l) = ((0.0, 0), (0.0, 0));
+        for k in 0..4000 {
+            let w = wood(k as f32 * 0.0137, (k as f32 * 0.0071) % 1.0, [0, 0], 9, &dp);
+            if w.ring < 0.15 {
+                e = (e.0 + w.pore, e.1 + 1);
+            } else if w.ring > 0.6 {
+                l = (l.0 + w.pore, l.1 + 1);
+            }
+        }
+        let r = (e.0 / e.1 as f32) / (l.0 / l.1 as f32);
+        assert!(r > 0.6 && r < 1.6, "early/late pores {r}");
     }
 
     #[test]

@@ -57,6 +57,51 @@ pub fn sparse_cells(x: f32, per: i32, seed: u32, chance: f32) -> impl Iterator<I
     })
 }
 
+/// Nearest spot of [`scatter`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spot {
+    /// Distance to the spot centre over its radius (< 1 inside; 9 when no spot is near).
+    pub d: f32,
+    /// Random id 0..1 of the spot.
+    pub id: f32,
+    /// Spot centre (in x, y units, unwrapped).
+    pub cx: f32,
+    pub cy: f32,
+}
+
+/// Sparse random spots ("bombing"): each unit cell holds a spot with probability `chance`, of
+/// radius `size * (0.6..1.4)` (size <= 0.5 cell), placed so that it stays inside its cell;
+/// returns the nearest one relative to its radius. Periodic with `per`.
+pub fn scatter(x: f32, y: f32, per: [i32; 2], seed: u32, chance: f32, size: f32) -> Spot {
+    let (ix, iy) = (x.floor() as i32, y.floor() as i32);
+    let size = size.clamp(0.01, 0.5);
+    let mut best = Spot {
+        d: 9.0,
+        ..Spot::default()
+    };
+    for j in iy - 1..=iy + 1 {
+        for i in ix - 1..=ix + 1 {
+            let h = h2(fold(i, per[0]), fold(j, per[1]), seed ^ 0x5CA7);
+            if u01(h) >= chance {
+                continue;
+            }
+            let r = size * (0.6 + 0.8 * u01(hash_u32(h ^ 3)));
+            let cx = i as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 1));
+            let cy = j as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 2));
+            let d = (x - cx).hypot(y - cy) / r;
+            if d < best.d {
+                best = Spot {
+                    d,
+                    id: u01(hash_u32(h ^ 4)),
+                    cx,
+                    cy,
+                };
+            }
+        }
+    }
+    best
+}
+
 /// Value noise (quintic interpolation), output in [0, 1].
 pub fn value(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     let x0 = x.floor();
@@ -621,6 +666,26 @@ fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scatter_is_sparse_periodic_and_round() {
+        let (mut inside, mut n) = (0, 0);
+        for k in 0..20000 {
+            let (x, y) = (k as f32 * 0.0137 % 6.0, k as f32 * 0.0071 % 4.0);
+            let a = scatter(x, y, [6, 4], 7, 0.3, 0.3);
+            let b = scatter(x + 6.0, y - 4.0, [6, 4], 7, 0.3, 0.3);
+            assert!((a.d - b.d).abs() < 1e-3 && a.id == b.id);
+            inside += (a.d < 1.0) as i32;
+            n += 1;
+        }
+        // about chance * pi * size^2 (radii 0.6..1.4 x size) of the area
+        let f = inside as f32 / n as f32;
+        assert!(f > 0.03 && f < 0.15, "spot area {f}");
+        assert_eq!(scatter(0.5, 0.5, [0, 0], 7, 0.0, 0.3).d, 9.0);
+        // a spot reaches 0 at its centre
+        let s = scatter(1.3, 2.2, [0, 0], 1, 1.0, 0.3);
+        assert!(scatter(s.cx, s.cy, [0, 0], 1, 1.0, 0.3).d < 1e-4);
+    }
 
     const PER: [i32; 2] = [4, 3];
     const PTS: [(f32, f32); 8] = [

@@ -88,11 +88,19 @@ pub struct Brick {
     pub vec2: bool,
     /// Reserved name (a `def` cannot replace it) or overridable like the shapes.
     pub reserved: bool,
+    /// The coordinate is fitted to whole periods with `tile` (else used as is: a function of
+    /// its value, like `irregular`).
+    pub periodic: bool,
     pub prep: Option<PrepFn>,
     pub eval: fn(&At, &[f32], &mut [f32]),
 }
 
 impl Brick {
+    /// A single float field: the call is that float (no `.field` needed).
+    pub fn scalar(&self) -> bool {
+        self.fields.len() == 1 && self.fields[0].2 == 1
+    }
+
     /// Lanes used by the record.
     pub fn width(&self) -> u8 {
         self.fields.iter().map(|f| f.1 + f.2).max().unwrap_or(1)
@@ -113,6 +121,7 @@ pub const BRICKS: &[Brick] = &[
         ],
         vec2: false,
         reserved: true,
+        periodic: true,
         prep: None,
         eval: |a, k, o| {
             let v = noise::voronoi(a.x, a.y, a.c.per, a.seed, k[0]);
@@ -125,6 +134,7 @@ pub const BRICKS: &[Brick] = &[
         fields: BOND_FIELDS,
         vec2: true,
         reserved: true,
+        periodic: true,
         prep: Some(bond_prep),
         eval: bond,
     },
@@ -134,6 +144,7 @@ pub const BRICKS: &[Brick] = &[
         fields: BOND_FIELDS,
         vec2: true,
         reserved: true,
+        periodic: true,
         prep: Some(bond_prep),
         eval: bond,
     },
@@ -148,6 +159,8 @@ pub const BRICKS: &[Brick] = &[
             r("pores", 0.0, 0.0, 1e4),
             r("rays", 0.0, 0.0, 1e4),
             r("knots", 0.0, 0.0, 1.0),
+            r("early", 0.25, 0.0, 1.0),
+            r("diffuse", 0.0, 0.0, 1.0),
         ],
         fields: &[
             ("t", 0, 1),
@@ -160,6 +173,7 @@ pub const BRICKS: &[Brick] = &[
         ],
         vec2: true,
         reserved: false,
+        periodic: true,
         prep: None,
         eval: |a, k, o| {
             let wp = WoodP {
@@ -171,6 +185,8 @@ pub const BRICKS: &[Brick] = &[
                 pores: k[5],
                 rays: k[6],
                 knots: k[7],
+                early: k[8],
+                diffuse: k[9],
             };
             let w = natural::wood(a.x, a.y, a.c.per, a.seed, &wp);
             o[..7].copy_from_slice(&[w.t, w.ring, w.pore, w.ray, w.board, w.edge, w.knot]);
@@ -194,6 +210,7 @@ pub const BRICKS: &[Brick] = &[
         ],
         vec2: true,
         reserved: false,
+        periodic: true,
         prep: Some(|x| {
             if x.k[0] == 2.0 {
                 x.k[1] = x.k[1].max(3.0); // satin needs at least 3 ends
@@ -218,6 +235,36 @@ pub const BRICKS: &[Brick] = &[
         eval: |a, k, o| {
             let w = natural::weave(a.x, a.y, a.c.per, a.seed, &weave_p(k));
             o[..5].copy_from_slice(&[w.h, w.warp, w.id, w.fiber, w.gap]);
+        },
+    },
+    Brick {
+        name: "irregular",
+        params: &[r("amount", 0.5, 0.0, 16.0)],
+        fields: &[("t", 0, 1)],
+        vec2: false,
+        reserved: true,
+        periodic: false,
+        prep: None,
+        eval: |a, k, o| o[0] = noise::irregular(a.x, k[0], a.seed),
+    },
+    Brick {
+        name: "scatter",
+        params: &[r("density", 0.3, 0.0, 1.0), r("size", 0.3, 0.01, 0.5)],
+        fields: &[("mask", 0, 1), ("d", 1, 1), ("id", 2, 1), ("center", 3, 2)],
+        vec2: true,
+        reserved: true,
+        periodic: true,
+        prep: None,
+        eval: |a, k, o| {
+            let s = noise::scatter(a.x, a.y, a.c.per, a.seed, k[0], k[1]);
+            let m = 1.0 - ((s.d - 0.85) / 0.15).clamp(0.0, 1.0);
+            o[..5].copy_from_slice(&[
+                m * m * (3.0 - 2.0 * m),
+                s.d,
+                s.id,
+                s.cx / a.c.sc[0],
+                s.cy / a.c.sc[1],
+            ]);
         },
     },
 ];

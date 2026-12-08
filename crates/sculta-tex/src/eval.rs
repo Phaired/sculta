@@ -2532,6 +2532,9 @@ impl Cx {
             ));
         }
         let mut c = self.coord(p, t, &l, name)?;
+        if !b.periodic {
+            (c.sc, c.per) = ([1.0; 2], [0; 2]);
+        }
         let mut out = [[0.0; 2]; 3];
         if let Some(f) = b.prep {
             let mut x = Prep {
@@ -2547,7 +2550,8 @@ impl Cx {
             out = x.out;
         }
         let s = self.next_seed(*pr.last().unwrap() as u32);
-        Ok((N::Brick(Box::new(c), id, k.into(), s), Ty::Rec(id), out))
+        let ty = if b.scalar() { Ty::F } else { Ty::Rec(id) };
+        Ok((N::Brick(Box::new(c), id, k.into(), s), ty, out))
     }
 }
 
@@ -3617,6 +3621,25 @@ mod tests {
     }
     fn fails(src: &str) -> String {
         build(src, 1).err().expect(src).to_string()
+    }
+
+    #[test]
+    fn irregular_and_scatter() {
+        // irregular: a float function, monotone on average, its own seed
+        near(val("irregular(3.0, amount=0)"), 3.0, 1e-6, "amount 0");
+        let a = val("irregular(40.0)") - val("irregular(10.0)");
+        assert!(a > 20.0 && a < 40.0, "{a}");
+        // scatter: a record; tiled spots stay periodic in the image
+        let img = gray(
+            "size 32 tile\ns = scatter(uv*6, density=0.5, size=0.4)\nbase = rgb(s.mask)",
+            32,
+        );
+        let ink = img.base.iter().filter(|v| v[0] > 0.5).count();
+        assert!(ink > 20 && ink < 600, "{ink}");
+        assert!(
+            fails("s = scatter(uv)\nbase = rgb(s.bogus)").contains("fields: mask, d, id, center")
+        );
+        assert!(fails("irregular = 1\nbase = rgb(irregular)").contains("reserved"));
     }
 
     #[test]
