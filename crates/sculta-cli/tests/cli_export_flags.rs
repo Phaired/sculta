@@ -64,3 +64,61 @@ fn invalid_export_flag_values_exit_2() {
         assert_eq!(code, 2, "{args:?} should be a usage error: {err}");
     }
 }
+
+#[test]
+fn scene_export_warns_about_floating_parts_unless_allowed() {
+    // the seat floats 5 cm above its legs; the lamp beside rests on the ground and is fine
+    let src = "seat = box(0.8, 0.8, 0.2) | move(0, 0, 0.25)\n\
+               leg = box(0.05, 0.05, 0.1) | move(0, 0, 0.05)\n\
+               lamp = box(0.2, 0.2, 0.5) | move(2, 0, 0.25)\n";
+    let out = tmp_glb("floating");
+    let (code, err) = run_sculta(&["eval", "--scene", "--out", out.to_str().unwrap(), "-"], src);
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("WARN: floating: seat rests on nothing") && err.contains("seat is 50 mm above leg"),
+        "{err}"
+    );
+    assert!(!err.contains("lamp"), "a part on the ground is not floating: {err}");
+    let (code, err) =
+        run_sculta(&["eval", "--scene", "--allow-floating", "--out", out.to_str().unwrap(), "-"], src);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("floating"), "{err}");
+    let fixed = src.replace("move(0, 0, 0.25)", "move(0, 0, 0.2)");
+    let (code, err) = run_sculta(&["eval", "--scene", "--out", out.to_str().unwrap(), "-"], &fixed);
+    assert_eq!(code, 0, "{err}");
+    assert!(!err.contains("floating"), "seated on its leg: {err}");
+    let _ = std::fs::remove_file(&out);
+    let (_, lint) = {
+        let o = Command::new(env!("CARGO_BIN_EXE_sculta"))
+            .args(["lint", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        let mut o = o;
+        o.stdin.take().expect("stdin").write_all(src.as_bytes()).expect("write");
+        let r = o.wait_with_output().expect("wait");
+        (r.status.code(), String::from_utf8_lossy(&r.stdout).into_owned())
+    };
+    assert!(lint.contains("[WARN|FLOATING_PART] seat:"), "{lint}");
+}
+
+#[test]
+fn eval_renders_through_a_camera_frame() {
+    let dir = std::env::temp_dir().join(format!("sculta_cli_cam_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("test setup");
+    let cam = dir.join("cam.json");
+    std::fs::write(&cam, r#"{"eye":[3,-4,2],"target":[0,0,0],"up":[0,0,1],"width":80,"height":60,"fov_y_degrees":40}"#)
+        .expect("test setup");
+    let png = dir.join("e.png");
+    let (code, err) =
+        run_sculta(&["eval", "--render", png.to_str().unwrap(), "--camera", cam.to_str().unwrap(), "-"], "b = box(1, 1, 1)\n");
+    assert_eq!(code, 0, "{err}");
+    let b = std::fs::read(&png).expect("png");
+    let be = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    assert_eq!((be(16), be(20)), (80, 60), "the camera's frame size");
+    let (code, err) = run_sculta(&["eval", "--camera", cam.to_str().unwrap(), "-"], "b = box(1, 1, 1)\n");
+    assert_eq!(code, 2);
+    assert!(err.contains("--render"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -27,12 +27,14 @@ Sculta ships two command-line executables backed by the same `sculta-lang` and `
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
 | `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
+| `--allow-floating` | Disabled | Yes | No | Silence the `WARN: floating:` line every `--scene` export/render prints for a group of parts touching neither the rest of the scene nor the ground (e.g. legs left 6 cm under a seat), with the nearest part and the gap. For exploded views. `lint` reports the same groups as `FLOATING_PART`. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
 | `--pivot <origin\|center\|base>` | `origin` | Yes | Yes | Default glTF node origin for every part (`.glb`/`.blend`): geometry is written relative to the pivot and the node is translated to it, so world placement is unchanged. `base` is the bottom centre engines expect. A script `pivot(...)` statement or `part \| pivot(...)` overrides it. A scene that uses pivots is exported without mesh deduplication. |
 | `--smooth <deg>` | `35` | Yes | Yes | Auto-smooth angle for parts that never call `smooth()` / `flat()` (`0` = flat). A script `smooth(...)` / `flat()` statement overrides it. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports; with several objects, the last stderr line is a `WARN:` naming the parts and instance sets left out and the same command with `--scene`. |
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
+| `--camera <file.json>` | None | Yes | No | Frame `--render` with one JSON camera (`eye`, `target`, `up`, `width`, `height`, `fov_y_degrees` or `ortho_height`), as `sculta render --camera` does. |
 | `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |

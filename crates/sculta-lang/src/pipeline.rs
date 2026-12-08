@@ -817,7 +817,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "cyl" | "cylinder" | "prism" => &["r", "radius", "h", "height", "len", "length", "segs", "segments", "sides", "axis", "rot", "rotate", "at", "center", "z0"],
         "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "sphere" => &["r", "radius", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
-        "torus" => &["R", "major", "r", "minor", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
+        "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
         "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0"],
@@ -912,6 +912,10 @@ struct Parser<'a> {
     macros: HashMap<String, MacroDef>,
     last_stmt_bare_selector: Option<(usize, String, String)>,
     pending_group: Option<String>,
+    /// Name being assigned by the current statement (`pieds = inst(...)` -> `pieds`).
+    stmt_target: Option<String>,
+    /// Instance sets named by default (no `name=`) so far, with their line.
+    auto_inst: HashMap<String, usize>,
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
     refined_reads: Vec<String>,
@@ -1060,7 +1064,10 @@ impl<'a> Parser<'a> {
                 self.bump(); // ident
                 self.bump(); // '='
                 let rhs_start = self.pos;
-                let val = self.parse_pipe()?;
+                self.stmt_target = Some(name.clone());
+                let val = self.parse_pipe();
+                self.stmt_target = None;
+                let val = val?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -2156,14 +2163,29 @@ impl<'a> Parser<'a> {
                     .or_else(|| arg_names.kw.get("part").map(String::as_str))
                     .or_else(|| arg_names.kw.get("proto").map(String::as_str))
                     .map(|s| s.trim_start_matches('_'))
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("inst");
-                let inst_name = kw
-                    .get("name")
-                    .map(|v| v.as_str(&ctx))
-                    .transpose()?
-                    .unwrap_or(default_name)
-                    .to_string();
+                    .filter(|s| !s.is_empty());
+                let target = self.stmt_target.as_deref().map(|s| s.trim_start_matches('_')).filter(|s| !s.is_empty());
+                let inst_name = match kw.get("name") {
+                    Some(v) => v.as_str(&ctx)?.to_string(),
+                    None => {
+                        // the prototype's variable, else the assigned name, else "inst"; a
+                        // default name taken by an earlier line is never silently replaced
+                        let earlier = |n: &str| self.auto_inst.get(n).filter(|&&l| l != line).copied();
+                        let pick = [default_name, target, Some("inst")]
+                            .into_iter()
+                            .flatten()
+                            .find(|n| earlier(n).is_none());
+                        let Some(pick) = pick else {
+                            let n = default_name.or(target).unwrap_or("inst");
+                            return Err(format!(
+                                "{ctx}: an earlier inst() on line {} is already named '{n}'; pass name=\"...\" to keep both",
+                                earlier(n).unwrap_or(line)
+                            ));
+                        };
+                        self.auto_inst.insert(pick.to_string(), line);
+                        pick.to_string()
+                    }
+                };
                 let transforms: Vec<sculta_core::instancing::Trs> = (0..n)
                     .map(|i| {
                         sculta_core::instancing::Trs::from_translation_rot_deg_scale(
@@ -2273,8 +2295,18 @@ impl<'a> Parser<'a> {
                     return Err(format!("{ctx}: torus requires positive major and minor radii (R={maj}, r={min})"));
                 }
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "torus", "segs", segs, 6, 96);
-                sculta_core::primitives::make_torus(maj, min, segs, (segs / 2).max(12), op_id)
+                warn_if_clamped(self.scene, "torus", "segs", segs, 3, 96);
+                // rings= sets the tube's cross-section segments explicitly, so a
+                // low-poly ring (e.g. segs=8, rings=4) is possible; the default keeps at least 12.
+                let rings = match kw.get("rings") {
+                    Some(v) => {
+                        let n = whole_count(v.as_num(&ctx)?, &ctx)?;
+                        warn_if_clamped(self.scene, "torus", "rings", n, 3, 48);
+                        n
+                    }
+                    None => (segs / 2).max(12),
+                };
+                sculta_core::primitives::make_torus(maj, min, segs, rings, op_id)
             }
             "revolve" => {
                 let prof_val = kw
@@ -2285,7 +2317,7 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing profile list"))?;
                 let prof = prof_val.as_vec2_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "revolve", "segs", segs, 6, 128);
+                warn_if_clamped(self.scene, "revolve", "segs", segs, 3, 128);
                 sculta_core::primitives::make_revolve(&prof, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "arc_tube" => {
@@ -2347,7 +2379,7 @@ impl<'a> Parser<'a> {
                 let r_in = get_num_any(1, &["r_in", "ri", "inner"], None)?;
                 let h = get_num_any(2, &["h", "height", "len", "length"], None)?;
                 let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
-                warn_if_clamped(self.scene, "pipe", "segs", segs, 6, 128);
+                warn_if_clamped(self.scene, "pipe", "segs", segs, 3, 128);
                 let mut m = sculta_core::primitives::make_pipe(r_out, r_in, h, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 orient_along_axis(&mut m, kw.get("axis").or_else(|| pos.get(4)), &ctx)?;
@@ -2420,6 +2452,13 @@ impl<'a> Parser<'a> {
                 let turns = get_num_any(3, &["turns", "n"], Some(4.0))?;
                 let segs = whole_count(get_num_any(4, &["segs", "segments"], Some(28.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "thread", "segs", segs, 12, 96);
+                if turns.is_finite() && turns * sculta_core::primitives::THREAD_RINGS_PER_PITCH as f64 > sculta_core::primitives::THREAD_MAX_RINGS as f64 {
+                    let per = sculta_core::primitives::THREAD_MAX_RINGS as f64 / turns;
+                    self.scene.push_warning(format!(
+                        "thread: turns={turns} exceeds full resolution ({} turns); only {per:.1} rings per pitch, the profile is under-sampled: stack shorter thread() segments",
+                        sculta_core::primitives::THREAD_MAX_RINGS / sculta_core::primitives::THREAD_RINGS_PER_PITCH
+                    ));
+                }
                 sculta_core::primitives::make_thread(r_min, r_maj, pitch, turns, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -3247,6 +3286,8 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         macros: HashMap::new(),
         last_stmt_bare_selector: None,
         pending_group: None,
+        stmt_target: None,
+        auto_inst: HashMap::new(),
         bool_read_depth: 0,
         consumed_reads: Vec::new(),
         refined_reads: Vec::new(),
