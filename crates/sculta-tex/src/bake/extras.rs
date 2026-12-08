@@ -54,9 +54,7 @@ enum Val<'a> {
     Map(&'a [u8]),
 }
 
-fn srgb_lin(c: f32) -> f32 {
-    super::charts::srgb_to_linear(c)
-}
+use sculta_core::export::srgb_to_linear as srgb_lin;
 
 /// Writes the extensions of material `mi` from the planes of `maps` (`consts`: the constant
 /// value of each plane, if any). Returns (bytes of the images added, warnings).

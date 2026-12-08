@@ -94,21 +94,7 @@ fn mix(a: V3, b: V3, t: f32) -> V3 {
         a[2] + (b[2] - a[2]) * t,
     ]
 }
-fn srgb_to_lin(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn lin_to_srgb(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
+use sculta_core::export::{linear_to_srgb as lin_to_srgb, srgb_to_linear as srgb_to_lin};
 
 // ---------------------------------------------------------------- textures
 
