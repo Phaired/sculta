@@ -53,6 +53,8 @@ pub use sculta_core::{TexRef, TexVal};
 pub const SPEC: &str = include_str!("../SPEC.md");
 /// Rarely needed details of [`SPEC`]: shape and text options, placement and UVs on Sculta parts.
 pub const SPEC_MORE: &str = include_str!("../SPEC_MORE.md");
+/// Topic `tex-mesh`: mesh inputs, low poly, look headers, layers, export settings.
+pub const SPEC_MESH: &str = include_str!("../SPEC_MESH.md");
 
 /// Compiles a `.ftex` source for one seed.
 pub fn build(src: &str, seed: u32) -> Result<Compiled, Error> {
@@ -735,9 +737,9 @@ mod tests {
                 .map(str::to_string)
                 .collect()
         };
-        let (a, b) = (words(SPEC), words(SPEC_MORE));
+        let (a, b, c) = (words(SPEC), words(SPEC_MORE), words(SPEC_MESH));
         for f in builtins() {
-            assert!(a.iter().chain(&b).any(|w| w == f), "SPEC lacks `{f}`");
+            assert!(a.iter().chain(&b).chain(&c).any(|w| w == f), "SPEC lacks `{f}`");
         }
     }
 

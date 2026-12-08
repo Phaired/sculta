@@ -10,6 +10,7 @@ use super::{
 };
 use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
+use serde_json::json;
 
 #[expect(clippy::too_many_arguments, reason = "internal step of bake_glb")]
 pub(super) fn bake_material(
@@ -141,6 +142,17 @@ pub(super) fn bake_material(
         })?)
     };
     let mut warn: Vec<String> = c0.warnings.iter().map(|w| format!("{name}: {w}")).collect();
+    // vertex colours do not survive the new geometry: say so rather than drop them silently
+    if prims.iter().any(|p| {
+        glb.json["meshes"][p.mesh]["primitives"][p.prim]["attributes"]
+            .get("COLOR_0")
+            .is_some()
+    }) {
+        warn.push(format!(
+            "'{name}': vertex colours (COLOR_0) dropped: a textured material takes its colours \
+             from the texture"
+        ));
+    }
     if tex.size > max_size {
         warn.push(format!(
             "'{name}': size={} capped at {max_size}px (SCULTA_TEX_MAX=4096 raises the cap)",
@@ -664,6 +676,7 @@ pub(super) fn bake_material(
     // normals PNG: JPEG bends the normals and leaks metalness into dielectrics
     let (b, (o, n)) = rayon::join(
         || match &maps.alpha {
+            None if c0.look.lossless => png_bytes(maps.w, maps.h, 3, &maps.base),
             None => jpeg_bytes(maps.w, maps.h, &maps.base, q),
             Some(a) => {
                 let rgba: Vec<u8> = maps
@@ -737,8 +750,8 @@ pub(super) fn bake_material(
             MAT_BYTES_WARN / 1024
         ));
     }
-    let s = glb.add_sampler(wrap);
-    let base_mime = if maps.alpha.is_some() {
+    let s = glb.add_sampler_filtered(wrap, c0.look.nearest);
+    let base_mime = if maps.alpha.is_some() || c0.look.lossless {
         "image/png"
     } else {
         "image/jpeg"
@@ -752,7 +765,10 @@ pub(super) fn bake_material(
     let tn = n.map(|n| {
         let inn = glb.add_image(n, n_mime, &format!("{name}_normal"));
         let (sn, tc) = match detail {
-            Some(_) => (glb.add_sampler(REPEAT), if detail_uv1 { 1 } else { 0 }),
+            Some(_) => (
+                glb.add_sampler_filtered(REPEAT, c0.look.nearest),
+                if detail_uv1 { 1 } else { 0 },
+            ),
             None => (s, 0),
         };
         (glb.add_texture(inn, sn, &format!("{name}_normal")), tc)
@@ -770,6 +786,9 @@ pub(super) fn bake_material(
     }
     if maps.alpha.is_some() {
         glb.set_alpha_blend(mi);
+    }
+    if c0.look.unlit {
+        glb.set_material_extension(mi, "KHR_materials_unlit", json!({}));
     }
     if let Some(e) = e {
         let ie = glb.add_image(e, "image/jpeg", &format!("{name}_emit"));

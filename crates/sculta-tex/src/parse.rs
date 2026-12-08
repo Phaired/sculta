@@ -218,6 +218,14 @@ pub struct Param {
     pub max: f32,
 }
 
+/// Header flags that change how the images are written, not what they hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Look {
+    pub nearest: bool,
+    pub lossless: bool,
+    pub unlit: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub params: Vec<Param>,
@@ -226,6 +234,9 @@ pub struct Program {
     pub aa: u32,
     pub scale: f32,
     pub bump: f32,
+    /// Look of the baked images: nearest filtering (`filter nearest`), lossless base colour
+    /// (`lossless`), no lighting in viewers (`unlit`).
+    pub look: Look,
     pub stmts: Vec<Stmt>,
     pub defs: Vec<Def>,
 }
@@ -687,6 +698,7 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
         aa: 1,
         scale: 1.0,
         bump: 1.0,
+        look: Look::default(),
         stmts: vec![],
         defs: vec![],
     };
@@ -763,8 +775,10 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
             }
             match (toks.first(), toks.get(1)) {
                 (Some(Tok::Id(k)), t)
-                    if matches!(k.as_str(), "size" | "aa" | "scale" | "bump" | "tile")
-                        && t != Some(&Tok::Eq) =>
+                    if matches!(
+                        k.as_str(),
+                        "size" | "aa" | "scale" | "bump" | "tile" | "filter" | "lossless" | "unlit"
+                    ) && t != Some(&Tok::Eq) =>
                 {
                     header(&mut p, k, &toks[1..], line)?;
                 }
@@ -909,6 +923,13 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
         "aa" => p.aa = (num(0)? as u32).clamp(1, 4),
         "scale" => p.scale = num(0)?,
         "bump" => p.bump = num(0)?,
+        "filter" => match rest.first() {
+            Some(Tok::Id(f)) if f == "nearest" => p.look.nearest = true,
+            Some(Tok::Id(f)) if f == "linear" => p.look.nearest = false,
+            _ => return err(line, "`filter` expects `nearest` or `linear`"),
+        },
+        "lossless" => p.look.lossless = true,
+        "unlit" => p.look.unlit = true,
         _ => unreachable!(),
     }
     Ok(())

@@ -30,7 +30,7 @@ Patterns → fields (`.name`):
 - `wood(p, rings=12, cut=0, depth=0.6, taper=0.3, irr=0.5, pores=0, rays=0, knots=0, early=0.25, diffuse=0)`: x = grain, a board per y unit; `cut` 0 flat, 1 quarter, 2 end → `.t` (years), `.ring` (0 early → 1 late), `.pore`, `.ray`, `.board`, `.edge`, `.knot`.
 - `weave(p, pat=0, a=2, b=1, w=0.9, irr=0.3)`: a yarn per unit; `pat` 0 plain, 1 twill a/b, 2 satin → `.h`, `.warp`, `.id`, `.fiber`, `.gap`.
 
-Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)`, `star(p, r, n=5, inner=0.5)`, `poly(p, v1, …)`, `seg(p, a, b)`, `bez(p, a, b, c)`, `textd(…)`; `smin(a, b, k=0.05)`, `rot(p, deg)`, `radial(p, n)`. Masks: `fill(d)`, `stroke(d, w)`, `bevel(d, w)`, `glow(d, r)`.
+Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)`, `ellipse star poly seg bez textd`, `smin rot radial`. Masks: `fill(d)`, `stroke(d, w)`, `bevel glow`.
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`); check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.

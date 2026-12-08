@@ -1870,3 +1870,44 @@ fn bake_merge_by_material_keeps_geometry_and_parts() {
     };
     assert_eq!(count(&g), count(&g0));
 }
+
+/// `filter nearest`, `lossless`, `unlit` headers: crisp sampler, PNG base colour,
+/// KHR_materials_unlit (used, not required); vertex colours dropped with a warning.
+#[test]
+fn bake_look_headers_and_vertex_colours() {
+    let src =
+        "size 32 tile\nfilter nearest\nlossless\nunlit\nbase = mix(#ff0000, #0000ff, uv.x > 0.5)";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let m = &g.json["materials"][0];
+    assert!(m["extensions"].get("KHR_materials_unlit").is_some());
+    assert!(g.json.get("extensionsRequired").is_none());
+    let t = &g.json["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        .as_u64()
+        .unwrap() as usize];
+    let smp = &g.json["samplers"][t["sampler"].as_u64().unwrap() as usize];
+    assert_eq!(smp["magFilter"], 9728);
+    assert_eq!(
+        g.json["images"][t["source"].as_u64().unwrap() as usize]["mimeType"],
+        "image/png"
+    );
+    // the preview shows the unlit colour as is
+    let view = crate::preview::parse_cam("0,0.6,0.01:0,0,0:30").unwrap();
+    let img = crate::preview::Scene::from_bytes(&g.to_bytes().unwrap())
+        .unwrap()
+        .render(32, 32, view);
+    assert!(!img.is_empty());
+    assert!(crate::build("size 16\nfilter blurry\nbase = rgb(1)", 1).is_err());
+
+    // COLOR_0 on the input: a warning
+    let glb =
+        sculta_core::export::write_glb_bytes(&textured(bevelled_slab(), tex(TILE)), true).unwrap();
+    let mut g = Glb::from_bytes(&glb).unwrap();
+    let n = g.json["meshes"][0]["primitives"][0]["attributes"]["NORMAL"].clone();
+    g.json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = n;
+    let (_, rep) = bake_glb(&g.to_bytes().unwrap(), Path::new("."), &BakeOpts::default()).unwrap();
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("COLOR_0")),
+        "{:?}",
+        rep.warnings
+    );
+}

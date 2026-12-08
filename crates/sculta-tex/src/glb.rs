@@ -23,6 +23,8 @@ pub const REPEAT: u32 = 10497;
 pub const CLAMP_TO_EDGE: u32 = 33071;
 
 const LINEAR: u32 = 9729;
+const NEAREST: u32 = 9728;
+const NEAREST_MIPMAP_LINEAR: u32 = 9986;
 const LINEAR_MIPMAP_LINEAR: u32 = 9987;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
@@ -683,7 +685,18 @@ impl Glb {
     /// Adds a sampler (same wrap S/T, mag LINEAR, min LINEAR_MIPMAP_LINEAR) -> index.
     /// Reuses an identical existing sampler.
     pub fn add_sampler(&mut self, wrap: u32) -> usize {
-        let s = json!({"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": wrap, "wrapT": wrap});
+        self.add_sampler_filtered(wrap, false)
+    }
+
+    /// [`Self::add_sampler`], with mag NEAREST and min NEAREST_MIPMAP_LINEAR when `nearest`
+    /// (crisp texels up close: pixel art, flat low-poly colours).
+    pub fn add_sampler_filtered(&mut self, wrap: u32, nearest: bool) -> usize {
+        let (mag, min) = if nearest {
+            (NEAREST, NEAREST_MIPMAP_LINEAR)
+        } else {
+            (LINEAR, LINEAR_MIPMAP_LINEAR)
+        };
+        let s = json!({"magFilter": mag, "minFilter": min, "wrapS": wrap, "wrapT": wrap});
         let samplers = arr_mut(&mut self.json, "samplers");
         if let Some(i) = samplers.iter().position(|x| *x == s) {
             return i;

@@ -3,7 +3,7 @@ Complements `sculta tex --spec`.
 
 ## Language details
 - `^` with a negative base needs an integer exponent. French colour names work too. Inputs default to 1 in `sculta tex` (`--set face=0`).
-- `emit` × `mat(emissive=)`, > 1 glows; layers: `coat` `coat_rough` `specular` `ior` `sheen` (rgb) `sheen_rough` `aniso` `aniso_rot` (deg) `transmission` (0..1).
+- `emit` is multiplied by `mat(emissive=)`. `clamp(x)` = 0..1, `clamp(x, lo, hi)`.
 - `sel` clamps its index and takes any type; `blur` r × width; `grad(d)`: `dot(grad(d), vec(-1,-1))` lights a bevel.
 - `bricks` `jitter` shifts vertical joints. `grid` `.id` = j*nx+i, `.line` includes the frame. `wood`: p in board widths, counts per board, `diffuse=1` even pores. `weave`: warp along y, `.warp` 1 on top, satin = a ends, step b. `hash(floor(w.t))` varies per wood ring. `irregular`: rings `fract(irregular(length(p)*9))`.
 - Leather/cracks: `voronoi(warp(p))`, `.f2 - .f1`.

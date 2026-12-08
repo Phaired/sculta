@@ -117,8 +117,12 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
         };
         match a {
             "--spec" => {
-                let more = args.get(i + 1).map(String::as_str) == Some("more");
-                println!("{}", if more { sculta_tex::SPEC_MORE } else { sculta_tex::SPEC });
+                let spec = match args.get(i + 1).map(String::as_str) {
+                    Some("more") => sculta_tex::SPEC_MORE,
+                    Some("mesh") => sculta_tex::SPEC_MESH,
+                    _ => sculta_tex::SPEC,
+                };
+                println!("{spec}");
                 return Ok(());
             }
             "-h" | "--help" => {

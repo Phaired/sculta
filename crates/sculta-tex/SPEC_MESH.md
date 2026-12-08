@@ -1,0 +1,37 @@
+# .ftex on the mesh: inputs, low poly, look, layers
+Complements `sculta tex --spec`.
+
+## Mesh inputs
+A .ftex that reads one of these is painted over the part's own surface (one atlas, uniform px per metre) instead of a tile or a face image:
+- `wpos` world position (script frame, Z up, metres), `n` surface normal (vec3).
+- `fid`, `iid`: random 0..1 per facet (flat region) / per instance; `fpos` the facet's centre: one value per facet.
+- `edge`: metres to the facet's nearest sharp edge (> 10° bend); `curv`: that edge's bend (1 = 90° convex, -1 concave).
+Not with `tile`, `blur`, `grad`. `uv` still runs over each region in metres / `tile`.
+
+Low poly (one flat colour per facet, light from above):
+```
+size 512
+filter nearest
+k = smoothstep(0.2, 0.9, n.z)
+base = mix(#6b4a2b, #6fae3c, k) * (0.85 + 0.3*fid)
+rough = 0.9
+```
+Worn edges: `base = mix(paint, metal_c, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`. Snow on tops: `mix(rock, white, smoothstep(0.6, 0.8, n.z + 0.2*noise(wpos.xy*3)))`. Strata: `stripes(wpos.z*8)`.
+
+## Look headers
+- `filter nearest`: crisp texels up close (pixel art, flat colours); default `linear`.
+- `lossless`: base colour as PNG, not JPEG (flat areas, sharp pixel edges).
+- `unlit`: shown as is, no lighting (`KHR_materials_unlit`: stylised, baked light).
+
+## Layers
+Extra outputs, each a glTF extension (a constant → a factor, a varying value → a map; unset → nothing):
+- `coat` (0..1 clear varnish), `coat_rough` (0.03).
+- `specular` (1: dielectric reflection strength), `ior` (1.5, one value per material).
+- `sheen` (rgb, cloth rim), `sheen_rough` (0.5).
+- `aniso` (0..1 brushed metal), `aniso_rot` (deg).
+- `transmission` (0..1, thin glass).
+- `emit` above 1 glows (emissive strength); `mat(emissive_strength=)` multiplies it.
+Reflections by material: chrome `rough=0.03 metal=1`, brushed steel `rough=0.3 metal=1 aniso=0.6`, varnish `rough=0.5 coat=1 coat_rough=0.05`, raw wood `rough=0.7`, glossy plastic `rough=0.15`, ceramic glaze `rough=0.1 coat=0.5`, velvet `rough=0.9 sheen=#888`.
+
+## Export
+Base JPEG, roughness/metal and normals PNG; constant maps become factors. Settings (environment): `SCULTA_TEX_MAX=1024|4096` (largest image, default 2048), `SCULTA_TEX_NORMAL_PNG_KB` (heavier normal maps become JPEG, default 1024), `SCULTA_TEX_MERGE=1` (one mesh per opaque material: fewer draw calls, parts no longer nodes).

@@ -320,6 +320,8 @@ struct Mat {
     normal_uv: f32,
     /// `KHR_materials_emissive_strength`.
     emit_k: f32,
+    /// `KHR_materials_unlit`.
+    unlit: bool,
     occlusion: bool,
     normal_scale: f32,
     blend: bool,
@@ -556,6 +558,7 @@ impl Scene {
                     &m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"],
                     1.0,
                 ),
+                unlit: m["extensions"].get("KHR_materials_unlit").is_some(),
                 normal_scale: fnum(&m["normalTexture"]["scale"], 1.0),
                 blend: m["alphaMode"].as_str() == Some("BLEND"),
                 transmission: fnum(
@@ -599,6 +602,7 @@ impl Scene {
             normal_tex: None,
             normal_uv: 1.0,
             emit_k: 1.0,
+            unlit: false,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
@@ -621,6 +625,7 @@ impl Scene {
             normal_tex: None,
             normal_uv: 1.0,
             emit_k: 1.0,
+            unlit: false,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
@@ -1215,6 +1220,10 @@ impl Scene {
             col = add(mul(col, 1.0 - fc), layer);
         }
 
+        // KHR_materials_unlit: the base colour as is (glTF: no lighting)
+        if m.unlit {
+            col = base;
+        }
         if m.blend {
             let a = (alpha * (1.0 - 0.5 * m.transmission)).clamp(0.0, 1.0);
             // diffuse attenuated by alpha, specular kept (glass reflections)

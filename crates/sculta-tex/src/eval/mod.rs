@@ -272,6 +272,7 @@ pub struct Compiled {
     pub tile: bool,
     pub aa: u32,
     pub bump: f32,
+    pub look: crate::parse::Look,
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
     /// The source reads a mesh input ([`MESH`]): the bake lays it out over the mesh surface.
@@ -1040,6 +1041,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         tile: p.tile,
         aa: p.aa,
         bump: p.bump,
+        look: p.look,
         uses_face: cx.used[0],
         uses_mesh: cx.mesh,
         uses_aspect: cx.used[1],
