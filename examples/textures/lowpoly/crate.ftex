@@ -1,0 +1,8 @@
+size 32 tile
+filter nearest
+lossless
+b = bricks(uv*vec(1, 4), w=1, h=1, mortar=0.12, offset=0, bevel=0)
+g = dither(0.35 + 0.4*b.local.x*fbm(vec(uv.x*3, b.id*9)), levels=4)
+frame = max(step(uv.x, 0.12) + step(0.88, uv.x), step(uv.y, 0.12) + step(0.88, uv.y))
+base = mix(ramp(g, #5a3a1e, #8a5a2c, #b07a3c, #d19a52), #3d2814, max(1 - b.mask, frame*0.8))
+rough = 0.9

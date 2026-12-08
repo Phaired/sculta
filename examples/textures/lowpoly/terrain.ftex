@@ -1,0 +1,11 @@
+size 1024
+filter nearest
+slope = 1 - n.z
+h = fpos.z
+grass = ramp(fid, #4f8a2e, #6aa83a, #84bd4a)
+rock = ramp(fid, #6d655c, #857b70, #9b9184)
+snow = mix(#e8eef2, #ffffff, fid)
+c = mix(grass, rock, step(0.28, slope))
+c = mix(c, #c9b27a, step(h, -0.12))
+base = mix(c, snow, step(0.55, h + 0.15*fid)*step(slope, 0.5))
+rough = 0.9

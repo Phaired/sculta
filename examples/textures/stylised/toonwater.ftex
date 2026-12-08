@@ -1,0 +1,6 @@
+size 512 tile
+v = voronoi(warp(pos*5, amount=0.25), jitter=1)
+foam = outline(step(0.07, v.edge), w=0.006)
+deep = ramp(posterize(fbm(pos*2, oct=3), 4), #0f3d6e, #1b6fa8, #2a9fd0, #5cc8e6)
+base = mix(deep, #e8f7ff, max(foam, step(v.edge, 0.025)))
+rough = 0.15

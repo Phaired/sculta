@@ -1,0 +1,5 @@
+size 512 tile
+h = chevron(pos*5, n=4)
+g = fbm(vec(h.local.x*6, h.local.y*0.6) + h.id*13, oct=4)
+base = mix(#3b2617, #b98a55*(0.8 + 0.35*h.id)*(0.85 + 0.3*g), h.mask)
+height = 0.5*h.mask

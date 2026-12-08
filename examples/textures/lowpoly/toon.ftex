@@ -1,0 +1,6 @@
+# Flat toon colour for low-poly characters: two shades, lit from above
+size 64
+filter nearest
+param color = #808080
+base = color*(0.78 + 0.22*step(0.4, n.z))
+rough = 0.8

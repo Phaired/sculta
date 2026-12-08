@@ -1,0 +1,6 @@
+size 512 tile
+m = fill(circle(fract(pos*3) - 0.5, 0.3)) * (fbm(pos*4) > 0.45)
+d = dist(m)
+base = mix(#20304a, #f2c14e, m)
+base = mix(base, #111111, outline(m, w=0.006))
+base = mix(base, #e85d4a, (d > 0.0)*(d < 0.03)*0.35)

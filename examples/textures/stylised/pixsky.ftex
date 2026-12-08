@@ -1,0 +1,5 @@
+size 64 tile
+filter nearest
+lossless
+t = 1 - uv.y + 0.15*(fbm(pos*3, oct=2) - 0.5)
+base = ramp(dither(t, levels=5), #2b1b4a, #6b2f6e, #c8506a, #f08a4b, #ffd27a)

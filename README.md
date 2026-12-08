@@ -15,6 +15,7 @@
   <a href="#the-palette">Palette</a> ·
   <a href="#from-ten-lines-to-a-material">Code ↔ render</a> ·
   <a href="#scenes">Scenes</a> ·
+  <a href="#from-realistic-to-low-poly">Low poly</a> ·
   <a href="#writing-materials-with-an-llm">LLM loop</a> ·
   <a href="#limits">Limits</a>
 </p>
@@ -28,7 +29,7 @@ This fork of [Sculta](https://github.com/wrong-nebula/sculta) adds **`.ftex`**, 
 <table>
 <tr>
 <td align="center" width="25%"><h2>152</h2><sub>tokens for a material<br>(median of 25, o200k)</sub></td>
-<td align="center" width="25%"><h2>1,595</h2><sub>tokens for the whole<br>language reference</sub></td>
+<td align="center" width="25%"><h2>1,600</h2><sub>tokens for the whole<br>language reference</sub></td>
 <td align="center" width="25%"><h2>0.07 s</h2><sub>to bake one material<br>(median, 512 px, CPU)</sub></td>
 <td align="center" width="25%"><h2>0</h2><sub>GPUs, image files<br>or texture downloads</sub></td>
 </tr>
@@ -110,6 +111,58 @@ Whole assets, geometry and textures, written as Sculta scripts and exported as o
 </tr>
 </table>
 
+## From realistic to low poly
+
+The same language does stylised work. A part piped through `flat()` keeps one normal per facet, and the mesh inputs (`n`, `fpos`, `fid`, `wpos`) let a material pick one flat colour per facet. Header lines switch the look: `filter nearest` for crisp pixels, `lossless` for exact palettes, `unlit` for flat shading.
+
+<p align="center">
+  <img src="docs/showcase/lowpoly.jpg" alt="Low-poly island: faceted grass, rock and snow, a pine tree, a mossy boulder, a crate and a blocky character" width="100%">
+</p>
+
+<table>
+<tr>
+<td width="55%"><img src="docs/showcase/lowpoly_close.jpg" alt="Close-up of the low-poly character next to a pixel-art crate"></td>
+<td>
+
+The whole island is [ten lines of Sculta](examples/textures/lowpoly/lowpoly.sculta). Its terrain is one material that reads the slope and height of each facet:
+
+```glsl
+size 1024
+filter nearest
+slope = 1 - n.z
+h = fpos.z
+grass = ramp(fid, #4f8a2e, #6aa83a, #84bd4a)
+rock = ramp(fid, #6d655c, #857b70, #9b9184)
+snow = mix(#e8eef2, #ffffff, fid)
+c = mix(grass, rock, step(0.28, slope))
+c = mix(c, #c9b27a, step(h, -0.12))
+base = mix(c, snow, step(0.55, h + 0.15*fid)*step(slope, 0.5))
+rough = 0.9
+```
+
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/showcase/stylised.jpg" alt="Eight stylised patterns: honeycomb, herringbone, chevron, scattered leaves, outlined blobs, toon water, posterized map, pixel-art sky" width="100%">
+</p>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/showcase/solid_noise.jpg" alt="A sphere and a cube in the same stone, with no seams, on a honeycomb floor"></td>
+<td>
+
+### No UVs needed
+
+Noise also takes a 3D point. `fbm(wpos*6)` samples the solid at each surface point, so the stone runs across the sphere and around the cube's corners without a seam. 2D patterns such as the blocks go through a triplanar blend on `n`. Source: [`stone3d.ftex`](examples/textures/stylised/stone3d.ftex), [`solid.sculta`](examples/textures/stylised/solid.sculta).
+
+</td>
+</tr>
+</table>
+
+Every pattern above is in [`examples/textures/stylised/`](examples/textures/stylised/), 3 to 10 lines each.
+
 ## What's in the language
 
 | Family | Built-ins |
@@ -119,7 +172,9 @@ Whole assets, geometry and textures, written as Sculta scripts and exported as o
 | Layouts | `bricks` `tiles` `grid` `stripes` |
 | Natural structures | `wood` (rings, cathedrals, pores, rays, knots; flat, quarter or end grain), `weave` (plain, twill, satin) |
 | Vector drawing | SDFs `circle rect ellipse star poly seg bez`, `smin` `rot` `radial`, masks `fill stroke bevel glow`, `text` |
-| Language | params, `def` functions, loops `sum/min/max(i, 0..n, …)`, per-seed `rand`/`pick`, swizzles, colours |
+| Stylised | `ramp` `posterize` `hex` `herringbone` `chevron` `dist` `outline` `dither` |
+| Mesh inputs | `wpos` `n` `fpos` `fid` `iid` `edge` `curv` (3D noise, one colour per facet, worn edges) |
+| Language | params, `use "…"` imports, `def` functions, loops `sum/min/max(i, 0..n, …)`, per-seed `rand`/`pick`, swizzles, colours |
 
 And in a scene:
 
@@ -134,7 +189,7 @@ And in a scene:
 
 The loop that produced the palette:
 
-1. **Load the reference.** `sculta tex --spec` (1,595 tokens) in the system prompt, or `inspect({topic: "tex"})` over MCP. Rare details sit in `--spec more` (1,261 tokens), read only when needed.
+1. **Load the reference.** `sculta tex --spec` (1,600 tokens) in the system prompt, or `inspect({topic: "tex"})` over MCP. Rare details sit in `--spec more` (1,264 tokens), read only when needed.
 2. **Ask.** *"Carrara marble, soft grey veins, polished."* The model answers with about 150 tokens of `.ftex`.
 3. **Check.** `sculta tex m.ftex --check` names the line of each error and suggests a fix (`did you mean 'fbm'?`).
 4. **Look.** `--seeds 1..4` writes a contact sheet; `sculta tex preview scene.glb out.png` renders a baked GLB, PBR-lit, without a GPU.
@@ -145,7 +200,6 @@ The loop that produced the palette:
 - **Baked images weigh.** The roulette GLB is about 18 MB. Sculta warns above 2 MB per material and caps images at 4096 px.
 - **CPU baking.** Multi-threaded; big atlases with many variants take seconds, not milliseconds.
 - **Tiling is strict.** Rotations that are not multiples of 45° and non-integer ratios are refused, with an error that suggests the fix.
-- **No imports on this branch.** A recipe is one whole file.
 
 <sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched. Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
 

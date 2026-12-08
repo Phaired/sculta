@@ -1,0 +1,5 @@
+# Low-poly leaves: darker facets underneath
+size 256
+filter nearest
+base = ramp(fid, #2f6b34, #3c8a3f, #4fa34a)*(0.75 + 0.3*n.z)
+rough = 0.85

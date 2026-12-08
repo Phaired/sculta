@@ -1,0 +1,5 @@
+# Low-poly bark: one flat brown per facet
+size 256
+filter nearest
+base = ramp(fid, #4a3220, #5c3f27, #6e4c2f)
+rough = 0.9

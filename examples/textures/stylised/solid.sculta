@@ -1,0 +1,4 @@
+# One solid-noise stone (stone3d.ftex) on a sphere and a cube: no UVs, no seams
+ball = sphere(0.5, segs=64, rings=32) | move(-0.75, 0, 0.55) | mat("stone", tex="stone3d.ftex")
+cube = box(0.8, 0.8, 0.8) | move(0.75, 0.1, 0.45) | mat("stone")
+floor = box(3.2, 2.2, 0.05) | move(0, 0, 0.025) | mat("hex", tex="hex.ftex", tile=1.1)

@@ -1,0 +1,6 @@
+# Low-poly boulder: grey sides, moss on the facets facing up
+size 256
+filter nearest
+rock = ramp(fid, #6f6a64, #827c74, #98918a)
+base = mix(rock, #5f8f3a, step(0.6, n.z + 0.2*fid))
+rough = 0.9
