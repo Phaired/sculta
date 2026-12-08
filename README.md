@@ -1,14 +1,38 @@
-# Sculta + procedural textures
+<p align="center">
+  <img src="docs/showcase/banner.jpg" alt="sculta · tex: nine procedural materials on spheres and slabs, rendered in Blender Cycles" width="100%">
+</p>
 
-**Materials an AI agent writes in ten lines.** This fork of [Sculta](https://github.com/wrong-nebula/sculta) adds `.ftex`, a small language for procedural PBR textures. A model writes a material as a few lines of maths, Sculta bakes it into the `.glb` next to the geometry: base colour, roughness, metalness and a normal map, tiled without seams, laid on the parts automatically.
+<p align="center">
+  <a href="https://github.com/wrong-nebula/sculta/pull/335"><img src="https://img.shields.io/badge/upstream-PR%20%23335-8250df?style=flat-square" alt="Upstream PR #335"></a>
+  <a href="https://github.com/wrong-nebula/sculta/issues/334"><img src="https://img.shields.io/badge/design-issue%20%23334-555?style=flat-square" alt="Design issue #334"></a>
+  <img src="https://img.shields.io/badge/Rust-CPU%20only-b7410e?style=flat-square" alt="Rust, CPU only">
+  <img src="https://img.shields.io/badge/output-glTF%202.0%20PBR-2f6f4f?style=flat-square" alt="glTF 2.0 PBR">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
+</p>
 
-<p align="center"><img src="docs/showcase/hero.jpg" alt="Sixteen procedural materials on spheres and planes" width="100%"></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#the-palette">Palette</a> ·
+  <a href="#from-ten-lines-to-a-material">Code ↔ render</a> ·
+  <a href="#scenes">Scenes</a> ·
+  <a href="#writing-materials-with-an-llm">LLM loop</a> ·
+  <a href="#limits">Limits</a>
+</p>
 
-The texture work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design discussion: [#334](https://github.com/wrong-nebula/sculta/issues/334)). It is **opt-in**: the `tex` Cargo feature. Without it Sculta builds and behaves exactly as upstream, and `mat(tex=…)` falls back to a flat colour.
+This fork of [Sculta](https://github.com/wrong-nebula/sculta) adds **`.ftex`**, a small language for procedural PBR textures. A model writes a material as a few lines of maths. Sculta bakes it straight into the `.glb`, next to the geometry: base colour, roughness, metalness and a normal map, seamless, with UVs laid out on every part.
 
-- 25 materials in the [palette](#the-palette), **152 tokens** each at the median (96 to 264, o200k).
-- The whole language reference ([`SPEC.md`](crates/sculta-tex/SPEC.md)) is **1,595 tokens**, small enough to sit in a system prompt.
-- Baking is CPU-only and deterministic: 0.03 to 0.16 s per material at 512–1024 px.
+<p align="center">
+  <img src="docs/showcase/turntable.gif" alt="Oak, Carrara marble, rusted steel and brick spheres turning under studio light" width="100%">
+</p>
+
+<table>
+<tr>
+<td align="center" width="25%"><h2>152</h2><sub>tokens for a material<br>(median of 25, o200k)</sub></td>
+<td align="center" width="25%"><h2>1,595</h2><sub>tokens for the whole<br>language reference</sub></td>
+<td align="center" width="25%"><h2>0.07 s</h2><sub>to bake one material<br>(median, 512 px, CPU)</sub></td>
+<td align="center" width="25%"><h2>0</h2><sub>GPUs, image files<br>or texture downloads</sub></td>
+</tr>
+</table>
 
 ## Quick start
 
@@ -16,10 +40,10 @@ The texture work is proposed upstream in [wrong-nebula/sculta#335](https://githu
 git clone https://github.com/Phaired/sculta && cd sculta
 cargo build --release -p sculta-cli --features tex
 
-# one material: base / orm / normal PNGs + a contact sheet
-target/release/sculta tex examples/textures/recipes/wood.ftex --seeds 1..4 --out out
+# one material → base / orm / normal PNGs + a contact sheet
+target/release/sculta tex docs/showcase/palette/06_marble.ftex --seeds 1..4 --out out
 
-# a textured scene: geometry + baked images in one GLB
+# a textured scene → geometry and baked images in one GLB
 cd examples/textures && ../../target/release/sculta eval --scene --out roulette.glb roulette.sculta
 ```
 
@@ -29,133 +53,104 @@ On a part, a texture is one more argument to `mat()`:
 top = box(1.2, 0.6, 0.03) | mat("oak", tex="oak.ftex", tile=0.6, along="long")
 ```
 
-## What it looks like
-
-<table>
-<tr>
-<td colspan="2"><img src="docs/showcase/roulette.jpg" alt="Roulette table: felt layout, varnished wood, leather, brass"><br><b>Roulette table</b>: printed felt layout, varnished wood, quilted leather, brass, numbered pockets (one variant per instance).</td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/showcase/roulette_wheel.jpg" alt="Roulette wheel close-up"><br>37 numbered pockets from one <code>.ftex</code> and a list of labels.</td>
-<td width="50%"><img src="docs/showcase/roulette_lowpoly.jpg" alt="Low-poly roulette table"><br>The same table, low poly: the textures carry the detail.</td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/showcase/slot_machine.jpg" alt="Slot machine"><br><b>Slot machine</b>: quilted cabinet, reels, pay table, lit sign.</td>
-<td width="50%"><img src="docs/showcase/shelf.jpg" alt="Store shelf"><br><b>Store shelf</b>: painted steel, labels with per-instance brands and prices.</td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/showcase/room.jpg" alt="Bedroom: oak furniture, parquet, rug, curtains"><br><b>Bedroom</b>: oak furniture (flat-sawn boards, cathedral grain), parquet with a pore detail map, a wool rug, linen curtains, a quilted mattress.</td>
-</tr>
-<tr>
-<td width="50%"><img src="docs/showcase/room_bed.jpg" alt="Bed close-up"></td>
-<td width="50%"><img src="docs/showcase/room_desk.jpg" alt="Desk close-up"></td>
-</tr>
-</table>
-
-All images are Sculta GLBs rendered in macOS Preview (Quick Look); nothing was painted or retouched. The roulette and shelf scripts are in [`examples/textures/`](examples/textures/).
+The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and behaves exactly as upstream, and `mat(tex=…)` falls back to a flat colour.
 
 ## The palette
 
-<p align="center"><img src="docs/showcase/palette.jpg" alt="25 materials on lit spheres and planes" width="100%"></p>
+<p align="center">
+  <img src="docs/showcase/palette.jpg" alt="25 procedural materials, each on a sphere resting on a slab of the same material, with its token count" width="100%">
+</p>
 
-Oak, walnut, maple, pine bark, granite, Carrara marble, concrete, brushed steel, rust, leather, linen, denim, glazed tiles, terracotta, cracked earth, sand, brick, slate, cork, hammered copper, wool knit, cobblestones, painted plaster, terrazzo, parquet. Every source is in [`docs/showcase/palette/`](docs/showcase/palette/), 7 to 11 lines each.
+Twenty-five materials, **7 to 11 lines each**, from woods and stone to metal, cloth and masonry. Every source is in [`docs/showcase/palette/`](docs/showcase/palette/).
+
+## From ten lines to a material
+
+Each card is the whole source of the material next to its Cycles render. The swatches stand for the colour literals.
+
+<p align="center">
+  <a href="docs/showcase/palette/06_marble.ftex"><img src="docs/showcase/card_marble.jpg" alt="Carrara marble, 9 lines of .ftex, next to its render" width="100%"></a>
+  <a href="docs/showcase/palette/09_rust.ftex"><img src="docs/showcase/card_rust.jpg" alt="Rusted steel, 11 lines of .ftex: metal where the steel shows, matte where the rust grows" width="100%"></a>
+  <a href="docs/showcase/palette/17_brick.ftex"><img src="docs/showcase/card_brick.jpg" alt="Red brick, 9 lines of .ftex, next to its render" width="100%"></a>
+  <a href="docs/showcase/palette/25_parquet.ftex"><img src="docs/showcase/card_parquet.jpg" alt="Oak parquet, 10 lines of .ftex: each plank cut from its own board" width="100%"></a>
+</p>
 
 <table>
 <tr>
-<td width="46%"><img src="docs/showcase/mat_marble.jpg" alt="Carrara marble: sphere and plane" width="100%"><br><b>Carrara marble</b> · 138 tokens</td>
-<td><pre lang="ftex"># Carrara marble: grey veins from warped ridged noise, polished
-size 512 tile
-scale 2
-q = warp(pos*2, amount=0.7, oct=4)
-v = ridged(q*vec(1, 2.5), oct=5)
-fine = ridged(q*6, oct=3)
-base = mix(#f2f0ec, #6f747b, smoothstep(0.62, 0.95, v))*(1 - 0.18*smoothstep(0.7, 0.95, fine))
-rough = 0.1
-height = 0.5</pre></td>
-</tr>
-<tr>
-<td width="46%"><img src="docs/showcase/mat_brick.jpg" alt="Red brick: sphere and plane" width="100%"><br><b>Red brick</b> · 163 tokens</td>
-<td><pre lang="ftex"># Red brick wall: running bond, chipped edges, varied bricks
-size 512 tile
-scale 4
-b = bricks(pos*vec(1, 2), w=2, h=1, mortar=0.08, jitter=0.1)
-n = fbm(pos*8)
-c = mix(#7c2f1f, #b5543a, b.id)*(0.8 + 0.4*n)
-base = mix(#b8b0a2*(0.8 + 0.3*n), c, b.mask)
-rough = 0.85
-height = 0.25 + 0.6*smoothstep(0, 0.08, b.edge + 0.05*(n - 0.5))</pre></td>
-</tr>
-<tr>
-<td width="46%"><img src="docs/showcase/mat_rust.jpg" alt="Rusted steel: sphere and plane" width="100%"><br><b>Rusted steel</b> · 210 tokens</td>
-<td><pre lang="ftex"># Rusted steel: orange scale spreading over grey steel, pitting
-size 512 tile
-scale 3
-r = fbm(warp(pos*2, amount=0.5), oct=6)
-mask = smoothstep(0.38, 0.55, r)
-pit = 1 - smoothstep(0.05, 0.15, voronoi(pos*30).f1)
-rc = mix(#6e2a12, #b5602e, fbm(pos*18))*(0.8 + 0.3*fbm(pos*60))
-base = mix(#7d7f84*(0.85 + 0.2*fbm(pos*8)), rc, mask)*(1 - 0.35*pit*mask)
-metal = 1 - mask
-rough = mix(0.4, 0.95, mask)
-height = 0.5 + 0.15*mask - 0.1*pit*mask</pre></td>
-</tr>
-<tr>
-<td width="46%"><img src="docs/showcase/mat_denim.jpg" alt="Denim twill: sphere and plane" width="100%"><br><b>Denim twill</b> · 141 tokens</td>
-<td><pre lang="ftex"># Denim: 3/1 twill, indigo warp over white weft, faded
-size 512 tile
-scale 64
-t = weave(pos, pat=1, a=3, b=1, w=0.92, irr=0.4)
-fade = fbm(pos*0.05, oct=3)
-c = mix(#e8e4da, mix(#1f2f57, #4a6496, fade), t.warp)
-base = c*(0.65 + 0.4*t.h)*(0.9 + 0.15*t.fiber)
-rough = 0.85
-height = t.h</pre></td>
+<td width="360" align="center"><img src="docs/showcase/seeds.gif" alt="The oak recipe baked with seeds 1 to 6, crossfaded" width="360"></td>
+<td>
+
+### One recipe, endless boards
+
+`--seeds 1..6` bakes the same oak recipe six times. Every seed is a new log: other rings, other knots, other figure. In a scene, `variants=N` gives each instance its own seed, packed into one atlas.
+
+*(The GIF crossfades between six separate bakes.)*
+
+</td>
 </tr>
 </table>
 
-## The building blocks
+## Scenes
+
+Whole assets, geometry and textures, written as Sculta scripts and exported as one GLB each.
+
+<table>
+<tr>
+<td colspan="2"><img src="docs/showcase/scene_roulette.jpg" alt="Roulette table with printed felt layout, varnished wood, quilted leather, brass and chips"><br><b>Roulette table</b>: printed felt layout, varnished wood, quilted leather, brass rail. Script: <a href="examples/textures/roulette.sculta"><code>roulette.sculta</code></a>.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/showcase/scene_wheel.jpg" alt="Close-up of the roulette wheel"><br>37 numbered pockets from one <code>.ftex</code> and a list of labels.</td>
+<td width="50%"><img src="docs/showcase/scene_lowpoly.jpg" alt="Low-poly version of the roulette table"><br>A low-poly variant: the textures carry the detail.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/showcase/scene_slot.jpg" alt="Slot machine with quilted red cabinet, reels and lit marquee"><br><b>Slot machine</b>: quilted cabinet, reels, pay table, marquee.</td>
+<td width="50%"><img src="docs/showcase/scene_shelf.jpg" alt="Grocery shelf with bottles, cans and cereal boxes"><br><b>Store shelf</b>: painted steel, per-instance brands and price tags. Script: <a href="examples/textures/shelf.sculta"><code>shelf.sculta</code></a>.</td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/showcase/scene_room.jpg" alt="Bedroom with oak furniture, parquet, wool rug and linen curtains"><br><b>Bedroom</b>: oak furniture with flat-sawn boards, parquet with a pore detail map, wool rug, linen curtains.</td>
+</tr>
+</table>
+
+## What's in the language
 
 | Family | Built-ins |
 |---|---|
-| Noise | `noise`, `perlin`, `fbm`, `ridged`, `warp`, `gauss`, `blur`, `grad` |
-| Cells & scatter | `voronoi` (`.f1 .f2 .edge .id .cell`), `cells`, `scatter` (sparse spots), `irregular` (uneven spacing: rings, strata) |
-| Layouts | `bricks`, `tiles`, `grid` (labels in cells), `stripes` |
-| Natural structures | `wood` (boards cut from a log: rings, cathedrals, pores, rays, knots; flat, quarter or end grain), `weave` (plain, twill, satin, with crimp and slubs) |
-| Vector drawing | signed distances `circle rect ellipse star poly seg bez`, `smin`, `rot`, `radial`, masks `fill stroke bevel glow`, `text` / `textd` |
+| Noise | `noise` `perlin` `fbm` `ridged` `warp` `gauss` `blur` `grad` |
+| Cells & scatter | `voronoi` (`.f1 .f2 .edge .id .cell`), `cells`, `scatter`, `irregular` |
+| Layouts | `bricks` `tiles` `grid` `stripes` |
+| Natural structures | `wood` (rings, cathedrals, pores, rays, knots; flat, quarter or end grain), `weave` (plain, twill, satin) |
+| Vector drawing | SDFs `circle rect ellipse star poly seg bez`, `smin` `rot` `radial`, masks `fill stroke bevel glow`, `text` |
 | Language | params, `def` functions, loops `sum/min/max(i, 0..n, …)`, per-seed `rand`/`pick`, swizzles, colours |
 
-In a scene:
+And in a scene:
 
-- **Seamless tiles.** `size 512 tile` rounds every frequency to a whole number of periods. Patterns turned by multiples of 45° still tile.
-- **Automatic UVs.** UVs are metric, upright and never mirrored. `along="long"` runs the grain along a part's long side.
-- **One material, many variants.** `variants=N` or lists: `mat("pocket", tex="pocket.ftex", tint=["#b3121b","#141414"], label=[1,2,3])` gives each instance its own colour or text, packed into one atlas.
-- **Labels.** Without `tile`, the image goes on each instance's main face, and `layout=` picks the faces.
-- **Detail maps.** `detail="pores.ftex", detail_tile=0.08` adds a second, finer normal map, for example on the parquet.
-- **Randomised tiles.** `shift=1` offsets the tile per instance.
+- **Seamless tiles.** `size 512 tile` rounds every frequency to a whole number of periods, so the tile repeats without a seam.
+- **Automatic UVs.** Metric, upright, never mirrored. `along="long"` runs the grain along a part's long side.
+- **Variants.** `tint=[…]`, `label=[…]` or `variants=N` give each instance its own colour, text or seed, in one atlas.
+- **Labels and detail maps.** Untiled images land on each instance's main face; `detail=` adds a finer second normal map.
 
-`wood()` and `weave()` are shortcuts. [`examples/textures/recipes/`](examples/textures/recipes/) rebuilds both from the primitives above, to show the language can express them.
+`wood()` and `weave()` are shortcuts: [`examples/textures/recipes/`](examples/textures/recipes/) rebuilds both from the primitives above.
 
 ## Writing materials with an LLM
 
 The loop that produced the palette:
 
-1. Put the reference in the system prompt: `sculta tex --spec` (1,595 tokens), or over MCP `inspect({topic: "tex"})`. Rare details (text layout, UV seams on round parts) live in `--spec more` / topic `tex-more` (1,261 tokens), read only when needed.
-2. Ask for a material: *"Carrara marble, soft grey veins, polished"*. The model answers with about 150 tokens of `.ftex`.
-3. Check it: `sculta tex m.ftex --check` gives the line of each error and a fix (`did you mean 'fbm'?`). Render it with `--seeds 1..4`, or bake it on a part with `sculta eval --out scene.glb`.
-4. Look and iterate: `sculta tex preview scene.glb out.png --cam …` renders the baked GLB from a camera, PBR-lit, with no GPU.
-
-Token counts on this page are measured with the o200k tokenizer.
+1. **Load the reference.** `sculta tex --spec` (1,595 tokens) in the system prompt, or `inspect({topic: "tex"})` over MCP. Rare details sit in `--spec more` (1,261 tokens), read only when needed.
+2. **Ask.** *"Carrara marble, soft grey veins, polished."* The model answers with about 150 tokens of `.ftex`.
+3. **Check.** `sculta tex m.ftex --check` names the line of each error and suggests a fix (`did you mean 'fbm'?`).
+4. **Look.** `--seeds 1..4` writes a contact sheet; `sculta tex preview scene.glb out.png` renders a baked GLB, PBR-lit, without a GPU.
 
 ## Limits
 
-- Procedural, not scanned. Wood, stone and cloth read well at furniture scale, but they do not match a photographed PBR set up close.
-- Baked images make GLBs heavy: the roulette scene is about 13 MB. Sculta warns above 2 MB per material, and images are capped at 4096 px for Quick Look and mobile GPUs.
-- Baking runs on the CPU (multi-threaded). Large atlases with many variants take seconds, not milliseconds.
-- A tiled pattern must repeat on the tile. Rotations that are not multiples of 45°, and non-integer ratios, are refused with an error that suggests the fix.
-- `.ftex` has no imports yet: a recipe is a whole file, not a library function.
+- **Procedural, not scanned.** Wood, stone and cloth hold up at furniture scale, not next to a photographed PBR set in a close-up.
+- **Baked images weigh.** The roulette GLB is about 18 MB. Sculta warns above 2 MB per material and caps images at 4096 px.
+- **CPU baking.** Multi-threaded; big atlases with many variants take seconds, not milliseconds.
+- **Tiling is strict.** Rotations that are not multiples of 45° and non-integer ratios are refused, with an error that suggests the fix.
+- **No imports on this branch.** A recipe is one whole file.
+
+<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes, the scenes from the exported GLBs with their materials untouched. Only the lights, camera and backdrop were added; the banner text was composited afterwards. Token counts use the o200k tokenizer.</sub>
 
 ## About this fork
 
-This branch (`showcase`) is [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images. For everything else Sculta does (modeling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
+This branch (`showcase`) is [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
 
 License: GPL-3.0, same as Sculta ([`LICENSE`](LICENSE)).
