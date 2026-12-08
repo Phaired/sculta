@@ -219,7 +219,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -626,6 +626,11 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
+                // Feature `tex`: `tex-more` serves the rarely needed .ftex details.
+                #[cfg(feature = "tex")]
+                if topic == "tex-more" {
+                    return Ok(ToolOk::text(sculta_tex::SPEC_MORE.to_string()));
+                }
                 let text = spec_topic(topic).map_err(|e| format!("ERR: {e}"))?;
                 // Feature `tex`: the `tex` topic also carries the full .ftex language reference.
                 #[cfg(feature = "tex")]
@@ -1117,6 +1122,8 @@ mod tests {
             assert!(!j.to_string().contains("sculta_tex") && !j.to_string().contains("_INST"));
             assert_eq!(r.png_blocks.len(), 1);
             assert!(spec.text.contains("# .ftex") && spec.text.contains("voronoi(p, jitter=1)"));
+            let more = handle_tool_call(&mut scene, "inspect", &json!({ "topic": "tex-more" }));
+            assert!(!more.is_error && more.text.contains("## In Sculta"), "{}", more.text);
         } else {
             assert_eq!(r.text.matches("tex= ignored: built without feature \"tex\"").count(), 1, "{}", r.text);
             assert!(j.get("images").is_none() && j.to_string().contains("sculta_tex"));
@@ -1172,7 +1179,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

@@ -49,6 +49,8 @@ pub use sculta_core::{TexRef, TexVal};
 
 /// The `.ftex` language reference (compact, for LLM prompts and `sculta tex --spec`).
 pub const SPEC: &str = include_str!("../SPEC.md");
+/// Rarely needed details of [`SPEC`]: shape and text options, placement and UVs on Sculta parts.
+pub const SPEC_MORE: &str = include_str!("../SPEC_MORE.md");
 
 /// Compiles a `.ftex` source for one seed.
 pub fn build(src: &str, seed: u32) -> Result<Compiled, Error> {

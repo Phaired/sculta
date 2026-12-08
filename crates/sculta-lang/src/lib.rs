@@ -243,7 +243,9 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              .ftex (full: `sculta tex --spec`): `size 1024 tile`; `param wear = 0.5 [0..1]`; `param tint = #c0392b`; `v = expr`; inputs uv pos face aspect color; outputs base rough metal height; fns rgb mix smoothstep noise fbm voronoi warp wood weave bricks stripes rand pick text sel grad; shapes circle rect ellipse poly star seg bez textd smin rot radial -> fill stroke bevel glow.\n\
              Ex: `mat(\"oak\", tex=\"size 512 tile; base = rgb(0.5,0.33,0.16)*(0.7+0.6*fbm(pos*vec(2,40)))\", tile=0.6)`"
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex)")),
+        // Served in full by `tex` builds (sculta-mcp, `sculta spec`), which hold the .ftex reference.
+        "tex-more" => Ok("Sculta-Pipe // .ftex details (shapes, text, placement on parts): needs a build with feature `tex`."),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex, tex-more)")),
     }
 }
 
