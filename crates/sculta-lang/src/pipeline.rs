@@ -575,6 +575,9 @@ fn parse_tex_ref(
         }
         t.detail_tile = (l * meters_per_unit) as f32;
     }
+    if let Some(v) = kw.get("shift") {
+        t.shift = v.as_num(&format!("{ctx}: shift="))? != 0.0;
+    }
     if let Some(v) = kw.get("edge") {
         // "#rrggbb", a colour name or (r,g,b); the colour itself is checked by the bake
         t.edge = match tex_val(v, true, "edge", ctx) {
@@ -586,7 +589,7 @@ fn parse_tex_ref(
         .keys()
         .filter(|k| {
             !regular.contains(&k.as_str())
-                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along" | "detail" | "detail_tile")
+                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along" | "detail" | "detail_tile" | "shift")
         })
         .collect();
     keys.sort_unstable();

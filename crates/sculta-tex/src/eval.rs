@@ -30,7 +30,8 @@ impl Ty {
             Ty::F => 1,
             Ty::V2 => 2,
             Ty::V3 => 3,
-            Ty::Vor | Ty::Wood => 6,
+            Ty::Vor => 6,
+            Ty::Wood => 7,
             Ty::Weave => 5,
             Ty::Brk | Ty::Grid(_) => 8,
         }
@@ -80,6 +81,7 @@ const WOOD_FIELDS: &[(&str, u8, u8)] = &[
     ("ray", 3, 1),
     ("board", 4, 1),
     ("edge", 5, 1),
+    ("knot", 6, 1),
 ];
 const WEAVE_FIELDS: &[(&str, u8, u8)] = &[
     ("h", 0, 1),
@@ -2651,6 +2653,7 @@ impl Cx {
                 ("irr", 0.5),
                 ("pores", 0.0),
                 ("rays", 0.0),
+                ("knots", 0.0),
                 ("seed", 0.0),
             ]
         } else {
@@ -2683,6 +2686,7 @@ impl Cx {
                 irr: pr[4].max(0.0),
                 pores: pr[5].max(0.0),
                 rays: pr[6].max(0.0),
+                knots: pr[7].clamp(0.0, 1.0),
             };
             return Ok((N::Wood(c, wp, s), Ty::Wood, LZ));
         }
@@ -3110,7 +3114,7 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
         N::Wood(c, wp, s) => {
             let (px, py) = coord(c, x);
             let w = natural::wood(px, py, c.per, *s, wp);
-            [w.t, w.ring, w.pore, w.ray, w.board, w.edge, 0.0, 0.0]
+            [w.t, w.ring, w.pore, w.ray, w.board, w.edge, w.knot, 0.0]
         }
         N::Weave(c, wp, s) => {
             let (px, py) = coord(c, x);

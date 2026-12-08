@@ -20,6 +20,8 @@ pub struct WoodP {
     pub pores: f32,
     /// Medullary rays per board width (0 = none): short streaks, broad flecks when quarter sawn.
     pub rays: f32,
+    /// Chance of a knot per board width of length (0 = none).
+    pub knots: f32,
 }
 
 /// `wood()` result. `x` runs along the grain, `y` across; one board per unit of `y` (end
@@ -38,6 +40,8 @@ pub struct Wood {
     pub board: f32,
     /// Distance to the board's joint (board widths).
     pub edge: f32,
+    /// Knot mask 0..1 (dark, dense wood; the rings swirl around it).
+    pub knot: f32,
 }
 
 /// Scale `s` adjusted so that `per * s` is an integer (periodic sub-lattice).
@@ -80,31 +84,50 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
         u01(hash_u32(hb ^ 0xB0A7)),
     );
     let s2 = hash_u32(hb ^ 0x2C1B);
+    let u4 = u01(hash_u32(hb ^ 0x7E57));
     // slow drift of the cut along the board (periodic in x) and ring wobble
     let (dpx, dsx) = per_scale(per[0], 0.15);
     let drift = noise::fbm(x * dsx, u3 * 64.0, [dpx, 0], s2, 2, 0.35, 2.0) - 0.5;
     let (wpx, wsx) = per_scale(per[0], 0.6);
     let wob = noise::fbm(x * wsx, fy * 2.0 + u2 * 50.0, [wpx, 0], s2 ^ 7, 4, 0.5, 2.0) - 0.5;
+    // low-frequency, anisotropic sway of the whole figure (reaction wood, sweep of the log)
+    let (spx, ssx) = per_scale(per[0], 0.35);
+    let sway = noise::fbm(
+        x * ssx,
+        fy * 0.8 + u4 * 37.0,
+        [spx, 0],
+        s2 ^ 11,
+        3,
+        0.5,
+        2.0,
+    ) - 0.5;
+    // occasional knots: the rings swirl around them
+    let (knot, swirl) = knots(x, fy, per[0], hb, p);
+    // each board has its own distance to the pith: near it, tight arches; far, long flat lines
+    let depth = p.depth * (0.35 + 1.3 * u2);
     let r = match p.cut {
         0 => {
-            let y0 = 0.2 + 0.6 * u1 + 0.6 * drift;
-            (fy - y0).hypot(p.depth * (0.7 + 0.6 * u2))
+            let y0 = 0.2 + 0.6 * u1 + 0.6 * drift + 0.5 * p.irr * sway;
+            (fy - y0).hypot(depth)
         }
-        1 => fy + 3.0 * u1 + p.taper * drift,
+        1 => fy + 3.0 * u1 + p.taper * drift + 0.6 * p.irr * sway,
         _ => {
             let c = (0.5 + 0.3 * (u1 - 0.5), 0.5 - p.depth * (1.0 + 0.5 * u2));
             (fx - c.0).hypot(fy - c.1)
         }
     } + p.irr * 1.6 * wob / n;
-    let mut t = r * n;
-    // ring widths vary year to year
-    t += p.irr * 0.8 * (noise::value(t * 0.45, u3 * 97.0, [0, 0], s2 ^ 3) - 0.5);
+    // annual growth varies: slow trends over decades plus year-to-year changes (ring widths
+    // 0.5x..2x), a function of the radius so every ring keeps its own width along the board
+    let mut t = noise::irregular(r * n, p.irr, s2) + swirl;
     if p.cut == 0 {
         // the log tapers: along x the face cuts ever younger rings, which cross the pith line
         // in nested pointed arches (cathedrals). A whole number of rings per period keeps the
-        // ring phase continuous where the ramp wraps; the arches point either way per board.
-        let k = (p.taper * n).round();
-        let ramp = x * dsx + 0.6 * drift + u3;
+        // ring phase continuous where the ramp wraps; that number, the pace (warped so arches
+        // bunch and stretch) and the direction change from board to board.
+        let k = (p.taper * n * (0.45 + 1.1 * u4)).round();
+        let (rpx, rsx) = per_scale(per[0], 0.25);
+        let pace = noise::fbm(x * rsx, u1 * 71.0, [rpx, 0], s2 ^ 13, 2, 0.5, 2.0) - 0.5;
+        let ramp = x * dsx + 0.6 * drift + 0.35 * pace / rsx.max(1e-3) * dsx + u3;
         let dir = if u1 < 0.5 { 1.0 } else { -1.0 };
         t += k * dir * (ramp - ramp.floor());
     }
@@ -163,11 +186,32 @@ pub fn wood(x: f32, y: f32, per: [i32; 2], seed: u32, p: &WoodP) -> Wood {
     Wood {
         t,
         ring,
-        pore,
-        ray,
+        pore: pore * (1.0 - knot),
+        ray: ray * (1.0 - knot),
         board: u01(hash_u32(hb ^ 0x68E3_1DA4)),
         edge,
+        knot,
     }
+}
+
+/// Knots of a board (`p.knots` = chance per board width of length): (mask 0..1, ring shift
+/// that makes the rings swirl around it). Periodic in x with `per`.
+fn knots(x: f32, fy: f32, per: i32, hb: u32, p: &WoodP) -> (f32, f32) {
+    if p.knots <= 0.0 || p.cut >= 2 {
+        return (0.0, 0.0);
+    }
+    let (kp, ks) = per_scale(per, 1.0);
+    let (mut mask, mut swirl) = (0.0f32, 0.0f32);
+    for (i, h) in noise::sparse_cells(x * ks, kp, hb, p.knots) {
+        let xc = (i as f32 + 0.15 + 0.7 * u01(hash_u32(h ^ 1))) / ks;
+        let yc = 0.15 + 0.7 * u01(hash_u32(h ^ 2));
+        let rk = 0.035 + 0.07 * u01(hash_u32(h ^ 3));
+        // knots are a little longer along the grain
+        let d = ((x - xc) / 1.6).hypot(fy - yc);
+        mask = mask.max(1.0 - smooth(0.75 * rk, rk, d));
+        swirl += p.rings * rk * 1.8 * (-(d / (3.0 * rk)).powi(2)).exp();
+    }
+    (mask, swirl)
 }
 
 /// `weave()` parameters.
@@ -306,6 +350,7 @@ mod tests {
         irr: 0.5,
         pores: 40.0,
         rays: 20.0,
+        knots: 0.0,
     };
 
     #[test]
@@ -355,6 +400,22 @@ mod tests {
             }
         }
         assert!(early.0 / early.1 as f32 > 2.0 * late.0 / late.1 as f32);
+    }
+
+    #[test]
+    fn wood_knots_are_occasional_and_periodic() {
+        let p = WoodP { knots: 0.4, ..WP };
+        let (mut hit, mut n) = (0, 0);
+        for k in 0..20000 {
+            let (x, y) = (k as f32 * 0.0137 % 4.0, k as f32 * 0.0071 % 2.0);
+            let a = wood(x, y, [4, 2], 3, &p);
+            assert!((a.knot - wood(x + 4.0, y, [4, 2], 3, &p).knot).abs() < 1e-4);
+            hit += (a.knot > 0.5) as i32;
+            n += 1;
+        }
+        let f = hit as f32 / n as f32;
+        assert!(f > 0.001 && f < 0.1, "knot area {f}");
+        assert_eq!(wood(0.3, 0.4, [4, 2], 3, &WP).knot, 0.0);
     }
 
     #[test]

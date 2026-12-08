@@ -147,6 +147,8 @@ fn mat_detail_kwargs_are_not_params() {
     assert_eq!(t.detail, "d.ftex");
     assert!((t.detail_tile - 0.08).abs() < 1e-6, "detail_tile is in script units, stored in metres: {}", t.detail_tile);
     assert_eq!(t.set, vec![("usure".to_string(), num(1.0))]);
+    assert!(!t.shift);
+    assert!(tex_of(&eval("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", shift=1)"), "p", "m").shift);
     assert!(eval_err("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", detail_tile=0.1)").contains("needs detail="));
     assert!(eval_err("p = box(1,1,1) | mat(\"m\", tex=\"a.ftex\", detail=\"d.ftex\", detail_tile=0)").contains("positive"));
 }

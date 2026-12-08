@@ -1364,12 +1364,29 @@ fn bake_material(
         let n = output::normals(&img);
         let mut m = Maps::new(size, size, c0.alpha.is_some(), c0.emit.is_some());
         m.paste(&img, &n, 0, 0, 0);
+        // `shift=1`: each instance shows the tile from its own random offset
+        let off = |l: u32| -> [f32; 2] {
+            if !tex.shift {
+                return [0.0; 2];
+            }
+            let h = crate::noise::hash_u32(
+                seed ^ (inst_idx[l as usize] as u32).wrapping_mul(0x9E37_79B1) ^ 0x5A1F,
+            );
+            [
+                crate::noise::u01(h),
+                crate::noise::u01(crate::noise::hash_u32(h ^ 1)),
+            ]
+        };
         let uvs = geo
             .iter()
             .map(|g| {
                 g.uvc
                     .iter()
-                    .map(|uv| [uv[0] / tile_m, uv[1] / tile_m])
+                    .zip(&g.lab)
+                    .map(|(uv, &l)| {
+                        let o = off(l);
+                        [uv[0] / tile_m + o[0], uv[1] / tile_m + o[1]]
+                    })
                     .collect()
             })
             .collect();
@@ -2044,6 +2061,33 @@ mod tests {
             let e = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap_err();
             assert!(e.contains(msg), "{e}");
         }
+    }
+
+    #[test]
+    fn bake_shift_offsets_each_instance() {
+        // two separate 0.5 m cubes, tile 0.5 m: without shift both tops start on a tile
+        // boundary; with shift each instance has its own fractional offset
+        let two = |shift: bool| {
+            let mut a = make_box(0.5, 0.5, 0.5, 1);
+            let mut b = make_box(0.5, 0.5, 0.5, 1);
+            b.translate(Vec3::new(2.0, 0.0, 0.0));
+            a.append_mesh(&b);
+            let (g, _) = bake(&textured(
+                a,
+                TexRef {
+                    tile: 0.5,
+                    shift,
+                    ..tex(TILE)
+                },
+            ));
+            let fr: std::collections::BTreeSet<i32> = uvs(&g)
+                .iter()
+                .map(|p| ((p[0] - p[0].floor()) * 1000.0).round() as i32 % 1000)
+                .collect();
+            fr.len()
+        };
+        assert_eq!(two(false), 1);
+        assert!(two(true) >= 2);
     }
 
     fn bake_auto(m: &PolyMesh) -> Report {

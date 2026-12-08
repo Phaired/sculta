@@ -35,7 +35,7 @@ Patterns (p in pattern units):
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))`: nx×ny cells in ONE rectangle → `.i` `.j` (-1 outside), `.id` (j*nx+i), `.inside`, `.local`, `.center`, `.cell` (cell size), `.line` (dist. to nearest line, frame included).
 
 Natural (p vec2; constant args):
-- `wood(p, rings=12, cut=0, depth=0.6, taper=0.3, irr=0.5, pores=0, rays=0)`: p in board widths, x = grain, a board per unit of y; `cut` 0 flat sawn, 1 quarter, 2 end; counts per board width → `.t` (years), `.ring` (0 early → 1 late wood), `.pore`, `.ray`, `.board` (id), `.edge`.
+- `wood(p, rings=12, cut=0, depth=0.6, taper=0.3, irr=0.5, pores=0, rays=0, knots=0)`: p in board widths, x = grain, a board per unit of y; `cut` 0 flat, 1 quarter, 2 end; counts per board width → `.t` (years), `.ring` (0 early → 1 late), `.pore`, `.ray`, `.board` (id), `.edge`, `.knot`.
 - `weave(p, pat=0, a=2, b=1, w=0.9, irr=0.3)`: a yarn per unit, warp along y; `pat` 0 plain, 1 twill a/b, 2 satin (a ends, step b); `irr` slubs → `.h`, `.warp` (1 on top), `.id`, `.fiber`, `.gap`.
 - Recipes: leather, cracks `v.f2 - v.f1` (v = `voronoi(warp(p))`); cavity `h - blur(h)` → dirt, rough; scatter: shape at `v.cell`.
 
@@ -64,9 +64,9 @@ height = 0.5 - 0.25*w.pore
 
 ## In Sculta
 `mat(name, color=(r,g,b) | [..], tex="f.ftex" | inline source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", along="long", <param>=value | [one per instance])`, baked into the GLB by `tex` builds; UVs automatic (metric, upright, never mirrored). `mat(...)` alone declares a material for later `mat("name")`.
-- `detail="d.ftex", detail_tile=0.1`: tiling .ftex whose `height` alone makes the normal map, every `detail_tile` units (fine grain).
-- `along="x"|"y"|"z"|"long"`: the image x follows that axis on side faces (wood grain; `long` = each part's longest side).
-- Resolution: header `size` is a minimum, raised (≤ 2048 px per variant) until the smallest visible text is 16 px and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake warns on text < 12 px and on > 2 MB of images per material. Maps: JPEG, identical ones stored once.
+- `detail="d.ftex", detail_tile=0.1`: tiling .ftex whose `height` alone makes the normal map, every `detail_tile` units.
+- `along="x"|"y"|"z"|"long"`: image x follows that axis on side faces (`long`: each part's longest side). `shift=1`: each instance from a random tile offset.
+- Resolution: header `size` is a minimum, raised until the smallest visible text is 16 px and the largest face showing it gets 1 px/mm; `mat(size=)` forces it. The bake warns on text < 12 px and on > 2 MB of images per material. Maps: JPEG, deduplicated.
 - `tile` .ftex: repeats every `tile` script units (`layout`, `edge` ignored). With `variants=N` or per-instance lists, each instance (copy by `add(at=[…])`, array, radial; else each separate solid) has its own variant.
 - No `tile` (labels, decals): the image covers each instance's main face (largest; a top wins within 10%) and faces like it (parallel, aspect ×1.5); tops: u → +X, v → +Y; round faces (cyl, cone, sphere, torus): u CCW seen from above from a seam at -X, front (-Y) at u=0.25, image top up; `cyl(axis=x)`: seam on top (+Z), u=0.25 front, 0.5 bottom, image top → +X; `axis=y`: seam -X, u=0.25 top, image top → +Y. Other faces: plain `edge="#hex"` (default: image border mean). `layout="all"` (every face), `"top"`, `"bottom"`, `"sides"` (comma list). A .ftex reading `face` draws every face (default `all`).
 - Per-instance list: instance k (copy order; else `order`: default x, depth, height; `"x"`, `"-y"`, `"xy"` (last axis major), `"angle"` CCW from +X seen from above) takes element k % len.

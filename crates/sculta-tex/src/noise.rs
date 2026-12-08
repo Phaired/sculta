@@ -33,6 +33,30 @@ pub fn u01(h: u32) -> f32 {
     (h >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
+/// Irregular spacing of a 1D coordinate (growth rings, strata, row heights): returns `t` shifted
+/// by slow trends plus step-to-step variation, so that unit steps of the result are 0.5x..2x
+/// wide at `irr = 1`. A function of `t` alone: every step keeps its width wherever it is read.
+pub fn irregular(t: f32, irr: f32, seed: u32) -> f32 {
+    if irr <= 0.0 {
+        return t;
+    }
+    let trend = fbm(t * 0.11, 0.37, [0, 0], seed ^ 5, 3, 0.55, 2.3) - 0.5;
+    let step = value(t * 0.9, 0.61, [0, 0], seed ^ 3) - 0.5;
+    t + irr * (3.0 * trend + 0.9 * step)
+}
+
+/// Sparse features ("bombing") on a 1D lattice along x, one cell per unit, periodic with `per`:
+/// the cells around `x` (previous, own, next) whose hash passes `chance`, as
+/// (cell index, unwrapped, and a hash for the feature's own random draws).
+pub fn sparse_cells(x: f32, per: i32, seed: u32, chance: f32) -> impl Iterator<Item = (i32, u32)> {
+    let ci = x.floor() as i32;
+    (ci - 1..=ci + 1).filter_map(move |i| {
+        let w = if per > 0 { i.rem_euclid(per) } else { i };
+        let h = hash_u32((w as u32).wrapping_mul(0x9E37_79B1) ^ seed ^ 0x4B07);
+        (u01(h) < chance).then_some((i, h))
+    })
+}
+
 /// Value noise (quintic interpolation), output in [0, 1].
 pub fn value(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
     let x0 = x.floor();
@@ -629,6 +653,41 @@ mod tests {
         let c = (n * n) as f64;
         let m = s / c;
         (m as f32, ((s2 / c - m * m).max(0.0)).sqrt() as f32, lo, hi)
+    }
+
+    #[test]
+    fn irregular_steps_stay_ordered_and_vary() {
+        // monotonic over 400 steps, widths spread around 1, identity without irr
+        let w: Vec<f32> = (0..400)
+            .map(|k| irregular(k as f32 + 1.0, 0.5, 7) - irregular(k as f32, 0.5, 7))
+            .collect();
+        assert!(w.iter().all(|&d| d > 0.0), "{w:?}");
+        let (lo, hi) = w
+            .iter()
+            .fold((9.0f32, 0.0f32), |a, &d| (a.0.min(d), a.1.max(d)));
+        assert!(lo < 0.8 && hi > 1.2, "{lo} {hi}");
+        assert_eq!(irregular(3.7, 0.0, 7), 3.7);
+    }
+
+    #[test]
+    fn sparse_cells_are_periodic_and_sparse() {
+        let got = |x: f32| {
+            sparse_cells(x, 5, 3, 0.3)
+                .map(|(i, h)| (i.rem_euclid(5), h))
+                .collect::<Vec<_>>()
+        };
+        for k in 0..50 {
+            let x = k as f32 * 0.1;
+            assert_eq!(got(x), got(x + 5.0));
+        }
+        let n: usize = (0..1000)
+            .map(|i| {
+                sparse_cells(i as f32 + 0.5, 0, 9, 0.3)
+                    .filter(|c| c.0 == i)
+                    .count()
+            })
+            .sum();
+        assert!((200..400).contains(&n), "{n}");
     }
 
     #[test]

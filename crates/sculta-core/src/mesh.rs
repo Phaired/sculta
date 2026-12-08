@@ -96,6 +96,10 @@ pub struct TexRef {
     /// Metres covered by one tile of `detail` (`detail_tile=`); 0 = default (0.1 m).
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub detail_tile: f32,
+    /// Each instance shows a tile texture from its own random offset (`shift=1`), so that
+    /// parts sharing one material do not repeat the same image.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shift: bool,
 }
 
 fn is_zero_f32(x: &f32) -> bool {
@@ -118,6 +122,7 @@ impl Default for TexRef {
             along: String::new(),
             detail: String::new(),
             detail_tile: 0.0,
+            shift: false,
         }
     }
 }
