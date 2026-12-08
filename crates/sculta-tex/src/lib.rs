@@ -264,6 +264,9 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
         let ch = if bp.grad {
             data = noise::gradient(&data, r, res as f32, c.tile);
             2
+        } else if bp.dist {
+            data = noise::distance(&data, r, c.tile);
+            1
         } else {
             noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
             ch
@@ -739,7 +742,10 @@ mod tests {
         };
         let (a, b, c) = (words(SPEC), words(SPEC_MORE), words(SPEC_MESH));
         for f in builtins() {
-            assert!(a.iter().chain(&b).chain(&c).any(|w| w == f), "SPEC lacks `{f}`");
+            assert!(
+                a.iter().chain(&b).chain(&c).any(|w| w == f),
+                "SPEC lacks `{f}`"
+            );
         }
     }
 

@@ -269,6 +269,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_bare_pipe_op_reads_as_empty_call() {
+        // `| flat` alone = `| flat()`; with something after it, a clear error
+        let mut a = Scene::new();
+        eval_script(&mut a, Dialect::Pipe, "p = sphere(1, segs=7) | flat | move(1, 0, 0)").unwrap();
+        let mut b = Scene::new();
+        eval_script(&mut b, Dialect::Pipe, "p = sphere(1, segs=7) | flat() | move(1, 0, 0)").unwrap();
+        let (ma, mb) = (a.get_part("p").unwrap(), b.get_part("p").unwrap());
+        assert_eq!((ma.smooth_angle_deg, ma.verts.len()), (mb.smooth_angle_deg, mb.verts.len()));
+        let mut c = Scene::new();
+        let err = eval_script(&mut c, Dialect::Pipe, "p = box(1, 1, 1) | move 3").unwrap_err();
+        assert!(err.contains("`| move(...)`"), "{err}");
+        let err = eval_script(&mut c, Dialect::Pipe, "p = box(1, 1, 1) | bevel").unwrap_err();
+        assert!(err.contains("missing edges"), "{err}");
+    }
+
+    #[test]
     fn test_unknown_kwargs_and_clamp_warnings() {
         let mut s = Scene::new();
         s.strict_manifold = true;

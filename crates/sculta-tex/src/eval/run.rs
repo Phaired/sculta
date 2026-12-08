@@ -353,6 +353,18 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             o[0] = noise::u01(h);
             o
         }
+        N::Noise(c, k, oct, gain, lac, s) if c.pw == 3 => {
+            let p = ev(&c.p, x);
+            let p = [p[0], p[1], p[2]];
+            let mut o = Z;
+            o[0] = match k {
+                NK::Value => noise::value3(p, *s),
+                NK::Perlin => noise::perlin3(p, *s),
+                NK::Fbm => noise::fbm3(p, *s, *oct, *gain, *lac),
+                NK::Ridged => noise::ridged3(p, *s, *oct, *gain, *lac),
+            };
+            o
+        }
         N::Noise(c, k, oct, gain, lac, s) => {
             let (px, py) = coord(c, x);
             let mut o = Z;
@@ -391,6 +403,11 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             let a = ev_t::<T>(a, x);
             let mut o = Z;
             o[0] = noise::stripes(a[0], *w, *soft);
+            o
+        }
+        N::Bayer(c) => {
+            let mut o = Z;
+            o[0] = noise::bayer(x.px[0] / c, x.px[1] / c);
             o
         }
         N::Gauss(s) => {

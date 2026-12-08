@@ -430,6 +430,80 @@ fn ramp_mixes_neighbouring_stops() {
 }
 
 #[test]
+fn dither_keeps_the_mean_and_dist_measures_the_border() {
+    // 8×8 Bayer: 64 distinct thresholds, so a 64 px image averages to the level asked
+    let mut r: Vec<u32> = (0..64)
+        .map(|i| (crate::noise::bayer(i % 8, i / 8) * 64.0) as u32)
+        .collect();
+    r.sort();
+    assert_eq!(r, (0..64).collect::<Vec<_>>());
+    for t in [0.1f32, 0.3, 0.5, 0.77] {
+        let img = gray(&format!("size 64\nbase = rgb(dither({t}))"), 64);
+        let m = img.base.iter().map(|v| v[0]).sum::<f32>() / img.base.len() as f32;
+        assert!((m - t).abs() < 0.02, "{t}: {m}");
+        assert!(img.base.iter().all(|v| v[0] == 0.0 || v[0] == 1.0));
+    }
+    near(val("dither(1, levels=4)"), 1.0, 1e-6, "top level");
+    // dist: a disc of radius 0.25 at the centre, measured in uv
+    let src =
+        "size 128\nd = dist(fill(circle(uv - 0.5, 0.25), soft=0))\nbase = rgb(clamp(d + 0.5))";
+    let img = gray(src, 128);
+    let at = |u: f32, v: f32| px(&img, u, v)[0] - 0.5;
+    near(at(0.5, 0.5), -0.25, 0.012, "centre");
+    near(at(0.95, 0.5), 0.2, 0.012, "outside");
+    near(at(0.75, 0.5), 0.0, 0.012, "border");
+    // outline: a ring on the border only
+    let ring = gray(
+        "size 128\nbase = rgb(outline(fill(circle(uv - 0.5, 0.25)), w=0.02))",
+        128,
+    );
+    assert!(px(&ring, 0.75, 0.5)[0] > 0.5 && px(&ring, 0.5, 0.5)[0] < 0.1);
+    assert!(fails("base = rgb(outline(0.5, w=0.1, x=2))").contains("outline"));
+}
+
+#[test]
+fn vec3_noise_is_solid() {
+    // a vec3 coordinate: 3D noise, changing along z as along x and y
+    for f in ["noise", "perlin", "fbm", "ridged"] {
+        let at = |z: f32| val(&format!("{f}(vec(0.37, 0.61, {z})*3)"));
+        let (a, b) = (at(0.0), at(0.5));
+        assert!(
+            (0.0..=1.0).contains(&a) && (a - b).abs() > 1e-3,
+            "{f}: {a} {b}"
+        );
+        let img = gray(
+            &format!("size 32\nbase = rgb({f}(vec(uv.x, uv.y, 0.3)*4))"),
+            32,
+        );
+        let m = img.base.iter().map(|v| v[0]).sum::<f32>() / img.base.len() as f32;
+        assert!((m - 0.5).abs() < 0.2, "{f}: mean {m}");
+    }
+    assert!(
+        fails("size 32 tile\nbase = rgb(fbm(vec(pos.x, pos.y, 1)))").contains("does not repeat")
+    );
+    // the triplanar recipe of the mesh topic compiles
+    build(
+        "def slab(q) = bricks(q*5, w=1, h=1).mask\n\
+         w = pow(abs(n), vec(4, 4, 4)); w = w/(w.x + w.y + w.z)\n\
+         t = slab(wpos.yz)*w.x + slab(wpos.xz)*w.y + slab(wpos.xy)*w.z\n\
+         base = rgb(t*fbm(wpos*6))",
+        1,
+    )
+    .unwrap();
+}
+
+#[test]
+fn parquet_patterns_tile() {
+    for e in [
+        "herringbone(pos*8, n=3).edge",
+        "chevron(pos*6).edge*chevron(pos*6).id",
+    ] {
+        let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
+}
+
+#[test]
 fn scatter_local_turns_with_the_spot() {
     // spin 0: `.local` is the offset from the centre in radii, upright
     let src = |spin: f32| {

@@ -719,8 +719,21 @@ impl Cx {
                     vec![1.0, 0.5, 2.0, p[0]]
                 };
                 let (p, t, l) = self.expr(&pos[0])?;
-                // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
-                let c = self.coord(p, t, &l, name, Some(2))?;
+                // a vec3 coordinate: solid 3D noise (mesh positions), which does not repeat
+                let c = if t == Ty::V3 {
+                    if self.tile {
+                        return self.e(format!("{name}: a vec3 coordinate (3D noise) does not repeat: drop `tile` or pass a vec2"));
+                    }
+                    Coord {
+                        p,
+                        pw: 3,
+                        sc: [1.0; 2],
+                        per: [0; 2],
+                    }
+                } else {
+                    // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
+                    self.coord(p, t, &l, name, Some(2))?
+                };
                 let s = self.next_seed(pr[3] as u32);
                 Ok((
                     N::Noise(
@@ -802,6 +815,7 @@ impl Cx {
                         pr[0].clamp(0.0, 1.0)
                     },
                     grad: false,
+                    dist: false,
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -835,6 +849,63 @@ impl Cx {
                     _ => LZ,
                 };
                 self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), nl)
+            }
+            "dist" => {
+                simple(self)?;
+                self.argc(name, pos, 1, 1)?;
+                let (a, t, _) = self.num(&pos[0], name)?;
+                if t != Ty::F {
+                    return self.e(format!("dist expects a float mask, got {}", t.name()));
+                }
+                if self.mesh {
+                    return self.e("dist() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad/dist passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
+                let k = self.blurs.len() as u16;
+                self.blurs.push(BlurPass {
+                    stmt: self.out.len(),
+                    node: a,
+                    w: 1,
+                    radius: 0.0,
+                    grad: false,
+                    dist: true,
+                });
+                // a distance in uv units: fill()/stroke() anti-alias it like a shape
+                Ok((N::Blur(k, 1), Ty::F, lin_sc([1.0, 0.0])))
+            }
+            "dither" => {
+                self.argc(name, pos, 1, 3)?;
+                let pr = self.params(name, pos, 1, named, &[("levels", 2.0), ("cell", 1.0)])?;
+                let l = pr[0].round().clamp(2.0, 256.0) - 1.0;
+                let cell = pr[1].round().clamp(1.0, 64.0) as u32;
+                // floor(clamp(t)*(levels - 1) + threshold) / (levels - 1); t is read once
+                let ct = Expr::Call("clamp".into(), vec![pos[0].clone()], vec![]);
+                let c = self.num(&ct, name)?;
+                let k = |v: f32| {
+                    let mut c = Z;
+                    c[0] = v;
+                    (N::Const(c), Ty::F, LZ)
+                };
+                let s = self.bin(F2::Mul, c, k(l))?;
+                let s = self.bin(F2::Add, s, (N::Bayer(cell), Ty::F, LZ))?;
+                let w = s.1.w();
+                let f = self.fold(N::Un(F1::Floor, Box::new(s.0), w), s.1, LZ)?;
+                self.bin(F2::Div, f, k(l))
+            }
+            "outline" => {
+                self.argc(name, pos, 1, 2)?;
+                let w = match (pos.get(1), named) {
+                    (Some(w), []) => w.clone(),
+                    (None, [(n, w)]) if n == "w" => w.clone(),
+                    (None, []) => Expr::Num(0.004),
+                    _ => return self.e("outline(mask, w=0.004) expects a mask and a width"),
+                };
+                let d = Expr::Call("dist".into(), vec![pos[0].clone()], vec![]);
+                self.expr(&Expr::Call("stroke".into(), vec![d, w], vec![]))
             }
             "ramp" => {
                 simple(self)?;

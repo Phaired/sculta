@@ -141,6 +141,39 @@ pub fn perlin(x: f32, y: f32, per: [i32; 2], seed: u32) -> f32 {
 /// Output in [0, 1], centered on 0.5, renormalized to a std dev of ~0.17 regardless of
 /// octave count (usable contrast as is), clamped to [0, 1].
 pub fn fbm(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
+    fbm_of(oct, gain, lac, |i, freq| {
+        let (p, sx, sy) = octave(per, freq);
+        let o = i as f32;
+        perlin_s(
+            x * sx + o * OCT_OFF_X,
+            y * sy + o * OCT_OFF_Y,
+            p,
+            seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
+        )
+    })
+}
+
+/// [`fbm`] of a 3D point (no tiling): solid noise for mesh positions.
+pub fn fbm3(p: [f32; 3], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
+    fbm_of(oct, gain, lac, |i, f| oct3(p, i, f, seed))
+}
+
+/// Signed 3D Perlin of octave `i` at frequency `f`.
+fn oct3(p: [f32; 3], i: u32, f: f32, seed: u32) -> f32 {
+    let o = i as f32;
+    perlin3_s(
+        [
+            p[0] * f + o * OCT_OFF_X,
+            p[1] * f + o * OCT_OFF_Y,
+            p[2] * f + o * 0.3,
+        ],
+        seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
+    )
+}
+
+/// Octave sum of a signed noise `s(octave, frequency)`, normalised like [`fbm`].
+#[inline(always)]
+fn fbm_of(oct: u32, gain: f32, lac: f32, mut s: impl FnMut(u32, f32) -> f32) -> f32 {
     if oct == 0 {
         return 0.5;
     }
@@ -149,15 +182,7 @@ pub fn fbm(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f
     let mut amp = 1.0f32;
     let mut freq = 1.0f32;
     for i in 0..oct {
-        let (p, sx, sy) = octave(per, freq);
-        let o = i as f32;
-        let s = perlin_s(
-            x * sx + o * OCT_OFF_X,
-            y * sy + o * OCT_OFF_Y,
-            p,
-            seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
-        );
-        sum += s * amp;
+        sum += s(i, freq) * amp;
         norm2 += amp * amp;
         amp *= gain;
         freq *= lac;
@@ -168,6 +193,25 @@ pub fn fbm(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f
 /// Ridged fBm (ridges: 1 - |signed perlin|, squared, weighted). Output [0, 1],
 /// high values = thin ridges. Same periodicity rule as fbm.
 pub fn ridged(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
+    ridged_of(oct, gain, lac, |i, freq| {
+        let (p, sx, sy) = octave(per, freq);
+        let o = i as f32;
+        perlin_s(
+            x * sx + o * OCT_OFF_X,
+            y * sy + o * OCT_OFF_Y,
+            p,
+            seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
+        )
+    })
+}
+
+/// [`ridged`] of a 3D point (no tiling).
+pub fn ridged3(p: [f32; 3], seed: u32, oct: u32, gain: f32, lac: f32) -> f32 {
+    ridged_of(oct, gain, lac, |i, f| oct3(p, i, f, seed))
+}
+
+#[inline(always)]
+fn ridged_of(oct: u32, gain: f32, lac: f32, mut s: impl FnMut(u32, f32) -> f32) -> f32 {
     if oct == 0 {
         return 0.5;
     }
@@ -178,14 +222,7 @@ pub fn ridged(x: f32, y: f32, per: [i32; 2], seed: u32, oct: u32, gain: f32, lac
     let mut weight = 1.0f32;
     let mut prev_amp = 0.0f32;
     for i in 0..oct {
-        let (p, sx, sy) = octave(per, freq);
-        let o = i as f32;
-        let s = perlin_s(
-            x * sx + o * OCT_OFF_X,
-            y * sy + o * OCT_OFF_Y,
-            p,
-            seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)),
-        );
+        let s = s(i, freq);
         // Ridge: 1 - |n| with n in [-1, 1], squared.
         let mut n = 1.0 - (s * std::f32::consts::SQRT_2).abs().min(1.0);
         n *= n;
@@ -292,6 +329,19 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
 }
 
 /// Deterministic per-pixel Gaussian white noise N(0,1) (Box-Muller over two hashes).
+/// Ordered-dither threshold of pixel (px, py): the 8×8 Bayer matrix, (rank + 0.5) / 64.
+pub fn bayer(px: u32, py: u32) -> f32 {
+    // rank = bit-reversed interleave of x ^ y and y (3 bits each)
+    let (x, y) = (px & 7, py & 7);
+    let v = x ^ y;
+    let mut r = 0;
+    for b in 0..3 {
+        r |= ((v >> b) & 1) << (5 - 2 * b);
+        r |= ((y >> b) & 1) << (4 - 2 * b);
+    }
+    (r as f32 + 0.5) / 64.0
+}
+
 pub fn gauss(px: u32, py: u32, seed: u32) -> f32 {
     let h1 = hash_u32(px.wrapping_mul(0x9E37_79B1) ^ hash_u32(py ^ seed.wrapping_mul(0x85EB_CA6B)));
     let h2 = hash_u32(h1 ^ 0xB529_7A4D);
@@ -446,6 +496,101 @@ pub fn gradient(data: &[f32], res: usize, scale: f32, tile: bool) -> Vec<f32> {
     out
 }
 
+/// Signed distance (uv units, negative inside) from each pixel of a 1-channel `res`×`res`
+/// mask to the border of its inside (> 0.5): exact Euclidean distance transform between pixel
+/// centres (Felzenszwalb & Huttenlocher), less half a pixel. `tile` wraps the distances.
+pub fn distance(data: &[f32], res: usize, tile: bool) -> Vec<f32> {
+    let n = res * res;
+    let inside: Vec<bool> = data[..n].iter().map(|&v| v > 0.5).collect();
+    let to_in = edt(&inside, res, tile, true);
+    let to_out = edt(&inside, res, tile, false);
+    let far = (2 * res * res) as f32;
+    (0..n)
+        .map(|i| {
+            let (a, b) = (to_in[i], to_out[i]);
+            let px = if inside[i] {
+                if b >= far {
+                    -(res as f32)
+                } else {
+                    -(b.sqrt() - 0.5)
+                }
+            } else if a >= far {
+                res as f32
+            } else {
+                a.sqrt() - 0.5
+            };
+            px / res as f32
+        })
+        .collect()
+}
+
+/// Squared distance (pixels) to the nearest pixel whose `inside` equals `target`.
+fn edt(inside: &[bool], res: usize, tile: bool, target: bool) -> Vec<f32> {
+    use rayon::prelude::*;
+    let far = (2 * res * res) as f32;
+    let f: Vec<f32> = inside
+        .iter()
+        .map(|&v| if v == target { 0.0 } else { far })
+        .collect();
+    // a wrapped line is laid out three times and the middle copy kept
+    let line = |src: &[f32]| -> Vec<f32> {
+        if tile {
+            let ext: Vec<f32> = src.iter().chain(src).chain(src).copied().collect();
+            edt_1d(&ext)[res..2 * res].to_vec()
+        } else {
+            edt_1d(src)
+        }
+    };
+    let rows: Vec<f32> = f.par_chunks(res).flat_map(&line).collect();
+    let cols: Vec<Vec<f32>> = (0..res)
+        .into_par_iter()
+        .map(|x| line(&(0..res).map(|y| rows[y * res + x]).collect::<Vec<_>>()))
+        .collect();
+    let mut out = vec![0.0; res * res];
+    for (x, c) in cols.iter().enumerate() {
+        for (y, &v) in c.iter().enumerate() {
+            out[y * res + x] = v;
+        }
+    }
+    out
+}
+
+/// 1D squared distance transform: min over q of (p - q)² + f(q) (lower envelope of parabolas).
+fn edt_1d(f: &[f32]) -> Vec<f32> {
+    // f64: the squares of a tiled line (3 × 8192 px) exceed f32's exact integers
+    let n = f.len();
+    let g = |i: usize| f[i] as f64 + (i * i) as f64;
+    let mut v = vec![0usize; n];
+    let mut z = vec![0.0f64; n + 1];
+    let mut k = 0usize;
+    z[0] = f64::NEG_INFINITY;
+    z[1] = f64::INFINITY;
+    for q in 1..n {
+        loop {
+            let p = v[k];
+            let s = (g(q) - g(p)) / (2.0 * (q - p) as f64);
+            if s <= z[k] && k > 0 {
+                k -= 1;
+            } else {
+                k += 1;
+                v[k] = q;
+                z[k] = s;
+                z[k + 1] = f64::INFINITY;
+                break;
+            }
+        }
+    }
+    k = 0;
+    (0..n)
+        .map(|q| {
+            while z[k + 1] < q as f64 {
+                k += 1;
+            }
+            ((q as f64 - v[k] as f64).powi(2) + f[v[k]] as f64) as f32
+        })
+        .collect()
+}
+
 /// Separable in-place Gaussian blur of a `res`x`res` image with `ch` interleaved channels.
 /// sigma in pixels. tile=true: wrapped edges, otherwise clamp. Approximated by 3 successive
 /// box blurs (O(n) sliding window). Rows are parallelized with rayon.
@@ -493,6 +638,8 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
 const PERLIN_SCALE: f32 = std::f32::consts::FRAC_1_SQRT_2;
 /// fBm renormalization constant (measured: output std dev ~0.17).
 const FBM_NORM: f32 = 0.80;
+/// Brings the 3D Perlin's standard deviation to the 2D one's (see tests::perlin3_spread).
+const PERLIN3_K: f32 = 0.80;
 /// Measured statistics of ridged octaves (see tests::calib).
 const RIDGE_M0: f32 = 0.5926;
 const RIDGE_M1: f32 = 0.5164;
@@ -560,6 +707,73 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 fn grad_dot(h: u32, dx: f32, dy: f32) -> f32 {
     let g = GRAD[(h >> 28) as usize];
     g[0] * dx + g[1] * dy
+}
+
+/// 3D lattice hash.
+#[inline(always)]
+fn h3(ix: i32, iy: i32, iz: i32, seed: u32) -> u32 {
+    col_hash(
+        ix,
+        row_hash(iy, seed ^ hash_u32((iz as u32).wrapping_mul(0x27D4_EB2F))),
+    )
+}
+
+/// 3D value noise (quintic), output in [0, 1].
+pub fn value3(p: [f32; 3], seed: u32) -> f32 {
+    let i = p.map(|v| v.floor());
+    let f = [p[0] - i[0], p[1] - i[1], p[2] - i[2]];
+    let ii = i.map(|v| v as i32);
+    let u = f.map(fade);
+    let at = |dx: i32, dy: i32, dz: i32| u01(h3(ii[0] + dx, ii[1] + dy, ii[2] + dz, seed));
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let plane = |dz| {
+        lerp(
+            lerp(at(0, 0, dz), at(1, 0, dz), u[0]),
+            lerp(at(0, 1, dz), at(1, 1, dz), u[0]),
+            u[1],
+        )
+    };
+    lerp(plane(0), plane(1), u[2]).clamp(0.0, 1.0)
+}
+
+/// 3D Perlin noise, output in [0, 1] centred on 0.5, spread like [`perlin`].
+pub fn perlin3(p: [f32; 3], seed: u32) -> f32 {
+    (0.5 + perlin3_s(p, seed) * PERLIN_SCALE).clamp(0.0, 1.0)
+}
+
+/// Signed 3D Perlin (12 edge gradients), scaled to the spread of the 2D one.
+fn perlin3_s(p: [f32; 3], seed: u32) -> f32 {
+    const G: [[f32; 3]; 12] = [
+        [1.0, 1.0, 0.0],
+        [-1.0, 1.0, 0.0],
+        [1.0, -1.0, 0.0],
+        [-1.0, -1.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [-1.0, 0.0, 1.0],
+        [1.0, 0.0, -1.0],
+        [-1.0, 0.0, -1.0],
+        [0.0, 1.0, 1.0],
+        [0.0, -1.0, 1.0],
+        [0.0, 1.0, -1.0],
+        [0.0, -1.0, -1.0],
+    ];
+    let i = p.map(|v| v.floor());
+    let f = [p[0] - i[0], p[1] - i[1], p[2] - i[2]];
+    let ii = i.map(|v| v as i32);
+    let u = f.map(fade);
+    let at = |dx: i32, dy: i32, dz: i32| {
+        let g = G[(h3(ii[0] + dx, ii[1] + dy, ii[2] + dz, seed) >> 8) as usize % 12];
+        g[0] * (f[0] - dx as f32) + g[1] * (f[1] - dy as f32) + g[2] * (f[2] - dz as f32)
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let plane = |dz| {
+        lerp(
+            lerp(at(0, 0, dz), at(1, 0, dz), u[0]),
+            lerp(at(0, 1, dz), at(1, 1, dz), u[0]),
+            u[1],
+        )
+    };
+    lerp(plane(0), plane(1), u[2]) * PERLIN3_K
 }
 
 /// Signed Perlin, in [-sqrt(2)/2, sqrt(2)/2].
@@ -1123,5 +1337,28 @@ mod tests {
         let mut z = img.clone();
         blur(&mut z, 64, 3, 0.0, true);
         assert_eq!(z, img);
+    }
+
+    #[test]
+    fn perlin3_spread() {
+        // the 3D Perlin spreads like the 2D one (fbm/ridged constants are shared)
+        let sd = |f: &dyn Fn(f32, f32, f32) -> f32| {
+            let (mut s, mut s2, n) = (0.0f64, 0.0f64, 40_000);
+            let mut h = 9u32;
+            for _ in 0..n {
+                let mut r = || {
+                    h = hash_u32(h);
+                    u01(h) * 50.0
+                };
+                let v = f(r(), r(), r()) as f64;
+                s += v;
+                s2 += v * v;
+            }
+            (s2 / n as f64 - (s / n as f64).powi(2)).sqrt()
+        };
+        let d2 = sd(&|x, y, _| perlin_s(x, y, [0, 0], 3));
+        let d3 = sd(&|x, y, z| perlin3_s([x, y, z], 3));
+        eprintln!("perlin sd 2D {d2:.4} 3D {d3:.4} ratio {:.4}", d2 / d3);
+        assert!((d3 / d2 - 1.0).abs() < 0.03, "{d2} {d3}");
     }
 }

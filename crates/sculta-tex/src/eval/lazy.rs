@@ -56,7 +56,8 @@ pub(super) fn lazy_slots(
 pub(super) fn each_slot<F: FnMut(u16, bool)>(n: &N, cond: bool, f: &mut F) {
     match n {
         N::Slot(s) => f(*s, cond),
-        N::Const(_) | N::Uv | N::Pos(_) | N::Mesh(..) | N::Gauss(_) | N::Blur(..) => {}
+        N::Const(_) | N::Uv | N::Pos(_) | N::Mesh(..) | N::Gauss(_) | N::Bayer(_) | N::Blur(..) => {
+        }
         N::Noise(c, ..) | N::Brick(c, ..) | N::Warp(c, ..) => each_slot(&c.p, cond, f),
         N::Sel(i, o, _) => {
             each_slot(i, cond, f);
@@ -156,7 +157,8 @@ pub(super) fn may_show_text(n: &N, slot: &[bool], blur: &[bool]) -> bool {
         | N::Noise(..)
         | N::Brick(..)
         | N::Warp(..)
-        | N::Gauss(_) => false,
+        | N::Gauss(_)
+        | N::Bayer(_) => false,
         N::Sel(i, o, _) => m(i) || o.iter().any(|x| m(&x.0)),
         N::Un(_, a, _)
         | N::Swz(a, ..)

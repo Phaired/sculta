@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex`, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron dist dither`, vec3 noise, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.

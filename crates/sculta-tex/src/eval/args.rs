@@ -133,6 +133,7 @@ impl Cx {
                 w: 1,
                 radius: 0.0,
                 grad: true,
+                dist: false,
             });
             return Ok((N::Blur(k, 2), Ty::V2, LZ));
         }

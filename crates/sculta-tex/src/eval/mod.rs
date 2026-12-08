@@ -160,6 +160,8 @@ pub enum N {
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
     Gauss(u32),
+    /// Ordered-dither threshold 0..1 (8×8 Bayer matrix), in blocks of this many pixels.
+    Bayer(u32),
     Blur(u16, u8),
     /// sel(i, a0..an): index, choices (node, width), result width.
     Sel(Box<N>, Vec<(N, u8)>, u8),
@@ -251,6 +253,8 @@ pub struct BlurPass {
     pub radius: f32,
     /// `grad`: the buffer keeps the image-space gradient of the float `node` (2 channels).
     pub grad: bool,
+    /// `dist`: the buffer keeps the signed distance (uv units) to the border of `node` > 0.5.
+    pub dist: bool,
 }
 
 pub struct Compiled {
@@ -505,7 +509,7 @@ pub const SHAPES: &[&str] = &[
 
 /// Functions added after scripts could name things so: not reserved, a `def` of the same
 /// name replaces the built-in and variables may use the names (like [`SHAPES`]).
-pub const LATE: &[&str] = &["ramp"];
+pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither"];
 
 /// Every built-in function name: [`FUNCS`], [`SHAPES`], [`LATE`] and the patterns of the registry
 /// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.
@@ -1069,6 +1073,7 @@ fn pure_const(n: &N) -> bool {
         | N::Brick(..)
         | N::Warp(..)
         | N::Gauss(_)
+        | N::Bayer(_)
         | N::Text(_)
         | N::Blur(..) => false,
         N::Sel(i, o, _) => pure_const(i) && o.iter().all(|x| pure_const(&x.0)),
