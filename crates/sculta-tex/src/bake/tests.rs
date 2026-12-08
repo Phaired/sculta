@@ -1561,6 +1561,14 @@ fn ftex_files_honour_the_fs_root() {
     let e = load_source(&t, &dir.join("proj"), &opts("proj")).unwrap_err();
     assert!(e.contains("escapes allowed directory"), "{e}");
     assert!(load_source(&t, &dir.join("proj"), &opts("")).is_ok());
+    // the MCP's --root list confines them too, as it does load()/import()
+    let roots = |r: &str| BakeOpts {
+        fs_roots: vec![dir.join(r)],
+        ..BakeOpts::default()
+    };
+    let e = load_source(&t, &dir.join("proj"), &roots("proj")).unwrap_err();
+    assert!(e.contains("outside the allowed --root"), "{e}");
+    assert!(load_source(&t, &dir.join("proj"), &roots("")).is_ok());
     // Inline sources need no file access.
     let inline = TexRef {
         src: "base = rgb(1)".into(),

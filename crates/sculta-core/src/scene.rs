@@ -366,48 +366,12 @@ impl Scene {
     }
 
     fn resolve_import_path(&self, path_or_key: &str) -> Result<std::path::PathBuf, String> {
-        if !self.allow_fs_import {
-            return Err(format!(
-                "filesystem import disabled in sandboxed mode; upload '{path_or_key}' in request assets"
-            ));
-        }
-        let target = Path::new(path_or_key);
-        let extra_roots = self.fs_import_roots();
-        if self.fs_import_root.is_none() && extra_roots.is_empty() {
-            return Ok(target.to_owned());
-        }
-        let canon_file = std::fs::canonicalize(target)
-            .map_err(|e| format!("cannot resolve import path '{path_or_key}': {e}"))?;
-        if let Some(root) = &self.fs_import_root {
-            let canon_root = std::fs::canonicalize(root)
-                .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
-            if canon_file.starts_with(&canon_root) {
-                return Ok(canon_file);
-            }
-            if extra_roots.is_empty() {
-                return Err(format!(
-                    "filesystem import path '{path_or_key}' escapes allowed directory '{}'",
-                    root.display()
-                ));
-            }
-        }
-        for root in extra_roots {
-            if let Ok(canon_root) = std::fs::canonicalize(root) {
-                if canon_file.starts_with(&canon_root) {
-                    return Ok(canon_file);
-                }
-            }
-        }
-        let list: Vec<String> = self
-            .fs_import_root
-            .iter()
-            .chain(extra_roots.iter())
-            .map(|r| r.display().to_string())
-            .collect();
-        Err(format!(
-            "filesystem import path '{path_or_key}' is outside the allowed --root folder(s): {}",
-            list.join(", ")
-        ))
+        resolve_confined_path(
+            Path::new(path_or_key),
+            self.allow_fs_import,
+            self.fs_import_root.as_deref(),
+            self.fs_import_roots(),
+        )
     }
 
     /// Read a GLB as named, static CAD parts. Positions use the current scene's unit.
@@ -2025,6 +1989,58 @@ impl Scene {
             contacts,
         }
     }
+}
+
+/// A file a script may read: `target` itself when file access is unconfined, else its
+/// canonical path, which must lie in `root` (the CLI's `--allow-import-dir`) or one of
+/// `extra_roots` (the MCP's `--root`). Shared by every reader of user paths (imports, `.ftex`).
+pub fn resolve_confined_path(
+    target: &Path,
+    allow: bool,
+    root: Option<&Path>,
+    extra_roots: &[std::path::PathBuf],
+) -> Result<std::path::PathBuf, String> {
+    let path_or_key = target.display();
+    if !allow {
+        return Err(format!(
+            "filesystem import disabled in sandboxed mode; upload '{path_or_key}' in request assets"
+        ));
+    }
+    if root.is_none() && extra_roots.is_empty() {
+        return Ok(target.to_owned());
+    }
+    let canon_file = std::fs::canonicalize(target)
+        .map_err(|e| format!("cannot resolve import path '{path_or_key}': {e}"))?;
+    if let Some(root) = root {
+        let canon_root = std::fs::canonicalize(root)
+            .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
+        if canon_file.starts_with(&canon_root) {
+            return Ok(canon_file);
+        }
+        if extra_roots.is_empty() {
+            return Err(format!(
+                "filesystem import path '{path_or_key}' escapes allowed directory '{}'",
+                root.display()
+            ));
+        }
+    }
+    for r in extra_roots {
+        if let Ok(canon_root) = std::fs::canonicalize(r) {
+            if canon_file.starts_with(&canon_root) {
+                return Ok(canon_file);
+            }
+        }
+    }
+    let list: Vec<String> = root
+        .into_iter()
+        .map(Path::to_path_buf)
+        .chain(extra_roots.iter().cloned())
+        .map(|r| r.display().to_string())
+        .collect();
+    Err(format!(
+        "filesystem import path '{path_or_key}' is outside the allowed --root folder(s): {}",
+        list.join(", ")
+    ))
 }
 
 #[cfg(test)]

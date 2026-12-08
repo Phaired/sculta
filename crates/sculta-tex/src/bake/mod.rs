@@ -53,6 +53,9 @@ pub struct BakeOpts {
     /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
     /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
     pub fs_root: Option<std::path::PathBuf>,
+    /// The MCP's `--root` folders (`Scene::fs_import_roots`): with any set, `.ftex` files must
+    /// lie in one of them (or in `fs_root`), as for every other file a script reads.
+    pub fs_roots: Vec<std::path::PathBuf>,
     /// Raise the `.ftex` header size (never a `mat(size=)`) so that text is legible and small
     /// labelled objects get enough pixels, see [`auto_size`].
     pub auto_size: bool,
@@ -150,6 +153,7 @@ impl Default for BakeOpts {
             normal_png_budget: NORMAL_PNG_BUDGET,
             merge: false,
             fs_root: None,
+            fs_roots: Vec::new(),
             auto_size: true,
             cache: None,
         }
@@ -192,7 +196,7 @@ impl Report {
 }
 
 /// `.ftex` source of a [`TexRef`]: inline when `src` contains `=`, else a `.ftex` file
-/// resolved against `base_dir`, subject to `opts.allow_fs` and `opts.fs_root`.
+/// resolved against `base_dir`, subject to `opts.allow_fs`, `opts.fs_root` and `opts.fs_roots`.
 pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<String, String> {
     if tex.src.contains('=') {
         return Ok(tex.src.clone());
@@ -209,25 +213,14 @@ pub fn load_source(tex: &TexRef, base_dir: &Path, opts: &BakeOpts) -> Result<Str
             tex.src
         ));
     }
-    let mut path = base_dir.join(&tex.src);
-    if let Some(root) = &opts.fs_root {
-        let root_c = std::fs::canonicalize(root)
-            .map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
-        path = std::fs::canonicalize(&path).map_err(|e| {
-            format!(
-                "tex=\"{}\": cannot resolve '{}': {e}",
-                tex.src,
-                path.display()
-            )
-        })?;
-        if !path.starts_with(&root_c) {
-            return Err(format!(
-                "tex=\"{}\": path escapes allowed directory '{}'",
-                tex.src,
-                root.display()
-            ));
-        }
-    }
+    // the same confinement as `load()`/`import()` (CLI --allow-import-dir, MCP --root)
+    let path = sculta_core::scene::resolve_confined_path(
+        &base_dir.join(&tex.src),
+        true,
+        opts.fs_root.as_deref(),
+        &opts.fs_roots,
+    )
+    .map_err(|e| format!("tex=\"{}\": {e}", tex.src))?;
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
