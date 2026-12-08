@@ -1,8 +1,8 @@
 //! Expressions: operators, constant folding, coordinates and the builtin calls.
 use super::{
-    brick, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1, sc_row,
-    suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty, BRICKS, F1,
-    F2, F3, FUNCS, INPUTS, LZ, MAX_DEPTH, MAX_WORK, N, NK, R, SHAPES, V, Z,
+    brick, builtins, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1,
+    sc_row, suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty,
+    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_WORK, N, NK, R, SHAPES, V, Z,
 };
 
 impl Cx {
@@ -112,10 +112,7 @@ impl Cx {
                     None => {
                         let mut names: Vec<&str> = self.vars.keys().map(|s| s.as_str()).collect();
                         names.extend(["uv", "pos"]);
-                        let hint = if FUNCS.contains(&n.as_str())
-                            || SHAPES.contains(&n.as_str())
-                            || brick::find(n).is_some()
-                        {
+                        let hint = if builtins().any(|b| b == n) {
                             format!(" ({n} is a function: write {n}(...))")
                         } else {
                             suggest(n, names.into_iter())
@@ -823,13 +820,9 @@ impl Cx {
                 if let Some(d) = self.defs.get(name).cloned() {
                     return self.call_def(&d, pos, named);
                 }
-                let cands = FUNCS
-                    .iter()
-                    .chain(SHAPES)
-                    .copied()
-                    .chain(BRICKS.iter().map(|b| b.name))
-                    .chain(self.defs.keys().map(|s| s.as_str()));
-                let hint = suggest(name, cands);
+                let mut cands: Vec<&str> = builtins().collect();
+                cands.extend(self.defs.keys().map(String::as_str));
+                let hint = suggest(name, cands.into_iter());
                 self.e(format!("unknown function '{name}'{hint}"))
             }
         }

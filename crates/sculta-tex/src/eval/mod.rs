@@ -446,6 +446,16 @@ pub const SHAPES: &[&str] = &[
     "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
 
+/// Every built-in function name: [`FUNCS`], [`SHAPES`] and the patterns of the registry
+/// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.
+pub fn builtins() -> impl Iterator<Item = &'static str> {
+    FUNCS
+        .iter()
+        .chain(SHAPES)
+        .copied()
+        .chain(BRICKS.iter().map(|b| b.name))
+}
+
 /// Name a `def` or a variable cannot take.
 fn reserved(name: &str) -> bool {
     matches!(name, "uv" | "pos")

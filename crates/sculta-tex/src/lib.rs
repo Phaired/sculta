@@ -42,7 +42,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 pub use bake::{bake_glb, BakeOpts, Report};
-pub use eval::{compile, compile_with};
+pub use eval::{builtins, compile, compile_with};
 pub use parse::{parse, Error};
 pub use parse::{Param, Value};
 pub use sculta_core::{TexRef, TexVal};
@@ -660,7 +660,18 @@ mod tests {
 
     #[test]
     fn spec_is_compact() {
-        assert!(SPEC.contains("fbm") && SPEC.contains("mat(")); // size: tests/spec_budget.rs
+        // size: tests/spec_budget.rs
+        assert!(SPEC.contains("fbm") && SPEC.contains("mat("));
+        // every built-in (from the registry) is documented, as `name(` or in a list of names
+        let words = |t: &str| -> Vec<String> {
+            t.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .map(str::to_string)
+                .collect()
+        };
+        let (a, b) = (words(SPEC), words(SPEC_MORE));
+        for f in builtins() {
+            assert!(a.iter().chain(&b).any(|w| w == f), "SPEC lacks `{f}`");
+        }
     }
 
     #[test]
