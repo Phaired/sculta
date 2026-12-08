@@ -1551,7 +1551,9 @@ impl Cx {
                 self.argc(name, pos, 1, 1)?;
                 let pr = self.params(name, pos, 1, named, &[("seed", 0.0)])?;
                 let (a, t, _) = self.num(&pos[0], name)?;
-                let s = self.next_seed(pr[0] as u32);
+                // a function of its value: every `hash(x)` of a variant agrees (not per call)
+                let s =
+                    noise::hash_u32(self.seed ^ (pr[0] as u32).wrapping_mul(0xc2b2_ae35) ^ 0x4a53);
                 self.fold(N::Hash(Box::new(a), t.w(), s), Ty::F, LZ)
             }
             "noise" | "perlin" | "fbm" | "ridged" => {
@@ -4180,6 +4182,18 @@ mod tests {
         near(val("sign(-1)"), -1.0, 0.0, "builtin");
         let c = build("def sign(x) = 0.5\nbase = rgb(sign(-1))", 1).unwrap();
         near(render(&c, 8, 1).base[0][0], 0.5, 1e-6, "def sign");
+    }
+
+    #[test]
+    fn hash_is_a_function_of_its_value() {
+        near(val("hash(5) - hash(5)"), 0.0, 0.0, "same value");
+        let c = build("def h(x) = hash(x)\nbase = rgb(h(3) - hash(3) + 0.5)", 1).unwrap();
+        near(render(&c, 8, 1).base[0][0], 0.5, 1e-6, "through a def");
+        assert!(
+            val("abs(hash(5, seed=1) - hash(5))") > 1e-4,
+            "seed= decorrelates"
+        );
+        assert!(val("abs(hash(5) - hash(6))") > 1e-4, "values differ");
     }
 
     #[test]

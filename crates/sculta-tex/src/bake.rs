@@ -1277,6 +1277,13 @@ fn bake_material(
         })?)
     };
     let mut warn: Vec<String> = vec![];
+    if tex.size > 0 && !tex.size.is_power_of_two() {
+        warn.push(format!(
+            "size={} of '{name}' rounds up to {} (images are powers of two)",
+            tex.size,
+            tex.size.next_power_of_two()
+        ));
+    }
     if !c0.uses_color && !free_input("color") {
         warn.push(format!(
             "color= of '{name}' ignored: the .ftex neither reads `color` nor declares `param color`"
