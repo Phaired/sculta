@@ -20,6 +20,7 @@ pub mod font;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod glb;
+pub mod library;
 pub mod natural;
 pub mod noise;
 pub mod output;

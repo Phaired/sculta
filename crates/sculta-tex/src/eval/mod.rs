@@ -336,6 +336,7 @@ impl Compiled {
 /// (colour, default white: the `color=` of the script's `mat()`, per instance with a list).
 pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 
+#[derive(Clone)]
 struct Var {
     slot: u16,
     ty: Ty,
@@ -350,11 +351,20 @@ enum StrV {
     Pick(u16, Vec<String>),
 }
 
-/// Binding of a local name (def argument, reduction index).
+/// Binding of a local name (def argument or local, reduction index).
+#[derive(Clone)]
 enum Bound {
     V(Var),
     S(StrV),
+    /// Record returned by a block `def` (fields resolved at compile time).
+    R(Rec),
 }
+
+/// Fields of a record value, in order.
+type Rec = std::rc::Rc<Vec<(String, Bound)>>;
+
+/// What a binding replaced, restored by [`Cx::unbind`].
+type Saved = (Option<Var>, Option<StrV>, Option<Rec>);
 
 /// Total reduction iterations unrolled per program.
 const MAX_UNROLL: u32 = 4096;
@@ -377,6 +387,8 @@ struct Cx {
     vars: HashMap<String, Var>,
     /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
     strs: HashMap<String, StrV>,
+    /// Record variables (`w = flatsawn(p)`), read field by field (`w.ring`).
+    records: HashMap<String, Rec>,
     nslots: u16,
     blurs: Vec<BlurPass>,
     /// Compiled statements (including the hidden slots of def arguments).
@@ -654,6 +666,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         line: 0,
         vars: HashMap::new(),
         strs: HashMap::new(),
+        records: HashMap::new(),
         nslots: 0,
         blurs: vec![],
         out: vec![],
@@ -707,6 +720,16 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         }
         let slot = cx.nslots;
         cx.nslots += 1;
+        if cx.is_rec(e) {
+            // a record needs no slot of its own: its fields have theirs
+            let r = cx.record(e)?;
+            cx.vars.remove(&s.name);
+            cx.strs.remove(&s.name);
+            cx.records.insert(s.name.clone(), r);
+            cx.out.push((slot, N::Const(Z)));
+            continue;
+        }
+        cx.records.remove(&s.name);
         if let Some(t) = cx.str_val(e)? {
             // a string needs no real slot
             cx.vars.remove(&s.name);

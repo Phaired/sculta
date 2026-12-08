@@ -52,15 +52,20 @@ pub enum Expr {
     Field(Box<Expr>, String),
     /// Integer range `a..b` (b excluded), 2nd argument of the sum/prod/min/max reductions.
     Range(Box<Expr>, Box<Expr>),
+    /// Record `{a, b=expr}` (`a` alone = `a=a`): what a block `def` returns, read as `.a`.
+    Rec(Vec<(String, Expr)>),
 }
 
-/// User function `def name(a, b=1) = expr`, expanded at each call.
+/// User function `def name(a, b=1) = expr`, expanded at each call. A block def
+/// (`def name(a) =` alone on its line) holds local assignments up to `return expr`.
 #[derive(Debug, Clone)]
 pub struct Def {
     pub line: usize,
     pub name: String,
     /// Parameters (name, default value).
     pub params: Vec<(String, Option<Expr>)>,
+    /// Local assignments of a block def (line, name, value), in order.
+    pub locals: Vec<(usize, String, Expr)>,
     pub body: Expr,
     /// Number of statements before it: visible from `stmts[at]` on.
     pub at: usize,
@@ -246,6 +251,8 @@ enum Tok {
     Ge,
     Dot,
     DotDot,
+    LB,
+    RB,
 }
 
 fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
@@ -316,6 +323,8 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
         let t = match ch {
             '(' => Tok::LP,
             ')' => Tok::RP,
+            '{' => Tok::LB,
+            '}' => Tok::RB,
             ',' => Tok::Comma,
             '+' => Tok::Plus,
             '-' => Tok::Minus,
@@ -507,6 +516,35 @@ impl P {
                 self.i += 1;
                 Ok(e)
             }
+            Tok::LB => {
+                let mut items: Vec<(String, Expr)> = vec![];
+                while self.peek() != Some(&Tok::RB) {
+                    let Some(Tok::Id(n)) = self.peek().cloned() else {
+                        return err(self.line, "expected `{name, name=expression, ...}`");
+                    };
+                    self.i += 1;
+                    let e = if self.peek() == Some(&Tok::Eq) {
+                        self.i += 1;
+                        self.expr()?
+                    } else {
+                        Expr::Var(n.clone())
+                    };
+                    if items.iter().any(|x| x.0 == n) {
+                        return err(self.line, format!("field '{n}' given twice"));
+                    }
+                    items.push((n, e));
+                    match self.peek() {
+                        Some(Tok::Comma) => self.i += 1,
+                        Some(Tok::RB) => {}
+                        _ => return err(self.line, "missing '}'"),
+                    }
+                }
+                self.i += 1;
+                if items.is_empty() {
+                    return err(self.line, "empty record '{}'");
+                }
+                Ok(Expr::Rec(items))
+            }
             t => err(self.line, format!("unexpected symbol {}", show(&t))),
         }
     }
@@ -565,6 +603,8 @@ fn show(t: &Tok) -> String {
         Tok::Ge => "'>='".into(),
         Tok::Dot => "'.'".into(),
         Tok::DotDot => "'..'".into(),
+        Tok::LB => "'{'".into(),
+        Tok::RB => "'}'".into(),
     }
 }
 
@@ -598,10 +638,43 @@ pub(crate) fn on_deep_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 /// Parses a `.ftex` source (on a large dedicated stack, see [`on_deep_stack`]).
 pub fn parse(src: &str) -> Result<Program, Error> {
-    on_deep_stack(|| parse_here(src))
+    on_deep_stack(|| parse_here(src, 0))
 }
 
-fn parse_here(src: &str) -> Result<Program, Error> {
+/// `use "name"`: the defs of a library file ([`crate::library`]), visible from here on.
+fn use_line(p: &mut Program, name: &str, line: usize, depth: u8) -> Result<(), Error> {
+    let Some(src) = crate::library::source(name) else {
+        let names: Vec<&str> = crate::library::LIBRARY.iter().map(|x| x.0).collect();
+        return err(
+            line,
+            format!(
+                "use \"{name}\": no such library (available: {})",
+                names.join(", ")
+            ),
+        );
+    };
+    if depth >= 4 {
+        return err(line, format!("use \"{name}\": libraries nested too deeply"));
+    }
+    let lib = parse_here(src, depth + 1).map_err(|e| Error {
+        line,
+        msg: format!("use \"{name}\": {e}"),
+    })?;
+    if !lib.stmts.is_empty() {
+        return err(line, format!("use \"{name}\": a library holds only defs"));
+    }
+    let at = p.stmts.len();
+    for mut d in lib.defs {
+        if p.defs.iter().any(|x| x.name == d.name) {
+            continue;
+        }
+        d.at = at;
+        p.defs.push(d);
+    }
+    Ok(())
+}
+
+fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
     let mut p = Program {
         params: vec![],
         size: 512,
@@ -613,11 +686,51 @@ fn parse_here(src: &str) -> Result<Program, Error> {
         defs: vec![],
     };
     let mut ntok = 0;
+    // block def being read (`def f(a) =` alone on its line, up to `return expr`)
+    let mut open: Option<Def> = None;
     for (ln, raw) in src.lines().enumerate() {
         let line = ln + 1;
         for part in split_code(raw) {
             let part = part.trim();
             if part.is_empty() {
+                continue;
+            }
+            if let Some(d) = open.as_mut() {
+                let toks = lex(line, part)?;
+                ntok += toks.len();
+                match (toks.first(), toks.get(1)) {
+                    (Some(Tok::Id(k)), t) if k == "return" && t != Some(&Tok::Eq) => {
+                        let mut ps = P::new(toks, 1, line);
+                        d.body = ps.expr()?;
+                        if ps.i < ps.t.len() {
+                            return err(
+                                line,
+                                format!("extra text after the expression: {}", show(&ps.t[ps.i])),
+                            );
+                        }
+                        p.defs.extend(open.take());
+                    }
+                    (Some(Tok::Id(n)), Some(Tok::Eq)) => {
+                        let mut ps = P::new(toks.clone(), 2, line);
+                        let e = ps.expr()?;
+                        if ps.i < ps.t.len() {
+                            return err(
+                                line,
+                                format!("extra text after the expression: {}", show(&ps.t[ps.i])),
+                            );
+                        }
+                        d.locals.push((line, n.clone(), e));
+                    }
+                    _ => {
+                        return err(
+                            line,
+                            format!(
+                                "def {}: expected `name = expression` or `return expression`",
+                                d.name
+                            ),
+                        )
+                    }
+                }
                 continue;
             }
             if let Some(rest) = part.strip_prefix("param ") {
@@ -652,7 +765,16 @@ fn parse_here(src: &str) -> Result<Program, Error> {
                 }
                 (Some(Tok::Id(k)), Some(Tok::Id(_))) if k == "def" => {
                     let at = p.stmts.len();
-                    p.defs.push(def_line(toks, line, at)?);
+                    let (d, block) = def_line(toks, line, at)?;
+                    if block {
+                        open = Some(d);
+                    } else {
+                        p.defs.push(d);
+                    }
+                }
+                (Some(Tok::Id(k)), Some(Tok::Str(name))) if k == "use" && toks.len() == 2 => {
+                    let name = name.clone();
+                    use_line(&mut p, &name, line, depth)?;
                 }
                 (Some(Tok::Id(n)), Some(Tok::Eq)) => {
                     let name = n.clone();
@@ -680,11 +802,18 @@ fn parse_here(src: &str) -> Result<Program, Error> {
             }
         }
     }
+    if let Some(d) = open {
+        return err(
+            d.line,
+            format!("def {}: missing `return expression`", d.name),
+        );
+    }
     Ok(p)
 }
 
-/// `def name(a, b=1) = expression`
-fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
+/// `def name(a, b=1) = expression`, or the head of a block def (`def name(a) =` alone):
+/// returns the def and whether it opens a block.
+fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<(Def, bool), Error> {
     let usage = "expected `def name(a, b=1) = expression`";
     let Some(Tok::Id(name)) = toks.get(1).cloned() else {
         return err(line, usage);
@@ -725,20 +854,25 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<Def, Error> {
         return err(line, usage);
     }
     ps.i += 1;
-    let body = ps.expr()?;
+    let block = ps.i == ps.t.len();
+    let body = if block { Expr::Num(0.0) } else { ps.expr()? };
     if ps.i < ps.t.len() {
         return err(
             line,
             format!("extra text after the expression: {}", show(&ps.t[ps.i])),
         );
     }
-    Ok(Def {
-        line,
-        name,
-        params,
-        body,
-        at,
-    })
+    Ok((
+        Def {
+            line,
+            name,
+            params,
+            locals: vec![],
+            body,
+            at,
+        },
+        block,
+    ))
 }
 
 fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Error> {

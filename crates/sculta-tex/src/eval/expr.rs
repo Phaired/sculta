@@ -90,6 +90,14 @@ impl Cx {
                         Some(k) => Ok((N::Const(k), v.ty, LZ)),
                         None => Ok((N::Slot(v.slot), v.ty, v.lin)),
                     },
+                    None if self.records.contains_key(n) => {
+                        let list: Vec<&str> =
+                            self.records[n].iter().map(|x| x.0.as_str()).collect();
+                        self.e(format!(
+                            "'{n}' is a record: read a field (fields: {})",
+                            list.join(", ")
+                        ))
+                    }
                     None if self.strs.contains_key(n) => self.e(format!(
                         "'{n}' is a string: it is only valid in text({n}, ...)"
                     )),
@@ -150,6 +158,8 @@ impl Cx {
                 let rb = self.num(b, "operator")?;
                 self.bin(f, ra, rb)
             }
+            Expr::Rec(_) => self.e("a record {...} is only valid as what a def returns"),
+            Expr::Field(a, f) if self.is_rec(a) => self.rec_field(a, f),
             Expr::Field(a, f) => {
                 let (n, t, l) = self.expr(a)?;
                 let fields = match t {

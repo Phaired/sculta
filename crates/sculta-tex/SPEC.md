@@ -4,9 +4,9 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 ## Syntax
 - One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile` = seamless), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (relief).
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., name=v)` / `--set name=v`.
-- `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion).
-- Ops `+ - * / ^`, `< > <= >=` (→ 0/1), unary `-`. Types float, vec2, vec3 (float applies per component); swizzles `.x .y .z .r .g .b .xy .yx .rgb`…
-- Colours `#rrggbb`, `#rgb`, `red black white green blue yellow orange gold gray`.
+- `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
+- Ops `+ - * / ^`, `< > <= >=` (→ 0/1), unary `-`. Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
+- Colours `#rrggbb`, `#rgb`, names (`red`, `gold`, `gray`…).
 - Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h, not with `tile`), `color` = `mat(color=)`.
 - Named args are constants (number, param, `rand`, `pick`), except `text`'s `at` `p` `rot` `fit`.
 
@@ -31,10 +31,10 @@ Patterns → fields (`.name`):
 - `weave(p, pat=0, a=2, b=1, w=0.9, irr=0.3)`: a yarn per unit; `pat` 0 plain, 1 twill a/b, 2 satin → `.h`, `.warp`, `.id`, `.fiber`, `.gap`.
 
 Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)`, `star(p, r, n=5, inner=0.5)`, `poly(p, v1, …)`, `seg(p, a, b)`, `bez(p, a, b, c)`, `textd(…)`; `smin(a, b, k=0.05)`, `rot(p, deg)`, `radial(p, n)`. Masks: `fill(d)`, `stroke(d, w)`, `bevel(d, w)`, `glow(d, r)`.
-`text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, p=uv)` → mask (`fit=vec(w,h)` fits a box).
+`text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variations (`c * (0.8 + 0.3*n)`), `mix` to a 2nd tint by a `smoothstep` mask. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt. `wood`/`weave` from primitives: examples/textures/recipes.
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt. Imports: `use "wood"` (`flatsawn(p)`), `"weave"` (`twill(p)`).
 
 ## Example
 ```
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement on parts): topic `tex-more` (`sculta tex --spec more`). Check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`); check: `sculta tex f.ftex --check`.

@@ -1427,3 +1427,79 @@ fn shapes_on_demand_and_text_flow() {
     render(&c, 64, 1);
     assert!(c.text_px(64).is_some());
 }
+
+/// Block defs: locals in order, a record returned, its fields read with `.`.
+#[test]
+fn block_defs_return_records() {
+    let src = "def f(p, k=2) =\n  a = p.x*k\n  b = a + 1\n  return {a, b, s=a*b}\n\
+               r = f(vec(0.25, 0))\nbase = rgb(r.s)";
+    near(val_src(src), 0.75, 1e-6, "record field");
+    // locals do not leak, and the caller's names survive the call
+    let src = "a = 0.125\ndef f(x) =\n  a = x*2\n  return {a}\nr = f(0.25)\nbase = rgb(a + r.a)";
+    near(val_src(src), 0.625, 1e-6, "scoping");
+    // a field read straight from the call, a record passed to a def
+    near(
+        val_src(
+            "def f(x) =\n  return {y=x+1}\ndef g(r) = r.y*2\nbase = rgb(g(f(0.25))/10 + f(0).y*0)",
+        ),
+        0.25,
+        1e-6,
+        "record argument",
+    );
+    // one-line defs still work, and records are checked
+    near(
+        val_src("def f(x) = x/2\nbase = rgb(f(0.5))"),
+        0.25,
+        1e-6,
+        "one-line def",
+    );
+    for (src, msg) in [
+        (
+            "def f(x) =\n  return {a=x}\nr = f(1)\nbase = rgb(r)",
+            "is a record",
+        ),
+        (
+            "def f(x) =\n  return {a=x}\nbase = rgb(f(1).b)",
+            "unknown field 'b' (fields: a)",
+        ),
+        ("def f(x) =\n  y = x\nbase = rgb(1)", "missing `return"),
+        (
+            "def f(x) =\n  y = x\n  base = 1\n  rgb(1)",
+            "expected `name = expression`",
+        ),
+        ("base = rgb({a=1})", "only valid as what a def returns"),
+        (
+            "def f(x) =\n  uv = x\n  return {a=uv}\nbase = rgb(f(1).a)",
+            "reserved",
+        ),
+    ] {
+        let e = fails(src);
+        assert!(e.contains(msg), "{src}: {e}");
+    }
+}
+
+/// `use "name"` imports the defs of a built-in library; unread fields stay uncomputed.
+#[test]
+fn use_imports_library_defs() {
+    let wood = "use \"wood\"\nsize 64 tile\nscale 4\nw = flatsawn(pos)\nbase = rgb(w.ring)";
+    let r = seam_ratio(wood);
+    assert!(r < 2.5, "wood: seam {r}");
+    let ring = build(wood, 1).unwrap();
+    let all = build(&wood.replace("w.ring", "w.ring*w.pore*w.knot"), 1).unwrap();
+    let skipped = |c: &crate::Compiled| c.lazy.iter().filter(|&&l| l).count();
+    assert!(
+        skipped(&ring) > skipped(&all),
+        "unread fields are not computed"
+    );
+    let r = seam_ratio("use \"weave\"\nsize 64 tile\nscale 30\nbase = rgb(twill(pos).h)");
+    assert!(r < 2.5, "twill: seam {r}");
+    let e = fails("use \"nope\"\nbase = rgb(1)");
+    assert!(e.contains("wood") && e.contains("weave"), "{e}");
+    // the importer's own def wins over the library's
+    near(
+        val_src("def flatsawn(p) = 0.5\nuse \"wood\"\nbase = rgb(flatsawn(uv))"),
+        0.5,
+        1e-6,
+        "own def",
+    );
+}
