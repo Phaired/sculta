@@ -2044,6 +2044,17 @@ mod tests {
             let span = us.iter().fold(f32::MIN, |a, &b| a.max(b))
                 - us.iter().fold(f32::MAX, |a, &b| a.min(b));
             assert!((span - 20.0).abs() < 1e-3, "{span}");
+            // the preview reads the normal map on TEXCOORD_1: forcing it onto TEXCOORD_0
+            // changes the picture
+            let view = crate::preview::parse_cam("1.5,1.2,1.8:0,0,0:40").unwrap();
+            let shot = |g: &Glb| {
+                crate::preview::Scene::from_bytes(&g.to_bytes().unwrap())
+                    .unwrap()
+                    .render(64, 48, view)
+            };
+            let mut g0 = Glb::from_bytes(&g.to_bytes().unwrap()).unwrap();
+            g0.json["materials"][0]["normalTexture"]["texCoord"] = 0.into();
+            assert_ne!(shot(&g), shot(&g0), "{layout}: TEXCOORD_1 ignored");
         }
         // a detail must tile and carry relief
         for (d, msg) in [

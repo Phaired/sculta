@@ -20,7 +20,7 @@
 //! Diagnostics: `SCULTA_PREVIEW_TIMING=1` prints pass durations, `SCULTA_PREVIEW_DEBUG=shadow`
 //! or `=ao` replaces shading with key-light visibility or screen AO.
 //!
-//! Limitations: TEXCOORD_0 only, no KHR_texture_transform, alphaMode MASK treated
+//! Limitations: TEXCOORD_0 and _1 only, no KHR_texture_transform, alphaMode MASK treated
 //! as OPAQUE, triangles only, no inter-object reflections (IBL only).
 use crate::glb::{Glb, CLAMP_TO_EDGE, REPEAT};
 use rayon::prelude::*;
@@ -303,16 +303,19 @@ fn build_tex(w: usize, h: usize, px: &[[u8; 4]], srgb: bool, wrap: [u32; 2]) -> 
 
 // ---------------------------------------------------------------- scene
 
+/// Texture used by a material: (texture index, UV set: 0 = TEXCOORD_0, 1 = TEXCOORD_1).
+type TexUse = (usize, usize);
+
 struct Mat {
     name: String,
     base: [f32; 4],
     metal: f32,
     rough: f32,
     emissive: V3,
-    emissive_tex: Option<usize>,
-    base_tex: Option<usize>,
-    orm_tex: Option<usize>,
-    normal_tex: Option<usize>,
+    emissive_tex: Option<TexUse>,
+    base_tex: Option<TexUse>,
+    orm_tex: Option<TexUse>,
+    normal_tex: Option<TexUse>,
     occlusion: bool,
     normal_scale: f32,
     blend: bool,
@@ -323,7 +326,8 @@ struct Mat {
 struct Vert {
     p: V3,
     n: V3,
-    uv: [f32; 2],
+    /// TEXCOORD_0 and TEXCOORD_1 (= TEXCOORD_0 when absent).
+    uv: [[f32; 2]; 2],
     t: [f32; 4],
 }
 
@@ -495,11 +499,11 @@ impl Scene {
         let mut mats = Vec::new();
         for m in arr("materials") {
             let pbr = &m["pbrMetallicRoughness"];
-            let mut tex = |v: &Value, srgb: bool| -> Option<usize> {
+            let mut tex = |v: &Value, srgb: bool| -> Option<TexUse> {
                 let i = v["index"].as_u64()? as usize;
                 let slot = tex_srgb.get_mut(i)?;
                 slot.get_or_insert(srgb);
-                Some(i)
+                Some((i, usize::from(v["texCoord"].as_u64() == Some(1))))
             };
             let f = |v: &Value, k: usize, d: f32| fnum(&v[k], d);
             let bf = &pbr["baseColorFactor"];
@@ -517,7 +521,8 @@ impl Scene {
                 emissive_tex: tex(&m["emissiveTexture"], true),
                 base_tex: tex(&pbr["baseColorTexture"], true),
                 occlusion: orm_tex.is_some()
-                    && m["occlusionTexture"]["index"].as_u64().map(|i| i as usize) == orm_tex,
+                    && m["occlusionTexture"]["index"].as_u64().map(|i| i as usize)
+                        == orm_tex.map(|t| t.0),
                 orm_tex,
                 normal_tex: tex(&m["normalTexture"], false),
                 normal_scale: fnum(&m["normalTexture"]["scale"], 1.0),
@@ -630,6 +635,7 @@ impl Scene {
                         .map(|(v, _)| v)
                 };
                 let uv = attr("TEXCOORD_0", 2);
+                let uv1 = attr("TEXCOORD_1", 2);
                 let tan = attr("TANGENT", 4);
                 let pw: Vec<V3> = pos.iter().map(|&q| add(xf(q), tr)).collect();
                 for q in &pw {
@@ -649,10 +655,11 @@ impl Scene {
                     let vert = |i: usize| Vert {
                         p: pw[i],
                         n: nrm.as_ref().map(|n| xn(n[i])).unwrap_or(face),
-                        uv: uv
-                            .as_ref()
-                            .map(|u| [u[2 * i], u[2 * i + 1]])
-                            .unwrap_or([0.0; 2]),
+                        uv: {
+                            let at = |u: &Vec<f32>| [u[2 * i], u[2 * i + 1]];
+                            let u0 = uv.as_ref().map(at).unwrap_or([0.0; 2]);
+                            [u0, uv1.as_ref().map(at).unwrap_or(u0)]
+                        },
                         t: tan
                             .as_ref()
                             .map(|t| {
@@ -751,7 +758,7 @@ impl Scene {
             let v = |p: V3| Vert {
                 p,
                 n: [0.0, 1.0, 0.0],
-                uv: [0.0; 2],
+                uv: [[0.0; 2]; 2],
                 t: [1.0, 0.0, 0.0, 1.0],
             };
             vec![
@@ -792,7 +799,9 @@ impl Scene {
                         let v = Vert {
                             p: l3(a.1.p, b.1.p),
                             n: l3(a.1.n, b.1.n),
-                            uv: [l(a.1.uv[0], b.1.uv[0]), l(a.1.uv[1], b.1.uv[1])],
+                            uv: [0, 1].map(|k| {
+                                [l(a.1.uv[k][0], b.1.uv[k][0]), l(a.1.uv[k][1], b.1.uv[k][1])]
+                            }),
                             t: [
                                 l(a.1.t[0], b.1.t[0]),
                                 l(a.1.t[1], b.1.t[1]),
@@ -971,10 +980,10 @@ impl Scene {
             let s = if s.abs() < 1e-30 { 1e-30 } else { s };
             [(q[0] / s) as f32, (q[1] / s) as f32, (q[2] / s) as f32]
         };
-        let uv_at = |q: [f32; 3]| {
+        let uv_at = |q: [f32; 3], k: usize| {
             [
-                q[0] * t.v[0].uv[0] + q[1] * t.v[1].uv[0] + q[2] * t.v[2].uv[0],
-                q[0] * t.v[0].uv[1] + q[1] * t.v[1].uv[1] + q[2] * t.v[2].uv[1],
+                q[0] * t.v[0].uv[k][0] + q[1] * t.v[1].uv[k][0] + q[2] * t.v[2].uv[k][0],
+                q[0] * t.v[0].uv[k][1] + q[1] * t.v[1].uv[k][1] + q[2] * t.v[2].uv[k][1],
             ]
         };
         let i3 = |q: [f32; 3], f: &dyn Fn(&Vert) -> V3| {
@@ -985,12 +994,16 @@ impl Scene {
         };
         let q = weights(px, py);
         let (qx, qy) = (weights(px + 1.0, py), weights(px, py + 1.0));
-        let uv = uv_at(q);
-        let (ux, uy) = (uv_at(qx), uv_at(qy));
-        let (dx, dy) = (
-            [ux[0] - uv[0], ux[1] - uv[1]],
-            [uy[0] - uv[0], uy[1] - uv[1]],
-        );
+        // texture sample on UV set k, with its screen derivatives for the LOD
+        let sample = |(i, k): TexUse| {
+            let uv = uv_at(q, k);
+            let (ux, uy) = (uv_at(qx, k), uv_at(qy, k));
+            self.texs[i].sample(
+                uv,
+                [ux[0] - uv[0], ux[1] - uv[1]],
+                [uy[0] - uv[0], uy[1] - uv[1]],
+            )
+        };
         let pos = i3(q, &|v| v.p);
         let mut ng = norm(i3(q, &|v| v.n));
         let vdir = norm(sub(cam.eye, pos));
@@ -1000,14 +1013,14 @@ impl Scene {
 
         let mut base = [m.base[0], m.base[1], m.base[2]];
         let mut alpha = m.base[3];
-        if let Some(i) = m.base_tex {
-            let c = self.texs[i].sample(uv, dx, dy);
+        if let Some(tu) = m.base_tex {
+            let c = sample(tu);
             base = vmul(base, [c[0], c[1], c[2]]);
             alpha *= c[3];
         }
         let (mut rough, mut metal, mut ao) = (m.rough, m.metal, 1.0);
-        if let Some(i) = m.orm_tex {
-            let c = self.texs[i].sample(uv, dx, dy);
+        if let Some(tu) = m.orm_tex {
+            let c = sample(tu);
             rough *= c[1];
             metal *= c[2];
             if m.occlusion {
@@ -1020,8 +1033,8 @@ impl Scene {
         }
         let mut n = ng;
         let mut var = (0.5 * curv).min(0.18);
-        if let (Some(i), true) = (m.normal_tex, t.has_t) {
-            let c = self.texs[i].sample(uv, dx, dy);
+        if let (Some(tu), true) = (m.normal_tex, t.has_t) {
+            let c = sample(tu);
             let raw = [c[0] * 2.0 - 1.0, c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0];
             // Toksvig: a shortened averaged (mip) normal = unresolved relief -> rougher
             // (tolerance: a flat normal stored in 8 bits is only ~0.992 long)
@@ -1046,8 +1059,8 @@ impl Scene {
         let diff = mul(base, 1.0 - metal);
 
         let mut col = m.emissive;
-        if let Some(i) = m.emissive_tex {
-            let c = self.texs[i].sample(uv, dx, dy);
+        if let Some(tu) = m.emissive_tex {
+            let c = sample(tu);
             col = vmul(col, [c[0], c[1], c[2]]);
         }
         // directional key light: Lambert + GGX, cast shadow
