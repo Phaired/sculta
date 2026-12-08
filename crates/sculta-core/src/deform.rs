@@ -27,6 +27,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
     cur.materials = mesh.materials.clone();
     cur.smooth_angle_deg = mesh.smooth_angle_deg;
     cur.weighted_normals = mesh.weighted_normals;
+    cur.pivot = mesh.pivot;
     for (fi, f) in mesh.faces.iter().enumerate() {
         for tri in mesh.triangulate_face(fi) {
             let nf = cur.add_face(SmallVec::from_slice(&tri), op_id, None);
@@ -53,6 +54,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         next.materials = cur.materials.clone();
         next.smooth_angle_deg = cur.smooth_angle_deg;
         next.weighted_normals = cur.weighted_normals;
+        next.pivot = cur.pivot;
         let mut mid_cache: HashMap<(usize, usize), usize> = HashMap::with_capacity(cur.faces.len() * 2);
         let mut get_mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
             let k = edge_key(a, b);
@@ -184,6 +186,7 @@ fn solidify_impl(
     out.materials = mesh.materials.clone();
     out.smooth_angle_deg = mesh.smooth_angle_deg;
     out.weighted_normals = mesh.weighted_normals;
+    out.pivot = mesh.pivot;
 
     // Precompute exact offset analytic surfaces for outer (`outer_fac`) and inner (`inner_fac`) shells.
     let mut outer_surf_map: Vec<Option<u32>> = vec![None; mesh.surfaces.len()];
@@ -221,8 +224,9 @@ fn solidify_impl(
         }
     }
 
-    // Track directed boundary edges of the kept face set so we bridge the rim cleanly
-    let mut dir_count: HashMap<(usize, usize), usize> = HashMap::new();
+    // Track directed boundary edges of the kept face set so we bridge the rim deterministically
+    let mut dir_count: std::collections::BTreeMap<(usize, usize), usize> =
+        std::collections::BTreeMap::new();
     let mut has_pinched_face = false;
     for &fi in &keep_faces {
         let f = &mesh.faces[fi];

@@ -195,6 +195,22 @@ fn nested_copies_number_row_major() {
 }
 
 #[test]
+fn add_list_gives_each_mesh_its_own_ids() {
+    // Rows a (ids 1,2 along x at y=0) and b (ids 1,2 at y=2): add([a, b]) numbers like
+    // add(a) | add(b): a keeps 1,2 and b continues with 3,4.
+    let rows = "_a = box(0.2,0.2,0.2, at=[(3,0,0),(4,0,0)])\n_b = box(0.2,0.2,0.2, at=[(3,2,0),(4,2,0)])\n";
+    let id = |c: sculta_core::math::Vec3| if c.x < 2.0 { 0 } else { (c.x - 3.0).round() as u32 + 1 + if c.y > 1.0 { 2 } else { 0 } };
+    for body in ["p = box(1,1,1) | add([_a, _b])", "p = box(1,1,1) | add(_a) | add(_b)"] {
+        let s = eval(&format!("{rows}{body}"));
+        assert_eq!(check_inst(s.get_part("p").unwrap(), id), (0..=4).collect::<BTreeSet<u32>>(), "{body}");
+    }
+    // A list copied by at=[...]: each copy holds both meshes, ids a 1-2, b 3-4, then 5-8.
+    let s = eval(&format!("{rows}p = box(1,1,1) | add([_a, _b], at=[(0,0,0),(0,4,0)])"));
+    let seen = check_inst(s.get_part("p").unwrap(), |c| if c.x < 2.0 { 0 } else { if c.y > 3.0 { id(c - sculta_core::math::Vec3::new(0.0, 4.0, 0.0)) + 4 } else { id(c) } });
+    assert_eq!(seen, (0..=8).collect::<BTreeSet<u32>>());
+}
+
+#[test]
 fn compact_add_at_list_tags_copies() {
     let mut s = Scene::new();
     eval_script(&mut s, Dialect::Compact, "new p box 1 1 1\nadd p box .2 .2 .2 @ 2 0 0, 4 0 0, 6 0 0").unwrap();

@@ -12,6 +12,10 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
+mod camera;
+pub use camera::Camera;
+use camera::Frame;
+
 thread_local! {
     static RENDER_POOL: RefCell<Framebuffer> = const {
         RefCell::new(Framebuffer {
@@ -487,6 +491,7 @@ impl Framebuffer {
     }
 }
 
+#[derive(Clone, Copy)]
 struct OrthoCam {
     right: Vec3,
     up: Vec3,
@@ -522,6 +527,76 @@ fn project_view_bounds(verts: &[Vec3], cam: &OrthoCam) -> (f64, f64, f64, f64, f
 
 type ViewSpec<'a> = (&'a str, OrthoCam, (i32, i32, i32, i32));
 
+#[cfg(test)]
+mod look_at_camera_tests {
+    use super::*;
+    use crate::primitives::make_box;
+
+    fn camera() -> Camera {
+        Camera { eye: [0., -5., 0.], target: [0.; 3], up: [0., 0., 1.],
+            width: 200, height: 100, ortho_height: Some(4.), fov_y_degrees: None }
+    }
+
+    #[test]
+    fn rectangular_camera_uses_vertical_span_or_vertical_fov() {
+        let mut mesh = make_box(0.5, 0.5, 0.5, 0);
+        for p in &mut mesh.verts { p.x += 1.0; }
+        let mut c = camera();
+        for (perspective, expected_x) in [(false, 125), (true, 110)] {
+            if perspective { c.ortho_height = None; c.fov_y_degrees = Some(90.); }
+            let png = render_camera_png_bytes(&mesh, &c).unwrap();
+            assert_eq!(&png[16..24], &[0, 0, 0, 200, 0, 0, 0, 100]);
+            RENDER_POOL.with(|pool| {
+                let fb = pool.borrow();
+                assert!(fb.zbuf[50 * fb.w + expected_x] < 2.);
+                assert_eq!(fb.zbuf[50 * fb.w + 100], 2.);
+            });
+        }
+        c.ortho_height = Some(4.);
+        assert!(render_camera_png_bytes(&mesh, &c).is_err());
+    }
+
+    #[test]
+    fn free_camera_clips_geometry_behind_the_eye() {
+        let mesh = make_box(2., 2., 2., 0);
+        let mut c = camera();
+        c.eye = [0., 0., 0.];
+        c.target = [0., 1., 0.];
+        c.ortho_height = None;
+        c.fov_y_degrees = Some(60.);
+        let frame = Frame::new(&c, &mesh).unwrap();
+        let cut = frame.clip(&mesh).unwrap();
+        assert!(!cut.faces.is_empty());
+        assert!(cut.verts.iter().all(|&p| frame.distance(p) >= frame.near - 1e-12));
+        c.eye = [0., 4., 0.];
+        c.target = [0., 5., 0.];
+        render_camera_png_bytes(&mesh, &c).unwrap();
+        RENDER_POOL.with(|p| assert!(p.borrow().zbuf.iter().all(|&d| d == 2.)));
+    }
+
+    #[test]
+    fn iso_places_the_positive_x_marker_on_the_right() {
+        // Looking from (+X, -Y, +Z), +X projects to the right.
+        // Render unlike boxes so a horizontal reflection changes the result.
+        let mut mesh = make_box(1.0, 1.0, 1.0, 0);
+        let mut marker = make_box(0.3, 0.3, 0.3, 0);
+        for p in &mut marker.verts {
+            p.x += 3.0;
+        }
+        mesh.append_mesh(&marker);
+        render_view_png_bytes(&mesh, 256, "iso").unwrap();
+        RENDER_POOL.with(|pool| {
+            let fb = pool.borrow();
+            let mut count = [0; 2];
+            for (i, &depth) in fb.zbuf.iter().enumerate() {
+                if depth < 2.0 {
+                    count[(i % fb.w >= fb.w / 2) as usize] += 1;
+                }
+            }
+            assert!(count[1] > 100 && count[0] > 4 * count[1], "{count:?}");
+        });
+    }
+}
 
 fn render_views_to_png(
     mesh: &PolyMesh,
@@ -529,11 +604,30 @@ fn render_views_to_png(
     views: &[ViewSpec<'_>],
     draw_crosshairs: bool,
 ) -> Result<Vec<u8>, String> {
-    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+    render_framebuffer(mesh, size, size, views, draw_crosshairs, None)
+}
+
+/// Render one explicitly framed view. The camera's vertical span or field of
+/// view stays fixed when the aspect ratio changes.
+pub fn render_camera_png_bytes(mesh: &PolyMesh, camera: &Camera) -> Result<Vec<u8>, String> {
+    let frame = Frame::new(camera, mesh)?;
+    let clipped = frame.clip(mesh);
+    let vp = (0, 0, camera.width as i32, camera.height as i32);
+    render_framebuffer(clipped.as_ref().unwrap_or(mesh), camera.width, camera.height,
+        &[("", frame.axes, vp)], false, Some(&frame))
+}
+
+fn render_framebuffer(
+    mesh: &PolyMesh,
+    width: usize,
+    height: usize,
+    views: &[ViewSpec<'_>],
+    draw_crosshairs: bool,
+    frame: Option<&Frame>,
+) -> Result<Vec<u8>, String> {
+    if frame.is_none() && (mesh.faces.is_empty() || mesh.verts.is_empty()) {
         return Err("cannot render empty mesh".into());
     }
-    let size = size.clamp(128, 2048);
-    let half = size / 2;
 
     // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
     struct RenderTri {
@@ -560,7 +654,7 @@ fn render_views_to_png(
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
         face_normals.push(n);
-        let (base_rgb, emissive_rgb, alpha, double_sided) =
+        let (mut base_rgb, emissive_rgb, mut alpha, double_sided) =
             if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
                 let raw_a = mat.color[3].clamp(0.0, 1.0);
                 let trans = mat.transmission.clamp(0.0, 1.0);
@@ -580,6 +674,22 @@ fn render_views_to_png(
             } else {
                 ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
             };
+        if !f.colors.is_empty() && f.colors.len() == f.verts.len() {
+            let inv_n = 1.0 / (f.colors.len() as f32);
+            let mut avg = [0.0f32; 4];
+            for c in &f.colors {
+                for k in 0..4 {
+                    avg[k] += c[k].clamp(0.0, 1.0) * inv_n;
+                }
+            }
+            if mesh.materials.get(f.mat_id as usize).is_some() {
+                base_rgb = [base_rgb[0] * avg[0], base_rgb[1] * avg[1], base_rgb[2] * avg[2]];
+                alpha = (alpha * avg[3]).clamp(0.0, 1.0);
+            } else {
+                base_rgb = [avg[0], avg[1], avg[2]];
+                alpha = avg[3].clamp(0.0, 1.0);
+            }
+        }
         let is_trans = alpha < 0.995;
         face_translucent.push(is_trans);
         let nv_f = f.verts.len();
@@ -663,48 +773,58 @@ fn render_views_to_png(
 
     RENDER_POOL.with(|pool| {
         let mut fb = pool.borrow_mut();
-        fb.reset(size, size);
+        fb.reset(width, height);
 
         for (label, cam, vp) in views {
-            let vpw = (vp.2 - vp.0) as f64;
-            let vph = (vp.3 - vp.1) as f64;
-            let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
-            let u_mid = 0.5 * (u_min + u_max);
-            let v_mid = 0.5 * (v_min + v_max);
-            let u_span = (u_max - u_min).max(1e-4);
-            let v_span = (v_max - v_min).max(1e-4);
-            let d_span = (d_max - d_min).max(1e-4);
-            let inv_d_span = 1.0 / d_span;
-            let label_pad = 22.0f64.min(vph * 0.12);
-            let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
-            let cx = vp.0 as f64 + 0.5 * vpw;
-            let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
+            let ssao_vp = if let Some(frame) = frame {
+                for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
+                    let [x, y, d] = frame.project(p);
+                    *dst = [x as f32, y as f32, frame.buffer_depth(d) as f32];
+                }
+                *vp
+            } else {
+                let vpw = (vp.2 - vp.0) as f64;
+                let vph = (vp.3 - vp.1) as f64;
+                let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
+                let u_mid = 0.5 * (u_min + u_max);
+                let v_mid = 0.5 * (v_min + v_max);
+                let u_span = (u_max - u_min).max(1e-4);
+                let v_span = (v_max - v_min).max(1e-4);
+                let d_span = (d_max - d_min).max(1e-4);
+                let inv_d_span = 1.0 / d_span;
+                let label_pad = 22.0f64.min(vph * 0.12);
+                let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
+                let cx = vp.0 as f64 + 0.5 * vpw;
+                let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
 
-            for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
-                let sx = cx + (p.dot(cam.right) - u_mid) * scale;
-                let sy = cy - (p.dot(cam.up) - v_mid) * scale;
-                let sz = (p.dot(cam.fwd) - d_min) * inv_d_span;
-                *dst = [sx as f32, sy as f32, sz as f32];
-            }
+                for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
+                    let sx = cx + (p.dot(cam.right) - u_mid) * scale;
+                    let sy = cy - (p.dot(cam.up) - v_mid) * scale;
+                    let sz = (p.dot(cam.fwd) - d_min) * inv_d_span;
+                    *dst = [sx as f32, sy as f32, sz as f32];
+                }
 
-            // Light attached gently to camera (studio key + hemisphere fill + rim)
+                // Tight screen bounds derived directly from projected extents (zero per-triangle overhead!)
+                let half_u = 0.5 * (u_max - u_min) * scale;
+                let half_v = 0.5 * (v_max - v_min) * scale;
+                (
+                    ((cx - half_u).floor() as i32 - 2).max(vp.0),
+                    ((cy - half_v).floor() as i32 - 2).max(vp.1),
+                    ((cx + half_u).ceil() as i32 + 2).min(vp.2),
+                    ((cy + half_v).ceil() as i32 + 2).min(vp.3),
+                )
+            };
             let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
             let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
 
-            // Tight screen bounds derived directly from projected extents (zero per-triangle overhead!)
-            let half_u = 0.5 * (u_max - u_min) * scale;
-            let half_v = 0.5 * (v_max - v_min) * scale;
-            let ssao_vp = (
-                ((cx - half_u).floor() as i32 - 2).max(vp.0),
-                ((cy - half_v).floor() as i32 - 2).max(vp.1),
-                ((cx + half_u).ceil() as i32 + 2).min(vp.2),
-                ((cy + half_v).ceil() as i32 + 2).min(vp.3),
-            );
-
-            let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
+            let mut translucent_indices: Vec<(f32, usize, bool)> = Vec::new();
             for (ti, t) in tris.iter().enumerate() {
                 // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
-                let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                let view_dir = match frame {
+                    Some(f) if f.perspective => (mesh.verts[t.verts[0]] - f.eye).normalized(),
+                    _ => cam.fwd,
+                };
+                let back_facing = t.face_n.dot(view_dir) > 0.05;
                 if back_facing && !t.double_sided {
                     continue;
                 }
@@ -713,7 +833,7 @@ fn render_views_to_png(
                 let p2 = proj_verts[t.verts[2]];
                 if t.alpha < 0.995 {
                     let avg_z = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
-                    translucent_indices.push((avg_z, ti));
+                    translucent_indices.push((avg_z, ti, back_facing));
                     continue;
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
@@ -767,9 +887,8 @@ fn render_views_to_png(
                 translucent_indices.sort_unstable_by(|a, b| {
                     b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
                 });
-                for &(_, ti) in &translucent_indices {
+                for &(_, ti, back_facing) in &translucent_indices {
                     let t = &tris[ti];
-                    let back_facing = t.face_n.dot(cam.fwd) > 0.05;
                     let flip = if back_facing { -1.0 } else { 1.0 };
                     let p0 = proj_verts[t.verts[0]];
                     let p1 = proj_verts[t.verts[1]];
@@ -800,15 +919,15 @@ fn render_views_to_png(
         }
 
         if draw_crosshairs {
-            for x in 0..size as i32 {
-                fb.set_px(x, half as i32, 196, 204, 218);
+            for x in 0..width as i32 {
+                fb.set_px(x, (height / 2) as i32, 196, 204, 218);
             }
-            for y in 0..size as i32 {
-                fb.set_px(half as i32, y, 196, 204, 218);
+            for y in 0..height as i32 {
+                fb.set_px((width / 2) as i32, y, 196, 204, 218);
             }
         }
 
-        Ok(encode_png_rgb(size as u32, size as u32, &fb.rgb))
+        Ok(encode_png_rgb(width as u32, height as u32, &fb.rgb))
     })
 }
 
@@ -1353,6 +1472,9 @@ pub fn render_blueprint_svg_string_with_unit(
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
     let cos_thresh = 22.0f64.to_radians().cos();
     let mut feature_edges: Vec<(Vec3, Vec3)> = Vec::new();
+    // Smooth manifold edges with their two face normals: drawn per view where they form the
+    // outline (one face toward the viewer, one away), so spheres and cylinder sides show (#188).
+    let mut smooth_edges: Vec<(Vec3, Vec3, Vec3, Vec3)> = Vec::new();
     let mut ei = 0usize;
     while ei < edge_runs.len() {
         let key = edge_runs[ei].0;
@@ -1360,10 +1482,17 @@ pub fn render_blueprint_svg_string_with_unit(
         while ej < edge_runs.len() && edge_runs[ej].0 == key {
             ej += 1;
         }
+        let u = (key >> 32) as usize;
+        let v = (key & 0xFFFF_FFFF) as usize;
         if ej - ei != 2 || face_normals[edge_runs[ei].1 as usize].dot(face_normals[edge_runs[ei + 1].1 as usize]) < cos_thresh {
-            let u = (key >> 32) as usize;
-            let v = (key & 0xFFFF_FFFF) as usize;
             feature_edges.push((mesh.verts[u], mesh.verts[v]));
+        } else {
+            smooth_edges.push((
+                mesh.verts[u],
+                mesh.verts[v],
+                face_normals[edge_runs[ei].1 as usize],
+                face_normals[edge_runs[ei + 1].1 as usize],
+            ));
         }
         ei = ej;
     }
@@ -1408,21 +1537,25 @@ pub fn render_blueprint_svg_string_with_unit(
         ));
         svg.push('\n');
 
-        let mut min_x = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
+        // Dimensions span the whole projected model, not only the lines drawn (#188).
+        let min_x = cx + (u_min - u_mid) * scale;
+        let max_x = cx + (u_max - u_mid) * scale;
+        let min_y = cy - (v_max - v_mid) * scale;
+        let max_y = cy - (v_min - v_mid) * scale;
+
+        let silhouette = smooth_edges.iter().filter_map(|&(a, b, n1, n2)| {
+            let (s1, s2) = (n1.dot(cam.fwd), n2.dot(cam.fwd));
+            ((s1 > 1e-9 && s2 <= 1e-9) || (s2 > 1e-9 && s1 <= 1e-9) || (s1 < -1e-9 && s2 >= -1e-9) || (s2 < -1e-9 && s1 >= -1e-9))
+                .then_some((a, b))
+        });
+        let view_edges: Vec<(Vec3, Vec3)> = feature_edges.iter().copied().chain(silhouette).collect();
 
         svg.push_str(r##"<g stroke="#0f172a" stroke-width="1.35" stroke-linecap="round">"##);
-        for &(a, b) in &feature_edges {
+        for &(a, b) in &view_edges {
             let x0 = cx + (a.dot(cam.right) - u_mid) * scale;
             let y0 = cy - (a.dot(cam.up) - v_mid) * scale;
             let x1 = cx + (b.dot(cam.right) - u_mid) * scale;
             let y1 = cy - (b.dot(cam.up) - v_mid) * scale;
-            min_x = min_x.min(x0).min(x1);
-            max_x = max_x.max(x0).max(x1);
-            min_y = min_y.min(y0).min(y1);
-            max_y = max_y.max(y0).max(y1);
             if (x1 - x0).hypot(y1 - y0) > 0.3 {
                 svg.push_str(&format!(
                     r#"<line x1="{x0:.2}" y1="{y0:.2}" x2="{x1:.2}" y2="{y1:.2}"/>"#

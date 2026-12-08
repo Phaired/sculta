@@ -10,12 +10,14 @@ fn run_sculta(args: &[&str], stdin_data: &str) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn sculta binary");
-    child
-        .stdin
-        .as_mut()
-        .expect("stdin piped")
-        .write_all(stdin_data.as_bytes())
-        .expect("write stdin to sculta");
+    if let Some(mut stdin) = child.stdin.take() {
+        match stdin.write_all(stdin_data.as_bytes()) {
+            Ok(()) => {}
+            // Commands that reject bad flags or paths exit before reading stdin.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(e) => panic!("write stdin to sculta: {e}"),
+        }
+    }
     let out = child.wait_with_output().expect("wait for sculta process");
     let code = out.status.code().unwrap_or(-1);
     (
@@ -141,4 +143,127 @@ fn out_without_scene_names_the_objects_left_out() {
         assert!(!stderr.contains("holds only"), "{args:?}: {stderr}");
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn issue_145_closed_stdout_pipe_exits_cleanly_without_panic() {
+    let bin = env!("CARGO_BIN_EXE_sculta");
+
+    // 1. `sculta spec` with stdout closed before reading must not panic with BrokenPipe.
+    let mut child = Command::new(bin)
+        .args(["spec", "--gbnf"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sculta spec");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("wait for sculta spec");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("panicked") && !stderr.contains("Broken pipe"),
+        "unexpected BrokenPipe panic on stderr: {stderr}"
+    );
+    assert_eq!(out.status.code(), Some(0), "expected clean exit 0, stderr={stderr}");
+
+    // 2. Large `--json` eval output into a closed stdout pipe must also exit cleanly without panicking.
+    let mut script = String::new();
+    for i in 0..80 {
+        script.push_str(&format!("p{i} = box(1, 1, 1, at=({}, 0, 0))\n", i * 3));
+    }
+    let mut child2 = Command::new(bin)
+        .args(["eval", "--strict", "--json", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sculta eval --json");
+    drop(child2.stdout.take());
+    child2
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(script.as_bytes())
+        .expect("write script");
+    drop(child2.stdin.take());
+    let out2 = child2.wait_with_output().expect("wait for sculta eval --json");
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert!(
+        !stderr2.contains("panicked") && !stderr2.contains("Broken pipe"),
+        "unexpected BrokenPipe panic on stderr: {stderr2}"
+    );
+    assert_eq!(out2.status.code(), Some(0), "expected clean exit 0, stderr={stderr2}");
+}
+
+#[test]
+fn missing_script_serializes_error_in_json_mode() {
+    let bin = env!("CARGO_BIN_EXE_sculta");
+    let missing = std::env::temp_dir().join(format!(
+        "sculta_missing_script_{}.sculta",
+        std::process::id()
+    ));
+    let missing_str = missing.to_str().expect("missing script path");
+
+    for subcmd in ["eval", "lint"] {
+        let out = Command::new(bin)
+            .args([subcmd, "--json", missing_str])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run sculta with missing script in --json mode");
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stderr.is_empty(), "stderr={}", String::from_utf8_lossy(&out.stderr));
+        let val: serde_json::Value =
+            serde_json::from_slice(&out.stdout).expect("valid JSON error on stdout");
+        assert_eq!(val["ok"], false);
+        assert!(
+            val["error"]
+                .as_str()
+                .expect("error string")
+                .contains("cannot read"),
+            "{val}"
+        );
+    }
+
+    let out_text = Command::new(bin)
+        .args(["eval", missing_str])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run sculta with missing script in text mode");
+    assert_eq!(out_text.status.code(), Some(1));
+    assert!(out_text.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out_text.stderr);
+    assert!(stderr.starts_with("ERR: cannot read "), "{stderr}");
+}
+
+#[test]
+fn render_and_draw_paths_with_the_wrong_extension_are_rejected() {
+    let dir = std::env::temp_dir().join(format!("sculta_render_draw_ext_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    // --render always writes PNG and --draw always writes SVG, so any other name is a usage error.
+    let cases: Vec<(Vec<String>, &str, &str)> = vec![
+        (vec!["eval".into(), "--render".into(), p("shot.jpg")], "--render expects a .png path", "shot.jpg"),
+        (vec!["eval".into(), "--render".into(), p("shot")], "--render expects a .png path", "shot"),
+        (vec!["eval".into(), "--draw".into(), p("sheet.png")], "--draw expects a .svg path", "sheet.png"),
+        (vec!["eval".into(), "--scene".into(), "--draw".into(), p("scene.pdf")], "--draw expects a .svg path", "scene.pdf"),
+        (vec!["render".into(), "--out".into(), p("r.jpg")], "--out expects a .png path", "r.jpg"),
+        (vec!["draw".into(), "--out".into(), p("d.png")], "--out expects a .svg path", "d.png"),
+    ];
+    for (args, msg, file) in cases {
+        let args: Vec<&str> = args.iter().map(String::as_str).chain(["-"]).collect();
+        let (code, _, stderr) = run_sculta(&args, "a = box(1, 1, 1)\n");
+        assert_eq!(code, 2, "{args:?}: stderr={stderr}");
+        assert!(stderr.contains(msg), "{args:?}: stderr={stderr}");
+        assert!(!dir.join(file).exists(), "{args:?} still wrote {file}");
+    }
+
+    // The matching extension is accepted in any case.
+    let (code, _, stderr) = run_sculta(
+        &["eval", "--render", &p("ok.PNG"), "--draw", &p("ok.Svg"), "-"],
+        "a = box(1, 1, 1)\n",
+    );
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(std::fs::read(dir.join("ok.PNG")).unwrap().starts_with(b"\x89PNG"));
+    assert!(std::fs::read_to_string(dir.join("ok.Svg")).unwrap().contains("<svg"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

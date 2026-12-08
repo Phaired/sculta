@@ -176,6 +176,7 @@ struct PackedGlbPrim {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    colors: Vec<[u16; 4]>,
     indices: Vec<u32>,
     bmin: [f32; 3],
     bmax: [f32; 3],
@@ -207,10 +208,14 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
     let has_mats = !mesh.materials.is_empty();
     let num_groups = if has_mats { mesh.materials.len() } else { 1 };
     let mut group_has_uvs = vec![false; num_groups];
+    let mut group_has_colors = vec![false; num_groups];
     for f in &mesh.faces {
+        let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         if !f.uvs.is_empty() && f.uvs.len() == f.verts.len() {
-            let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
             group_has_uvs[gid] = true;
+        }
+        if !f.colors.is_empty() && f.colors.len() == f.verts.len() {
+            group_has_colors[gid] = true;
         }
     }
     let group_tex: Vec<bool> = (0..num_groups).map(|g| mesh.materials.get(g).is_some_and(|m| m.tex.is_some())).collect();
@@ -255,12 +260,13 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
     }
     let corner_normals = mesh.compute_corner_normals();
 
-    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u32);
+    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u32, [u16; 4]);
     struct GroupBuilder {
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
         insts: Vec<f32>,
+        colors: Vec<[u16; 4]>,
         indices: Vec<u32>,
         bmin: [f32; 3],
         bmax: [f32; 3],
@@ -273,6 +279,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
             normals: Vec::new(),
             uvs: Vec::new(),
             insts: Vec::new(),
+            colors: Vec::new(),
             indices: Vec::new(),
             bmin: [f32::INFINITY; 3],
             bmax: [f32::NEG_INFINITY; 3],
@@ -290,8 +297,10 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
             (true, None) => f.inst,
             (true, Some((k, stride))) => k.saturating_mul(stride.max(1)).saturating_add(f.inst.max(1)),
         };
+        let emit_group_colors = group_has_colors[gid];
         let grp = &mut groups[gid];
         let has_face_uvs = f.uvs.len() == f.verts.len();
+        let has_face_colors = f.colors.len() == f.verts.len();
         let cn = &corner_normals[fi];
 
         for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
@@ -334,6 +343,23 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
                 } else {
                     None
                 };
+                let col_opt = if emit_group_colors {
+                    let rgba = if has_face_colors {
+                        let c = f.colors[ci];
+                        srgb_rgba_to_linear([
+                            if c[0].is_finite() { c[0] } else { 1.0 },
+                            if c[1].is_finite() { c[1] } else { 1.0 },
+                            if c[2].is_finite() { c[2] } else { 1.0 },
+                            if c[3].is_finite() { c[3] } else { 1.0 },
+                        ])
+                    } else {
+                        [1.0, 1.0, 1.0, 1.0]
+                    };
+                    let q = |x: f32| -> u16 { (x.clamp(0.0, 1.0) * 65535.0).round() as u16 };
+                    Some([q(rgba[0]), q(rgba[1]), q(rgba[2]), q(rgba[3])])
+                } else {
+                    None
+                };
                 let uv_bits = |x: f32| -> u32 {
                     if x == 0.0 { 0 } else { x.to_bits() }
                 };
@@ -341,6 +367,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
                     Some(uv) => [uv_bits(uv[0]), uv_bits(uv[1])],
                     None => [0, 0],
                 };
+                let col_key = col_opt.unwrap_or([0, 0, 0, 0]);
                 let key = (
                     [
                         (p[0] as f64 * pos_quant).round() as i64,
@@ -354,6 +381,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
                     ],
                     uv_key,
                     inst_key,
+                    col_key,
                 );
                 let idx = *grp.cache.entry(key).or_insert_with(|| {
                     let id = grp.positions.len() as u32;
@@ -368,6 +396,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
                     }
                     if tex_uvs.is_some() {
                         grp.insts.push(inst_key as f32);
+                    }
+                    if let Some(col) = col_opt {
+                        grp.colors.push(col);
                     }
                     id
                 });
@@ -388,6 +419,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
             positions: g.positions,
             normals: g.normals,
             uvs: g.uvs,
+            colors: g.colors,
             indices: g.indices,
             bmin: g.bmin,
             bmax: g.bmax,
@@ -467,6 +499,17 @@ pub(crate) fn write_named_glb_bytes(
         for i in &p.insts {
             bin.extend_from_slice(&i.to_le_bytes());
         }
+        let col_slice = if !p.colors.is_empty() {
+            let col_off = bin.len();
+            for col in &p.colors {
+                for &ch in col {
+                    bin.extend_from_slice(&ch.to_le_bytes());
+                }
+            }
+            Some((col_off, p.colors.len() * 8))
+        } else {
+            None
+        };
 
         let idx_off = bin.len();
         let use_u16 = p.positions.len() < u16::MAX as usize;
@@ -525,6 +568,23 @@ pub(crate) fn write_named_glb_bytes(
             None
         };
 
+        let col_acc_opt = if let Some((col_off, col_blen)) = col_slice {
+            let col_bv = bv_idx;
+            let col_acc = acc_idx;
+            bv_idx += 1;
+            acc_idx += 1;
+            bviews_json.push_str(&format!(
+                r#",{{"buffer":0,"byteOffset":{col_off},"byteLength":{col_blen},"target":34962}}"#
+            ));
+            accs_json.push_str(&format!(
+                r#",{{"bufferView":{col_bv},"componentType":5123,"normalized":true,"count":{},"type":"VEC4"}}"#,
+                p.colors.len(),
+            ));
+            Some(col_acc)
+        } else {
+            None
+        };
+
         let idx_bv = bv_idx;
         let idx_acc = acc_idx;
         bv_idx += 1;
@@ -552,10 +612,15 @@ pub(crate) fn write_named_glb_bytes(
             acc_idx += 1;
             format!(r#","_INST":{}"#, acc_idx - 1)
         };
-        let attrs = match uv_acc_opt {
-            Some(uv_acc) => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc},"TEXCOORD_0":{uv_acc}{inst_attr}}}"#),
-            None => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}{inst_attr}}}"#),
-        };
+        let mut attrs = format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}"#);
+        if let Some(uv_acc) = uv_acc_opt {
+            attrs.push_str(&format!(r#","TEXCOORD_0":{uv_acc}"#));
+        }
+        if let Some(col_acc) = col_acc_opt {
+            attrs.push_str(&format!(r#","COLOR_0":{col_acc}"#));
+        }
+        attrs.push_str(&inst_attr);
+        attrs.push('}');
         if has_mats {
             prims_json.push_str(&format!(
                 r#"{{"attributes":{attrs},"indices":{idx_acc},"material":{},"mode":4}}"#,
@@ -800,6 +865,15 @@ pub fn write_scene_glb_bytes_with_options(
                 bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":p.insts.len()*4,"target":34962}));
                 accessors.push(serde_json::json!({"bufferView":bviews.len()-1,"componentType":5126,"count":p.insts.len(),"type":"SCALAR"}));
                 attrs["_INST"] = serde_json::json!(accessors.len() - 1);
+            }
+            if !p.colors.is_empty() {
+                let col_off = bin.len();
+                for col in &p.colors { for &c in col { bin.extend_from_slice(&c.to_le_bytes()); } }
+                let col_bv = bviews.len();
+                bviews.push(serde_json::json!({"buffer":0,"byteOffset":col_off,"byteLength":p.colors.len()*8,"target":34962}));
+                let col_acc = accessors.len();
+                accessors.push(serde_json::json!({"bufferView":col_bv,"componentType":5123,"normalized":true,"count":p.colors.len(),"type":"VEC4"}));
+                attrs["COLOR_0"] = serde_json::json!(col_acc);
             }
 
             let ioff = bin.len();

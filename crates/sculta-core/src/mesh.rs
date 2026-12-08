@@ -125,6 +125,59 @@ impl Default for Material {
     }
 }
 
+/// Where a part's exported glTF node origin (pivot) sits. Geometry is written relative to the
+/// pivot and the node is translated to it, so the part lands in the same world position.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub enum Pivot {
+    /// World origin: vertices stay in world space and the node has no translation (legacy behaviour).
+    #[default]
+    Origin,
+    /// Bounding-box centre.
+    Center,
+    /// Bounding-box bottom centre (centre in X/Y, minimum Z): the usual engine "BottomCenter" pivot.
+    Base,
+    /// Explicit point in model coordinates (for example a hinge axis).
+    Point([f64; 3]),
+}
+
+impl Pivot {
+    /// Parse a named pivot mode: `origin`, `center`/`centre`, or `base`/`bottom`.
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "origin" | "world" => Ok(Pivot::Origin),
+            "center" | "centre" => Ok(Pivot::Center),
+            "base" | "bottom" => Ok(Pivot::Base),
+            other => Err(format!("unknown pivot '{other}' (expected origin, center, base, or a point (x,y,z))")),
+        }
+    }
+
+    /// Resolve the pivot to a point in model coordinates for `mesh`.
+    pub fn resolve(&self, mesh: &PolyMesh) -> Vec3 {
+        match *self {
+            Pivot::Origin => Vec3::ZERO,
+            Pivot::Point(p) => Vec3::new(p[0], p[1], p[2]),
+            Pivot::Center | Pivot::Base => {
+                if mesh.verts.is_empty() {
+                    return Vec3::ZERO;
+                }
+                let bb = mesh.aabb();
+                let c = (bb.min + bb.max) * 0.5;
+                if *self == Pivot::Base { Vec3::new(c.x, c.y, bb.min.z) } else { c }
+            }
+        }
+    }
+
+    /// Short label used in diagnostics and glTF extras.
+    pub fn label(&self) -> String {
+        match *self {
+            Pivot::Origin => "origin".into(),
+            Pivot::Center => "center".into(),
+            Pivot::Base => "base".into(),
+            Pivot::Point(p) => format!("({}, {}, {})", p[0], p[1], p[2]),
+        }
+    }
+}
+
 impl Material {
     /// True when the material uses alpha blending (`color[3] < 1.0`).
     #[inline]
@@ -151,6 +204,8 @@ pub struct Face {
     #[serde(default)]
     pub uvs: Vec<[f32; 2]>,
     #[serde(default)]
+    pub colors: Vec<[f32; 4]>,
+    #[serde(default)]
     pub surface: Option<SurfaceRef>,
     /// Instance id (1-based) set by `add(..., at=[...])` / array / radial copies; 0 = none.
     /// Indexes per-instance texture parameters. Propagated like `mat_id`, but strictly passive:
@@ -169,6 +224,7 @@ impl Face {
             op_id,
             mat_id: 0,
             uvs: Vec::new(),
+            colors: Vec::new(),
             surface: None,
             inst: 0,
         }
@@ -219,6 +275,9 @@ pub struct PolyMesh {
     pub smooth_angle_deg: Option<f64>,
     #[serde(default)]
     pub weighted_normals: bool,
+    /// Per-part export pivot; `None` falls back to the scene's export default.
+    #[serde(default)]
+    pub pivot: Option<Pivot>,
     #[serde(default)]
     pub surfaces: Vec<AnalyticSurface>,
     next_lineage: LineageId,
@@ -242,6 +301,7 @@ impl PolyMesh {
             materials: Vec::new(),
             smooth_angle_deg: Some(DEFAULT_SMOOTH_ANGLE_DEG),
             weighted_normals: true,
+            pivot: None,
             surfaces: Vec::new(),
             next_lineage: 1,
         }
@@ -694,10 +754,23 @@ impl PolyMesh {
             return out;
         }
         if n == 4 {
-            // Split along shorter diagonal to avoid sliver triangles on quads
-            let d02 = (self.verts[fv[0]] - self.verts[fv[2]]).len_sq();
-            let d13 = (self.verts[fv[1]] - self.verts[fv[3]]).len_sq();
-            if d02 <= d13 {
+            // For concave quads, only one diagonal stays inside the face; check signed triangle
+            // orientations against the Newell face normal before choosing the shorter diagonal.
+            let v0 = self.verts[fv[0]];
+            let v1 = self.verts[fv[1]];
+            let v2 = self.verts[fv[2]];
+            let v3 = self.verts[fv[3]];
+            let normal = self.face_normal(fi);
+            let split02_ok = (v1 - v0).cross(v2 - v0).dot(normal) >= 0.0
+                && (v2 - v0).cross(v3 - v0).dot(normal) >= 0.0;
+            let split13_ok = (v2 - v1).cross(v3 - v1).dot(normal) >= 0.0
+                && (v3 - v1).cross(v0 - v1).dot(normal) >= 0.0;
+            let use_02 = match (split02_ok, split13_ok) {
+                (true, false) => true,
+                (false, true) => false,
+                _ => (v0 - v2).len_sq() <= (v1 - v3).len_sq(),
+            };
+            if use_02 {
                 out.push([fv[0], fv[1], fv[2]]);
                 out.push([fv[0], fv[2], fv[3]]);
             } else {
@@ -780,18 +853,25 @@ impl PolyMesh {
         out.materials = self.materials.clone();
         out.smooth_angle_deg = self.smooth_angle_deg;
         out.weighted_normals = self.weighted_normals;
+        out.pivot = self.pivot;
         out.surfaces = self.surfaces.clone();
         out.next_lineage = self.next_lineage;
         for (fi, f) in self.faces.iter().enumerate() {
             let has_uvs = f.uvs.len() == f.verts.len();
-            if has_uvs {
+            let has_colors = f.colors.len() == f.verts.len();
+            if has_uvs || has_colors {
                 for [ca, cb, cc] in self.triangulate_face_corners(fi) {
                     let tri = [f.verts[ca], f.verts[cb], f.verts[cc]];
                     let mut nf = Face::new(SmallVec::from_slice(&tri), f.lineage, f.op_id);
                     nf.tags = f.tags.clone();
                     nf.mat_id = f.mat_id;
                     nf.inst = f.inst;
-                    nf.uvs = vec![f.uvs[ca], f.uvs[cb], f.uvs[cc]];
+                    if has_uvs {
+                        nf.uvs = vec![f.uvs[ca], f.uvs[cb], f.uvs[cc]];
+                    }
+                    if has_colors {
+                        nf.colors = vec![f.colors[ca], f.colors[cb], f.colors[cc]];
+                    }
                     nf.surface = f.surface;
                     out.faces.push(nf);
                 }
@@ -853,6 +933,9 @@ impl PolyMesh {
                 if f.uvs.len() == f.verts.len() {
                     f.uvs.reverse();
                 }
+                if f.colors.len() == f.verts.len() {
+                    f.colors.reverse();
+                }
             }
         }
     }
@@ -872,6 +955,9 @@ impl PolyMesh {
             f.verts.reverse();
             if f.uvs.len() == f.verts.len() {
                 f.uvs.reverse();
+            }
+            if f.colors.len() == f.verts.len() {
+                f.colors.reverse();
             }
             if let Some(sr) = f.surface {
                 f.surface = Some(sr.flipped());
@@ -960,14 +1046,19 @@ impl PolyMesh {
         let mut clean_faces: Vec<Face> = Vec::with_capacity(self.faces.len());
         for mut f in self.faces.drain(..) {
             let has_uvs = f.uvs.len() == f.verts.len();
+            let has_colors = f.colors.len() == f.verts.len();
             let mut dedup: SmallVec<[usize; 4]> = SmallVec::new();
             let mut dedup_uvs: Vec<[f32; 2]> = Vec::with_capacity(f.uvs.len());
+            let mut dedup_colors: Vec<[f32; 4]> = Vec::with_capacity(f.colors.len());
             for (idx, &vi) in f.verts.iter().enumerate() {
                 let nvi = remap[vi];
                 if dedup.last().copied() != Some(nvi) {
                     dedup.push(nvi);
                     if has_uvs {
                         dedup_uvs.push(f.uvs[idx]);
+                    }
+                    if has_colors {
+                        dedup_colors.push(f.colors[idx]);
                     }
                 }
             }
@@ -976,6 +1067,9 @@ impl PolyMesh {
                 if has_uvs {
                     dedup_uvs.pop();
                 }
+                if has_colors {
+                    dedup_colors.pop();
+                }
             }
             if dedup.len() < 3 {
                 continue;
@@ -983,6 +1077,9 @@ impl PolyMesh {
             f.verts = dedup;
             if has_uvs {
                 f.uvs = dedup_uvs;
+            }
+            if has_colors {
+                f.colors = dedup_colors;
             }
             let v0 = self.verts[f.verts[0]];
             let mut area2 = Vec3::ZERO;
