@@ -441,6 +441,147 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     }
 }
 
+/// Parameters of [`rosettes`].
+#[derive(Clone, Copy, Debug)]
+pub struct RosP {
+    /// Blobs around a rosette (3..8).
+    pub n: f32,
+    /// Ring radius, in cells.
+    pub size: f32,
+    /// Ring thickness, as a fraction of the radius.
+    pub width: f32,
+    /// Share of the ring left open between the blobs (0: a closed ring).
+    pub open: f32,
+    /// Spread of the centres (0: a square grid).
+    pub jitter: f32,
+    /// Solid dots inside each rosette (0..3, a jaguar's).
+    pub dots: f32,
+    /// Irregularity of the blobs and of the rings (0: regular).
+    pub wobble: f32,
+    /// Width of the border between `.patch`es, in cells.
+    pub gap: f32,
+}
+
+/// Value of [`rosettes`] at a point.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ros {
+    /// The broken dark ring (0..1).
+    pub ring: f32,
+    /// Inside the ring (0..1): the paler or darker heart of a rosette, or a solid spot.
+    pub inner: f32,
+    /// The solid dots inside the ring (0..1).
+    pub spot: f32,
+    /// Random value of the rosette (0..1).
+    pub id: f32,
+    /// Distance to the centre, in ring radii.
+    pub d: f32,
+    /// Centre of the nearest rosette, in the coordinate's units.
+    pub cx: f32,
+    pub cy: f32,
+    /// The Voronoi cell shrunk by `gap`, rounded (0..1): giraffe patches.
+    pub patch: f32,
+}
+
+/// Rosettes on jittered cells (leopard, jaguar, ocelot); `.inner` alone makes cheetah spots and
+/// `.patch` giraffe patches. Each rosette is a ring of `n` crescents of its own size, turn and
+/// squash; with a period (`per`) the pattern repeats exactly.
+pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
+    use std::f32::consts::TAU;
+    let v = voronoi(x, y, per, seed, k.jitter);
+    // the soft border of the masks, in ring radii
+    const SOFT: f32 = 0.05;
+    let smooth = |e: f32| {
+        let t = (0.5 - e / SOFT).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mut out = Ros {
+        id: v.id,
+        cx: v.cx,
+        cy: v.cy,
+        d: f32::MAX,
+        patch: {
+            let e = (v.edge - k.gap * 0.5) / k.gap.max(1e-3) * 4.0;
+            let t = e.clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        },
+        ..Ros::default()
+    };
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let jit = k.jitter.clamp(0.0, 1.0);
+    let n = k.n.round().clamp(1.0, 12.0) as u32;
+    // the rings can spill out of their cell: every neighbour draws its own
+    for j in -1i32..=1 {
+        let rh = row_hash(fold(iy.wrapping_add(j), per[1]), seed);
+        for i in -1i32..=1 {
+            let h = col_hash(fold(ix.wrapping_add(i), per[0]), rh);
+            let dx = fx - (i as f32 + 0.5 + jit * (u01(h) - 0.5));
+            let dy = fy - (j as f32 + 0.5 + jit * (u01(hash_u32(h)) - 0.5));
+            let mut r = [h; 8];
+            for q in 1..8 {
+                r[q] = hash_u32(r[q - 1] ^ 0x5bd1_e995);
+            }
+            let w = k.wobble.clamp(0.0, 1.0);
+            let rad = k.size * (1.0 + w * 0.35 * (u01(r[1]) - 0.5));
+            // squash along a random direction, up to 1.3:1
+            let (sa, ca) = (TAU * u01(r[2])).sin_cos();
+            let sq = 1.0 + w * 0.3 * u01(r[3]);
+            let (a, b) = (ca * dx + sa * dy, ca * dy - sa * dx);
+            let (qa, qb) = (a * sq.sqrt(), b / sq.sqrt());
+            let d = qa.hypot(qb) / rad.max(1e-4);
+            if d > 2.0 {
+                continue;
+            }
+            if d < out.d {
+                out.d = d;
+            }
+            let th = qb.atan2(qa).rem_euclid(TAU);
+            // the ring's radius wanders with the angle
+            let ph = TAU * u01(r[4]);
+            let rc = 1.0 + w * 0.12 * (3.0 * th + ph).sin();
+            // inner heart: up to the ring's middle
+            let inner = smooth(d - rc);
+            // ring: n crescents, thick in their middle, thin at their tips
+            let slot = TAU / n as f32;
+            let t0 = (th + TAU * u01(r[5])) / slot;
+            let s = t0.floor();
+            let hs = hash_u32(r[6] ^ (s as u32).wrapping_mul(0x27d4_eb2d));
+            let g = (k.open * (0.6 + 0.8 * u01(hs))).clamp(0.0, 0.95);
+            let f = t0 - s;
+            let blob = ((f - g * 0.5) / (1.0 - g)).clamp(0.0, 1.0);
+            let prof = if k.open <= 0.0 {
+                1.0
+            } else {
+                (std::f32::consts::PI * blob).sin().sqrt()
+            };
+            let half = 0.5 * k.width * (1.0 + w * 0.4 * (u01(hash_u32(hs)) - 0.5)) * prof;
+            let ring = if half > 0.0 {
+                smooth((d - rc).abs() - half)
+            } else {
+                0.0
+            };
+            // dots inside
+            let mut spot = 0.0f32;
+            let mut hd = r[7];
+            for _ in 0..k.dots.round().clamp(0.0, 3.0) as u32 {
+                hd = hash_u32(hd ^ 0x9e37_79b9);
+                let (ra, rr) = (TAU * u01(hd), 0.45 * rc * u01(hash_u32(hd)).sqrt());
+                let sz = 0.12 + 0.08 * u01(hash_u32(hd ^ 1));
+                let e = (qa / rad - rr * ra.cos()).hypot(qb / rad - rr * ra.sin()) - sz;
+                spot = spot.max(smooth(e));
+            }
+            out.ring = out.ring.max(ring);
+            out.inner = out.inner.max(inner);
+            out.spot = out.spot.max(spot);
+        }
+    }
+    if out.d == f32::MAX {
+        out.d = 9.0;
+    }
+    out
+}
+
 /// A small convex polygon (a Voronoi cell), on the stack.
 #[derive(Clone, Copy)]
 struct Poly {
