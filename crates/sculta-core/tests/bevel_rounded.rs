@@ -159,6 +159,28 @@ fn extruded_profiles_cylinders_and_apexes_round_watertight() {
     );
     // Hexagonal prism, all edges: 3-edge corners whose fillets do not share a centre.
     rounded(&make_cylinder(10.0, 20.0, 6, 1), &EdgeSelector::All, 2.0, 4);
+    // Plate with a round through-hole: triangulated caps, rim vertices joining two selected edges
+    // beside a multi-triangle coplanar sector (the width is clamped by the cap triangulation).
+    let plate = boolean_op(
+        &make_box(40.0, 30.0, 10.0, 1),
+        &make_cylinder(5.0, 20.0, 32, 2),
+        BoolOp::Difference,
+        None,
+        3,
+    )
+    .unwrap();
+    for sel in [EdgeSelector::Sharp { min_deg: 35.0 }, EdgeSelector::All] {
+        let (out, _clamped) =
+            bevel_edges_with_warning(&plate, &sel, 1.0, 4, 7).expect("rounded plate");
+        assert!(
+            MeshInvariants::compute(&out).is_valid_solid(),
+            "rounded plate must be a valid solid"
+        );
+        assert!(
+            out.faces.len() > 2 * plate.faces.len(),
+            "no arc faces were made on the plate"
+        );
+    }
     // Square pyramid: four edges meet at the apex (fan corner).
     rounded(
         &make_cone(10.0, 0.0, 10.0, 4, 1),
