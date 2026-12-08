@@ -227,11 +227,15 @@ pub fn compact2(
     (pos, nrm, uv, uvb, idx)
 }
 
-/// MikkTSpace-like tangents (accumulated, orthogonalized, w = ±1) for normal maps.
+/// MikkTSpace tangents (w = ±1) for normal maps, as glTF viewers and Blender expect: per face
+/// corner, the face's dP/du projected on the vertex normal, weighted by the corner angle
+/// (measured in the normal's plane), summed per vertex. Vertices are already split by UV and
+/// normal; UVs are never mirrored here, so MikkTSpace's split by orientation does not arise.
 pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]) -> Vec<[f32; 4]> {
     let nv = pos.len();
     let mut ta = vec![[0.0f64; 3]; nv];
-    let mut ba = vec![[0.0f64; 3]; nv];
+    // signed weight of the corners: > 0 when the face keeps the UV orientation
+    let mut orient = vec![0.0f64; nv];
     let p64 = |i: u32| {
         let p = pos[i as usize];
         [p[0] as f64, p[1] as f64, p[2] as f64]
@@ -239,6 +243,20 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
     let w64 = |i: u32| {
         let w = uv[i as usize];
         [w[0] as f64, w[1] as f64]
+    };
+    let n64 = |i: u32| {
+        let n = nrm.get(i as usize).copied().unwrap_or([0.0, 0.0, 1.0]);
+        let n = [n[0] as f64, n[1] as f64, n[2] as f64];
+        let l = norm(n).max(1e-30);
+        [n[0] / l, n[1] / l, n[2] / l]
+    };
+    let unit = |v: [f64; 3]| {
+        let l = norm(v);
+        (l > 1e-20).then(|| [v[0] / l, v[1] / l, v[2] / l])
+    };
+    let in_plane = |v: [f64; 3], n: [f64; 3]| {
+        let d = dot(v, n);
+        [v[0] - n[0] * d, v[1] - n[1] * d, v[2] - n[2] * d]
     };
     for t in idx.chunks_exact(3) {
         if t.iter()
@@ -251,44 +269,48 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
         let (e1, e2) = (sub(p1, p0), sub(p2, p0));
         let d1 = [w1[0] - w0[0], w1[1] - w0[1]];
         let d2 = [w2[0] - w0[0], w2[1] - w0[1]];
-        let det = d1[0] * d2[1] - d2[0] * d1[1];
-        let r = if det.abs() > 1e-20 { 1.0 / det } else { 0.0 };
-        let mut tt = [0.0; 3]; // dP/du
-        let mut bb = [0.0; 3]; // dP/dv (v pointing down)
-        for a in 0..3 {
-            tt[a] = (e1[a] * d2[1] - e2[a] * d1[1]) * r;
-            bb[a] = (e2[a] * d1[0] - e1[a] * d2[0]) * r;
-        }
-        // area weighting: large triangles dominate
-        let area = norm(cross(e1, e2));
-        let (tn, bn) = (norm(tt), norm(bb));
-        for &i in t {
+        // glTF v points down: the orientation is that of (u, -v), as MikkTSpace sees (u, 1 - v)
+        let area_st = -(d1[0] * d2[1] - d1[1] * d2[0]);
+        let keeps = area_st > 0.0;
+        // dP/du, scaled by the signed UV area (MikkTSpace's vOs before its normalisation)
+        let os = [
+            e1[0] * d2[1] - e2[0] * d1[1],
+            e1[1] * d2[1] - e2[1] * d1[1],
+            e1[2] * d2[1] - e2[2] * d1[1],
+        ];
+        let s = if (d1[0] * d2[1] - d1[1] * d2[0]) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let Some(os) = unit([os[0] * s, os[1] * s, os[2] * s]) else {
+            continue;
+        };
+        let ps = [p0, p1, p2];
+        for k in 0..3 {
+            let i = t[k];
+            let n = n64(i);
+            let (pa, pb) = (ps[(k + 1) % 3], ps[(k + 2) % 3]);
+            let (Some(va), Some(vb)) = (
+                unit(in_plane(sub(pa, ps[k]), n)),
+                unit(in_plane(sub(pb, ps[k]), n)),
+            ) else {
+                continue;
+            };
+            let angle = dot(va, vb).clamp(-1.0, 1.0).acos();
+            let Some(tc) = unit(in_plane(os, n)) else {
+                continue;
+            };
             for a in 0..3 {
-                if tn > 0.0 {
-                    ta[i as usize][a] += tt[a] / tn * area;
-                }
-                if bn > 0.0 {
-                    ba[i as usize][a] += bb[a] / bn * area;
-                }
+                ta[i as usize][a] += tc[a] * angle;
             }
+            orient[i as usize] += if keeps { angle } else { -angle };
         }
     }
     let mut out = Vec::with_capacity(nv);
     for i in 0..nv {
-        let n = nrm.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-        let n = [n[0] as f64, n[1] as f64, n[2] as f64];
-        let ln = norm(n).max(1e-30);
-        let n = [n[0] / ln, n[1] / ln, n[2] / ln];
-        let dt = dot(ta[i], n);
-        let t = [
-            ta[i][0] - n[0] * dt,
-            ta[i][1] - n[1] * dt,
-            ta[i][2] - n[2] * dt,
-        ];
-        let lt = norm(t);
-        let t = if lt > 1e-12 {
-            [t[0] / lt, t[1] / lt, t[2] / lt]
-        } else {
+        let n = n64(i as u32);
+        let t = unit(in_plane(ta[i], n)).unwrap_or_else(|| {
             // fallback: any vector perpendicular to the normal
             let alt = cross(
                 n,
@@ -298,15 +320,9 @@ pub fn tangents(pos: &[[f32; 3]], nrm: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32]
                     [0.0, 1.0, 0.0]
                 },
             );
-            let la = norm(alt).max(1e-30);
-            [alt[0] / la, alt[1] / la, alt[2] / la]
-        };
-        // cross(N, T) * w points to the image top (-v glTF)
-        let hand = if -dot(cross(n, t), ba[i]) < 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
+            unit(alt).unwrap_or([1.0, 0.0, 0.0])
+        });
+        let hand = if orient[i] < 0.0 { -1.0 } else { 1.0 };
         out.push([t[0] as f32, t[1] as f32, t[2] as f32, hand]);
     }
     out
@@ -582,6 +598,49 @@ mod tests {
                 assert_eq!(tf[i][3], -1.0, "{:?} {:?}", p[i], nn[i]);
                 assert!(close(tf[i][0], -tg[i][0]) && close(tf[i][2], -tg[i][2]));
             }
+        }
+    }
+
+    /// Same tangents as the MikkTSpace ones Blender's glTF exporter writes (smooth surface,
+    /// uneven corner angles: the area-weighted sum used before was up to 5° off).
+    #[test]
+    fn uvgen_tangents_match_mikktspace() {
+        let r: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/mikk_ref.json")).unwrap();
+        let v3 = |k: &str| -> Vec<[f32; 3]> {
+            r[k].as_array()
+                .unwrap()
+                .iter()
+                .map(|x| [0, 1, 2].map(|i| x[i].as_f64().unwrap() as f32))
+                .collect()
+        };
+        let (p, n) = (v3("pos"), v3("nrm"));
+        let uv: Vec<[f32; 2]> = r["uv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| [0, 1].map(|i| x[i].as_f64().unwrap() as f32))
+            .collect();
+        let idx: Vec<u32> = r["idx"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_u64().unwrap() as u32)
+            .collect();
+        let tg = tangents(&p, &n, &uv, &idx);
+        for (i, t) in tg.iter().enumerate() {
+            let best = r["tangents"][i]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| {
+                    let w = c[3].as_f64().unwrap() as f32;
+                    assert_eq!(t[3], w.signum(), "vertex {i}: handedness");
+                    let d: f32 = (0..3).map(|k| t[k] * c[k].as_f64().unwrap() as f32).sum();
+                    d.clamp(-1.0, 1.0).acos().to_degrees()
+                })
+                .fold(f32::MAX, f32::min);
+            assert!(best < 0.5, "vertex {i}: {best}° from MikkTSpace");
         }
     }
 

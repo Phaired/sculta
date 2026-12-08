@@ -10,7 +10,7 @@ pub struct Fs<'a> {
 }
 
 fn opts(fs: Fs) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default() }
+    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default().with_env_max() }
 }
 
 /// Every `.ftex` file named by a `mat(tex=)` must exist, `base_dir` being the script's directory
@@ -75,7 +75,7 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
 }
 
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
-                     sculta tex --spec [more]   print the .ftex language reference (more: shapes, text, placement)\n\
+                     sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
                      \x20 --cam-gltf eye:target[:fov] in glTF coordinates (Y up, metres)\n\
@@ -117,8 +117,12 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
         };
         match a {
             "--spec" => {
-                let more = args.get(i + 1).map(String::as_str) == Some("more");
-                println!("{}", if more { sculta_tex::SPEC_MORE } else { sculta_tex::SPEC });
+                let spec = match args.get(i + 1).map(String::as_str) {
+                    Some("more") => sculta_tex::SPEC_MORE,
+                    Some("mesh") => sculta_tex::SPEC_MESH,
+                    _ => sculta_tex::SPEC,
+                };
+                println!("{spec}");
                 return Ok(());
             }
             "-h" | "--help" => {

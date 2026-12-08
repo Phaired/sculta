@@ -181,10 +181,21 @@ fn assert_clean(g: &Glb, images: usize) {
         m["pbrMetallicRoughness"]["baseColorFactor"][0].as_f64(),
         Some(1.0)
     );
-    assert!(
-        m["normalTexture"]["index"].is_u64()
-            && m["pbrMetallicRoughness"]["baseColorTexture"]["index"].is_u64()
+    assert!(m["pbrMetallicRoughness"]["baseColorTexture"]["index"].is_u64());
+    // constant maps are factors: a flat .ftex writes no normal / ORM image
+    let has = |k: &str| {
+        g.json["images"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["name"].as_str().is_some_and(|n| n.ends_with(k)))
+    };
+    assert_eq!(m["normalTexture"]["index"].is_u64(), has("_normal"));
+    assert_eq!(
+        m["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"].is_u64(),
+        has("_orm")
     );
+    assert!(m.get("occlusionTexture").is_none());
 }
 
 #[test]
@@ -198,7 +209,7 @@ fn bake_tile_repeats_in_metres() {
         },
     );
     let (g, rep) = bake(&m);
-    assert_clean(&g, 3);
+    assert_clean(&g, 1);
     assert_eq!(rep.materials, 1);
     assert_eq!(g.json["samplers"][0]["wrapS"].as_u64(), Some(REPEAT as u64));
     let uv = uvs(&g);
@@ -217,7 +228,7 @@ fn bake_tile_repeats_in_metres() {
 #[test]
 fn bake_detail_normal_map_repeats_on_texcoord_1() {
     // 2 x 1 x 0.5 m box: tile 0.5 m for the colour (TEXCOORD_0 spans 4), detail every 0.1 m
-    // for the relief (TEXCOORD_1 spans 20); the normal map is the detail's, read on UV 1.
+    // for the relief; an atlas reads it on TEXCOORD_1 (spans 20), a tile on scaled TEXCOORD_0.
     let detail = "size 32 tile\nbase = rgb(0.5)\nheight = fbm(pos*4)";
     for (src, layout) in [(TILE, ""), (LABEL, "main")] {
         let m = textured(
@@ -231,7 +242,7 @@ fn bake_detail_normal_map_repeats_on_texcoord_1() {
             },
         );
         let (g, rep) = bake(&m);
-        assert_clean(&g, 3);
+        assert_clean(&g, 2);
         assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
         assert!(
             rep.lines[0].contains("detail 32px = 0.1 m"),
@@ -239,6 +250,32 @@ fn bake_detail_normal_map_repeats_on_texcoord_1() {
             rep.lines[0]
         );
         let nt = &g.json["materials"][0]["normalTexture"];
+        let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
+        if layout.is_empty() {
+            // a tile texture: the detail repeats on TEXCOORD_0, 0.5 / 0.1 = 5 times per tile
+            assert_eq!(nt["texCoord"].as_u64().unwrap_or(0), 0);
+            assert!(at.get("TEXCOORD_1").is_none());
+            let k = &nt["extensions"]["KHR_texture_transform"]["scale"];
+            assert!((k[0].as_f64().unwrap() - 5.0).abs() < 1e-5, "{k}");
+            assert!(g.json["extensionsUsed"]
+                .as_array()
+                .unwrap()
+                .contains(&"KHR_texture_transform".into()));
+            // the preview applies the scale
+            let view = crate::preview::parse_cam("1.5,1.2,1.8:0,0,0:40").unwrap();
+            let shot = |g: &Glb| {
+                crate::preview::Scene::from_bytes(&g.to_bytes().unwrap())
+                    .unwrap()
+                    .render(64, 48, view)
+            };
+            let mut g1 = Glb::from_bytes(&g.to_bytes().unwrap()).unwrap();
+            g1.json["materials"][0]["normalTexture"]
+                .as_object_mut()
+                .unwrap()
+                .remove("extensions");
+            assert_ne!(shot(&g), shot(&g1), "texture transform ignored");
+            continue;
+        }
         assert_eq!(nt["texCoord"].as_u64(), Some(1));
         let t = &g.json["textures"][nt["index"].as_u64().unwrap() as usize];
         let smp = &g.json["samplers"][t["sampler"].as_u64().unwrap() as usize];
@@ -582,7 +619,7 @@ fn per_tints() -> TexRef {
 fn bake_per_instance_follows_inst_ids() {
     // inst 3, 2, 1 along +X: the box at x=0 is instance 3 -> blue, x=2 -> red.
     let (g, rep) = bake(&textured(three_boxes(true), per_tints()));
-    assert_clean(&g, 3);
+    assert_clean(&g, 1);
     assert!(
         rep.lines[0].contains("3 instances, 3 variants"),
         "{}",
@@ -702,7 +739,7 @@ fn bake_layout_all_fills_each_face() {
         ..tex(LABEL)
     };
     let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), all));
-    assert_clean(&g, 3);
+    assert_clean(&g, 1);
     assert!(
         rep.lines[0].contains("image on 6 faces"),
         "{}",
@@ -797,7 +834,7 @@ fn bake_emit_gives_an_emissive_texture() {
     let (g, _) = bake(&textured(bevelled_slab(), tex(LABEL)));
     let mat = &g.json["materials"][0];
     assert!(mat.get("emissiveTexture").is_none() && mat.get("emissiveFactor").is_none());
-    assert_eq!(g.json["images"].as_array().unwrap().len(), 3);
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 1);
     let src = "size 64\nbase = rgb(0.1)\nemit = rgb(1,0.8,0)*text(\"7\", size=0.6)";
     for (factor, want) in [
         ([0.0; 3], [1.0, 1.0, 1.0]),
@@ -843,6 +880,26 @@ fn bake_emit_gives_an_emissive_texture() {
             assert!(px.chunks_exact(3).filter(|p| p[0] < 30).count() > px.len() / 6);
         }
     }
+    // values above 1: the map is scaled to its brightest texel, the rest is the strength
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex("size 32\nbase = rgb(0.1)\nemit = rgb(1,0.5,0)*4*uv.x"),
+    ));
+    let k = &g.json["materials"][0]["extensions"]["KHR_materials_emissive_strength"];
+    let k = k["emissiveStrength"].as_f64().unwrap();
+    assert!(k > 3.5 && k <= 4.0, "{k}");
+    // `mat(emissive_strength=)` without `emissive=` multiplies it
+    let mut m = textured(
+        bevelled_slab(),
+        tex("size 32\nbase = rgb(0.1)\nemit = rgb(1,0.5,0)*2"),
+    );
+    m.materials[0].emissive_strength = 3.0;
+    let (g, _) = bake(&m);
+    let k = &g.json["materials"][0]["extensions"]["KHR_materials_emissive_strength"];
+    assert!(
+        (k["emissiveStrength"].as_f64().unwrap() - 6.0).abs() < 1e-4,
+        "{k}"
+    );
     // `emit` must be a colour or a grey level
     let e = crate::build("base = rgb(1)\nemit = vec(1,2)", 1)
         .err()
@@ -944,7 +1001,7 @@ fn bake_face_input_picks_a_cell_per_face_kind() {
     // side red, top green, bottom blue (glTF Y-up: top normal = +Y)
     let src = "size 64\nbase = sel(face, #ff0000, #00ff00, #0000ff)";
     let (g, rep) = bake(&textured(make_box(2.0, 1.0, 0.5, 1), tex(src)));
-    assert_clean(&g, 3);
+    assert_clean(&g, 1);
     assert!(
         rep.lines[0].contains("1 variant (3 cells") && rep.lines[0].contains("on 6 faces"),
         "{}",
@@ -1071,7 +1128,7 @@ fn bake_tile_variants_keep_metric_scale() {
             ..tex(TILE)
         },
     ));
-    assert_clean(&g, 3);
+    assert_clean(&g, 1);
     assert!(
         rep.lines[0].contains("2 variants") && rep.lines[0].contains("0.4 m per cell"),
         "{}",
@@ -1522,4 +1579,335 @@ fn script_order_maps_z_up_axes() {
         [0, 1, 2]
     );
     assert!(script_order("w").is_err());
+}
+
+/// Extension outputs: a constant is a factor, a varying output a lossless map; the GLB stays valid.
+#[test]
+fn bake_extension_outputs() {
+    let src = "size 32 tile\nbase = rgb(0.5)\ncoat = 1\ncoat_rough = 0.1\nior = 1.45\n\
+               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90\ntransmission = 0.8";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(crate::glb::validate_bytes(&g.to_bytes().unwrap()).is_empty());
+    let x = &g.json["materials"][0]["extensions"];
+    assert_eq!(x["KHR_materials_clearcoat"]["clearcoatFactor"], 1.0);
+    assert!(
+        (x["KHR_materials_clearcoat"]["clearcoatRoughnessFactor"]
+            .as_f64()
+            .unwrap()
+            - 0.1)
+            .abs()
+            < 1e-6
+    );
+    assert!((x["KHR_materials_ior"]["ior"].as_f64().unwrap() - 1.45).abs() < 1e-6);
+    assert!(
+        (x["KHR_materials_specular"]["specularFactor"]
+            .as_f64()
+            .unwrap()
+            - 0.5)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(x["KHR_materials_sheen"]["sheenColorFactor"][0], 1.0);
+    let rot = x["KHR_materials_anisotropy"]["anisotropyRotation"]
+        .as_f64()
+        .unwrap();
+    assert!((rot - std::f64::consts::FRAC_PI_2).abs() < 1e-5);
+    // only the base image: every output but base is a factor
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 1);
+    let used: Vec<&str> = g.json["extensionsUsed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(used.len(), 6, "{used:?}");
+    assert!(
+        (x["KHR_materials_transmission"]["transmissionFactor"]
+            .as_f64()
+            .unwrap()
+            - 0.8)
+            .abs()
+            < 1e-6
+    );
+    // extensions are optional: a viewer without them still shows the core material
+    assert!(g.json.get("extensionsRequired").is_none());
+
+    // a varying coat: clearcoat map (R = coat), roughness stays a factor
+    let src = "size 32 tile\nbase = rgb(0.5)\ncoat = uv.x\ncoat_rough = 0.2";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let cc = &g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"];
+    assert_eq!(cc["clearcoatFactor"], 1.0);
+    assert!(
+        cc["clearcoatTexture"]["index"].is_u64() && cc.get("clearcoatRoughnessTexture").is_none()
+    );
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 2);
+    // default values write nothing
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex("size 32\nbase = rgb(0.5)\ncoat = 0\nior = 1.5"),
+    ));
+    assert!(
+        g.json["materials"][0].get("extensions").is_none()
+            && g.json.get("extensionsUsed").is_none()
+    );
+}
+
+/// Map weight: a dielectric's roughness is one grey channel; a heavy normal map falls back to
+/// JPEG; a size above the cap warns.
+#[test]
+fn bake_keeps_lossless_maps_light() {
+    fn img(g: &Glb, t: &serde_json::Value) -> (String, Vec<u8>) {
+        let t = t["index"].as_u64().unwrap() as usize;
+        let i = &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+        let b = g.blob(i["bufferView"].as_u64().unwrap() as usize).unwrap();
+        (i["mimeType"].as_str().unwrap().to_string(), b.to_vec())
+    }
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex("size 64 tile\nbase = rgb(0.5)\nrough = 0.3 + 0.5*fbm(pos*4)\nmetal = 0"),
+    ));
+    let p = &g.json["materials"][0]["pbrMetallicRoughness"];
+    assert_eq!(p["metallicFactor"], 0.0);
+    assert_eq!(p["roughnessFactor"], 1.0);
+    let (mime, b) = img(&g, &p["metallicRoughnessTexture"]);
+    assert_eq!(mime, "image/png");
+    let r = png::Decoder::new(std::io::Cursor::new(b))
+        .read_info()
+        .unwrap();
+    assert_eq!(r.info().color_type, png::ColorType::Grayscale);
+    // white-noise relief at 1024 px: well over the PNG budget
+    let (g, rep) = bake(&textured(
+        bevelled_slab(),
+        tex("size 1024 tile\nbase = rgb(0.5)\nheight = hash(floor(pos*1024))"),
+    ));
+    let (mime, _) = img(&g, &g.json["materials"][0]["normalTexture"]);
+    assert_eq!(mime, "image/jpeg");
+    assert!(rep.lines[0].contains("normal JPEG ("), "{}", rep.lines[0]);
+    // above the cap
+    let (_, rep) = bake(&textured(
+        bevelled_slab(),
+        TexRef {
+            size: 4096,
+            ..tex("size 64 tile\nbase = rgb(0.5)")
+        },
+    ));
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("capped at 2048px")),
+        "{:?}",
+        rep.warnings
+    );
+}
+
+/// `mat(roughness=, metallic=)` survive a .ftex that leaves rough / metal unset.
+#[test]
+fn bake_keeps_script_roughness_and_metalness() {
+    // constant rough / metal: factors, no ORM image
+    let factors = |g: &Glb| {
+        let p = &g.json["materials"][0]["pbrMetallicRoughness"];
+        assert!(p.get("metallicRoughnessTexture").is_none(), "{p}");
+        (
+            p["roughnessFactor"].as_f64().unwrap(),
+            p["metallicFactor"].as_f64().unwrap(),
+        )
+    };
+    let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3;
+    let mut m = textured(bevelled_slab(), tex("size 32 tile\nbase = rgb(0.5)"));
+    let f = factors(&bake(&m).0);
+    assert!(close(f, (0.5, 0.0)), "ftex defaults: {f:?}");
+    m.materials[0].roughness = 0.2;
+    m.materials[0].metallic = 1.0;
+    let f = factors(&bake(&m).0);
+    assert!(close(f, (0.2, 1.0)), "script values: {f:?}");
+    // a .ftex that sets them wins
+    let mut m = textured(
+        bevelled_slab(),
+        tex("size 32 tile\nbase = rgb(0.5)\nrough = 0.9\nmetal = 0"),
+    );
+    m.materials[0].metallic = 1.0;
+    let f = factors(&bake(&m).0);
+    assert!(close(f, (0.9, 0.0)), "ftex values: {f:?}");
+    // a varying roughness: a PNG ORM map, the unset metalness filled from the script, AO = 1
+    let mut m = textured(
+        bevelled_slab(),
+        tex("size 32 tile\nbase = rgb(0.5)\nrough = uv.x"),
+    );
+    m.materials[0].metallic = 1.0;
+    let g = bake(&m).0;
+    let p = &g.json["materials"][0]["pbrMetallicRoughness"];
+    let t = p["metallicRoughnessTexture"]["index"].as_u64().unwrap() as usize;
+    let img = &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+    assert_eq!(img["mimeType"], "image/png");
+    let b = g
+        .blob(img["bufferView"].as_u64().unwrap() as usize)
+        .unwrap();
+    let mut r = png::Decoder::new(std::io::Cursor::new(b))
+        .read_info()
+        .unwrap();
+    let mut px = vec![0; r.output_buffer_size().unwrap()];
+    r.next_frame(&mut px).unwrap();
+    assert!(px.chunks_exact(3).all(|c| c[0] == 255 && c[2] == 255));
+    assert!(px.chunks_exact(3).any(|c| c[1] < 64) && px.chunks_exact(3).any(|c| c[1] > 192));
+}
+
+/// A .ftex reading mesh inputs is laid out over the surface: valid GLB, UVs in the atlas,
+/// a colour per facet from its height.
+#[test]
+fn bake_surface_reads_mesh_inputs() {
+    let src =
+        "size 128\nbase = mix(#ff0000, #0000ff, fpos.z > 0)*(0.5 + 0.5*fid)\nrough = 0.4 + 0.2*n.z";
+    let (g, rep) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(
+        rep.lines[0].contains("surface atlas 128px"),
+        "{:?}",
+        rep.lines
+    );
+    assert!(uvs(&g)
+        .iter()
+        .all(|u| (0.0..=1.0).contains(&u[0]) && (0.0..=1.0).contains(&u[1])));
+    assert_eq!(g.json["images"].as_array().unwrap().len(), 2);
+}
+
+/// `merge`: opaque parts sharing a material become one mesh in world space, each vertex
+/// keeping its part; a blended part stays a node; nothing is lost or moved.
+#[test]
+fn bake_merge_by_material_keeps_geometry_and_parts() {
+    use sculta_core::instancing::{GlbSceneOptions, SceneExportNode, Trs};
+    use std::sync::Arc;
+    let wood = textured(make_box(1.0, 1.0, 1.0, 1), tex(TILE));
+    let mut glass = make_box(1.0, 1.0, 1.0, 1);
+    glass.materials = vec![Material {
+        name: "glass".into(),
+        color: [0.8, 0.9, 1.0, 0.2],
+        ..Material::default()
+    }];
+    for f in &mut glass.faces {
+        f.mat_id = 0;
+    }
+    let (a, b, c) = (Arc::new(wood.clone()), Arc::new(wood), Arc::new(glass));
+    let nodes = [
+        SceneExportNode {
+            name: "a",
+            group: None,
+            mesh: &a,
+            trs: Trs::from_translation(Vec3::new(3.0, 0.0, 0.0)),
+        },
+        SceneExportNode {
+            name: "b",
+            group: None,
+            mesh: &b,
+            trs: Trs::from_translation(Vec3::new(-3.0, 0.0, 0.0)),
+        },
+        SceneExportNode {
+            name: "c",
+            group: None,
+            mesh: &c,
+            trs: Trs::from_translation(Vec3::new(0.0, 0.0, 0.0)),
+        },
+    ];
+    let glb = sculta_core::export::write_scene_glb_bytes_with_options(
+        &nodes,
+        sculta_core::units::Unit::Meter,
+        GlbSceneOptions {
+            deduplicate: false,
+            ..GlbSceneOptions::default()
+        },
+    )
+    .unwrap();
+    let run = |merge: bool| {
+        let (out, rep) = bake_glb(
+            &glb,
+            Path::new("."),
+            &BakeOpts {
+                merge,
+                ..BakeOpts::default()
+            },
+        )
+        .unwrap();
+        assert!(crate::glb::validate_bytes(&out).is_empty());
+        (Glb::from_bytes(&out).unwrap(), rep)
+    };
+    let (g0, _) = run(false);
+    let (g, rep) = run(true);
+    assert!(
+        rep.lines.iter().any(|l| l.contains("3 -> 2 draw calls")),
+        "{:?}",
+        rep.lines
+    );
+    let arr = |v: &serde_json::Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let names: Vec<String> = arr(&g.json, "nodes")
+        .iter()
+        .filter_map(|n| n["name"].as_str().map(String::from))
+        .collect();
+    assert_eq!(names, ["c", "merged_wood"]);
+    let n = &g.json["nodes"][1];
+    assert_eq!(n["extras"]["sculta_parts"][0]["name"], "a");
+    let at = &g.json["meshes"][n["mesh"].as_u64().unwrap() as usize]["primitives"][0]["attributes"];
+    let (pos, _) = g
+        .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
+        .unwrap();
+    let (part, _) = g
+        .accessor_f32(at["_SCULTA_PART"].as_u64().unwrap() as usize)
+        .unwrap();
+    assert_eq!(pos.len() / 3, part.len());
+    // world space: part 0 around x = +3, part 1 around x = -3
+    for (p, k) in pos.chunks_exact(3).zip(&part) {
+        assert!(
+            (p[0] - if *k == 0.0 { 3.0 } else { -3.0 }).abs() <= 0.5 + 1e-5,
+            "{p:?} {k}"
+        );
+    }
+    // same vertices as the two separate meshes
+    let count = |g: &Glb| -> usize {
+        arr(&g.json, "meshes")
+            .iter()
+            .flat_map(|m| arr(m, "primitives"))
+            .map(|p| {
+                g.json["accessors"][p["attributes"]["POSITION"].as_u64().unwrap() as usize]["count"]
+                    .as_u64()
+                    .unwrap() as usize
+            })
+            .sum()
+    };
+    assert_eq!(count(&g), count(&g0));
+}
+
+/// `filter nearest`, `lossless`, `unlit` headers: crisp sampler, PNG base colour,
+/// KHR_materials_unlit (used, not required); vertex colours dropped with a warning.
+#[test]
+fn bake_look_headers_and_vertex_colours() {
+    let src =
+        "size 32 tile\nfilter nearest\nlossless\nunlit\nbase = mix(#ff0000, #0000ff, uv.x > 0.5)";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let m = &g.json["materials"][0];
+    assert!(m["extensions"].get("KHR_materials_unlit").is_some());
+    assert!(g.json.get("extensionsRequired").is_none());
+    let t = &g.json["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        .as_u64()
+        .unwrap() as usize];
+    let smp = &g.json["samplers"][t["sampler"].as_u64().unwrap() as usize];
+    assert_eq!(smp["magFilter"], 9728);
+    assert_eq!(
+        g.json["images"][t["source"].as_u64().unwrap() as usize]["mimeType"],
+        "image/png"
+    );
+    // the preview shows the unlit colour as is
+    let view = crate::preview::parse_cam("0,0.6,0.01:0,0,0:30").unwrap();
+    let img = crate::preview::Scene::from_bytes(&g.to_bytes().unwrap())
+        .unwrap()
+        .render(32, 32, view);
+    assert!(!img.is_empty());
+    assert!(crate::build("size 16\nfilter blurry\nbase = rgb(1)", 1).is_err());
+
+    // COLOR_0 on the input: a warning
+    let glb =
+        sculta_core::export::write_glb_bytes(&textured(bevelled_slab(), tex(TILE)), true).unwrap();
+    let mut g = Glb::from_bytes(&glb).unwrap();
+    let n = g.json["meshes"][0]["primitives"][0]["attributes"]["NORMAL"].clone();
+    g.json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = n;
+    let (_, rep) = bake_glb(&g.to_bytes().unwrap(), Path::new("."), &BakeOpts::default()).unwrap();
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("COLOR_0")),
+        "{:?}",
+        rep.warnings
+    );
 }

@@ -219,7 +219,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -332,7 +332,7 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// Feature `tex`: `.ftex` file policy of the scene (`allow_fs_import`, `fs_import_root`).
 #[cfg(feature = "tex")]
 fn tex_opts(scene: &Scene) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, fs_root: scene.fs_import_root.clone(), ..sculta_tex::BakeOpts::default() }
+    sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, fs_root: scene.fs_import_root.clone(), ..sculta_tex::BakeOpts::default().with_env_max() }
 }
 
 /// Feature `tex`: textured PNG preview (GLB export baked in memory, sources relative to the cwd).
@@ -630,6 +630,10 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 #[cfg(feature = "tex")]
                 if topic == "tex-more" {
                     return Ok(ToolOk::text(sculta_tex::SPEC_MORE.to_string()));
+                }
+                #[cfg(feature = "tex")]
+                if topic == "tex-mesh" {
+                    return Ok(ToolOk::text(sculta_tex::SPEC_MESH.to_string()));
                 }
                 let text = spec_topic(topic).map_err(|e| format!("ERR: {e}"))?;
                 // Feature `tex`: the `tex` topic also carries the full .ftex language reference.
@@ -1118,7 +1122,7 @@ mod tests {
         assert!(!spec.is_error && spec.text.contains("mat(name, tex="), "{}", spec.text);
         if cfg!(feature = "tex") {
             assert!(r.text.contains("tex: 1 material baked") && r.text.contains("textured quad preview"), "{}", r.text);
-            assert_eq!(j["images"].as_array().map(Vec::len), Some(3));
+            assert_eq!(j["images"].as_array().map(Vec::len), Some(1)); // flat relief, constant rough/metal: factors
             assert!(!j.to_string().contains("sculta_tex") && !j.to_string().contains("_INST"));
             assert_eq!(r.png_blocks.len(), 1);
             assert!(spec.text.contains("# .ftex") && spec.text.contains("voronoi(p, jitter=1)"));
@@ -1179,7 +1183,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

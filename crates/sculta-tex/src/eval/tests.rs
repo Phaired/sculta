@@ -306,6 +306,9 @@ fn tile_seams_whatever_the_axis() {
         "bricks(pos.yx*vec(3, 5)).edge",
         "wood(pos.yx*vec(2, 3), knots=0.5).ring",
         "scatter(pos.yx*5).d",
+        "fill(rect(scatter(pos*5, size=0.5).local, vec(1.6, 0.5)))",
+        "hex(pos.yx*vec(3, 5)).edge",
+        "hex(pos*4.3).edge*hex(pos*4.3).id",
     ] {
         let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
         assert!(r < 2.5, "{e}: seam {r}");
@@ -394,6 +397,129 @@ fn irregular_and_scatter() {
         1e-6,
         "def",
     );
+}
+
+#[test]
+fn ramp_mixes_neighbouring_stops() {
+    near(val("ramp(0.25, 0, 1, 0.2)"), 0.5, 1e-5, "first half");
+    near(val("ramp(0.75, 0, 1, 0.2)"), 0.6, 1e-5, "second half");
+    near(val("ramp(1, 0, 1, 0.2)"), 0.2, 1e-5, "last stop");
+    near(val("ramp(-3, 0.3, 1)"), 0.3, 1e-5, "clamped below");
+    near(val("ramp(0.5, #000000, #ffffff).g"), 0.5, 1e-5, "colours");
+    // the position is bound once: an expensive t is not computed per stop
+    near(
+        val("ramp(fbm(vec(0.3, 0.7))*0, 0.1, 0.9)"),
+        0.1,
+        1e-5,
+        "expression",
+    );
+    assert!(fails("base = ramp(0.5, red)").contains("at least two stops"));
+    // added late: a variable or a `def` of that name still works
+    near(
+        val_src("ramp = 0.3\nbase = rgb(ramp)"),
+        0.3,
+        1e-6,
+        "variable",
+    );
+    near(
+        val_src("def ramp(x) = x\nbase = rgb(ramp(0.4))"),
+        0.4,
+        1e-6,
+        "def",
+    );
+}
+
+#[test]
+fn dither_keeps_the_mean_and_dist_measures_the_border() {
+    // 8×8 Bayer: 64 distinct thresholds, so a 64 px image averages to the level asked
+    let mut r: Vec<u32> = (0..64)
+        .map(|i| (crate::noise::bayer(i % 8, i / 8) * 64.0) as u32)
+        .collect();
+    r.sort();
+    assert_eq!(r, (0..64).collect::<Vec<_>>());
+    for t in [0.1f32, 0.3, 0.5, 0.77] {
+        let img = gray(&format!("size 64\nbase = rgb(dither({t}))"), 64);
+        let m = img.base.iter().map(|v| v[0]).sum::<f32>() / img.base.len() as f32;
+        assert!((m - t).abs() < 0.02, "{t}: {m}");
+        assert!(img.base.iter().all(|v| v[0] == 0.0 || v[0] == 1.0));
+    }
+    near(val("dither(1, levels=4)"), 1.0, 1e-6, "top level");
+    // dist: a disc of radius 0.25 at the centre, measured in uv
+    let src =
+        "size 128\nd = dist(fill(circle(uv - 0.5, 0.25), soft=0))\nbase = rgb(clamp(d + 0.5))";
+    let img = gray(src, 128);
+    let at = |u: f32, v: f32| px(&img, u, v)[0] - 0.5;
+    near(at(0.5, 0.5), -0.25, 0.012, "centre");
+    near(at(0.95, 0.5), 0.2, 0.012, "outside");
+    near(at(0.75, 0.5), 0.0, 0.012, "border");
+    // outline: a ring on the border only
+    let ring = gray(
+        "size 128\nbase = rgb(outline(fill(circle(uv - 0.5, 0.25)), w=0.02))",
+        128,
+    );
+    assert!(px(&ring, 0.75, 0.5)[0] > 0.5 && px(&ring, 0.5, 0.5)[0] < 0.1);
+    assert!(fails("base = rgb(outline(0.5, w=0.1, x=2))").contains("outline"));
+}
+
+#[test]
+fn vec3_noise_is_solid() {
+    // a vec3 coordinate: 3D noise, changing along z as along x and y
+    for f in ["noise", "perlin", "fbm", "ridged"] {
+        let at = |z: f32| val(&format!("{f}(vec(0.37, 0.61, {z})*3)"));
+        let (a, b) = (at(0.0), at(0.5));
+        assert!(
+            (0.0..=1.0).contains(&a) && (a - b).abs() > 1e-3,
+            "{f}: {a} {b}"
+        );
+        let img = gray(
+            &format!("size 32\nbase = rgb({f}(vec(uv.x, uv.y, 0.3)*4))"),
+            32,
+        );
+        let m = img.base.iter().map(|v| v[0]).sum::<f32>() / img.base.len() as f32;
+        assert!((m - 0.5).abs() < 0.2, "{f}: mean {m}");
+    }
+    assert!(
+        fails("size 32 tile\nbase = rgb(fbm(vec(pos.x, pos.y, 1)))").contains("does not repeat")
+    );
+    // the triplanar recipe of the mesh topic compiles
+    build(
+        "def slab(q) = bricks(q*5, w=1, h=1).mask\n\
+         w = pow(abs(n), vec(4, 4, 4)); w = w/(w.x + w.y + w.z)\n\
+         t = slab(wpos.yz)*w.x + slab(wpos.xz)*w.y + slab(wpos.xy)*w.z\n\
+         base = rgb(t*fbm(wpos*6))",
+        1,
+    )
+    .unwrap();
+}
+
+#[test]
+fn parquet_patterns_tile() {
+    for e in [
+        "herringbone(pos*8, n=3).edge",
+        "chevron(pos*6).edge*chevron(pos*6).id",
+    ] {
+        let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
+}
+
+#[test]
+fn scatter_local_turns_with_the_spot() {
+    // spin 0: `.local` is the offset from the centre in radii, upright
+    let src = |spin: f32| {
+        format!(
+            "size 64\ns = scatter(uv*4, density=1, size=0.4, spin={spin})\n\
+             base = rgb(fill(rect(s.local, vec(1.6, 0.4))))"
+        )
+    };
+    let flat = gray(&src(0.0), 64);
+    let b = ink_box(&flat);
+    assert!(b[2] - b[0] > 0.5 && b[3] - b[1] > 0.5, "{b:?}");
+    let ink = |img: &crate::output::Images| img.base.iter().filter(|v| v[0] > 0.5).count();
+    assert!(ink(&flat) > 30);
+    let turned = gray(&src(1.0), 64);
+    assert!(flat.base != turned.base);
+    assert!(ink(&turned) > 30);
 }
 
 #[test]
@@ -1426,4 +1552,159 @@ fn shapes_on_demand_and_text_flow() {
     .unwrap();
     render(&c, 64, 1);
     assert!(c.text_px(64).is_some());
+}
+
+/// Block defs: locals in order, a record returned, its fields read with `.`.
+#[test]
+fn block_defs_return_records() {
+    let src = "def f(p, k=2) =\n  a = p.x*k\n  b = a + 1\n  return {a, b, s=a*b}\n\
+               r = f(vec(0.25, 0))\nbase = rgb(r.s)";
+    near(val_src(src), 0.75, 1e-6, "record field");
+    // locals do not leak, and the caller's names survive the call
+    let src = "a = 0.125\ndef f(x) =\n  a = x*2\n  return {a}\nr = f(0.25)\nbase = rgb(a + r.a)";
+    near(val_src(src), 0.625, 1e-6, "scoping");
+    // a field read straight from the call, a record passed to a def
+    near(
+        val_src(
+            "def f(x) =\n  return {y=x+1}\ndef g(r) = r.y*2\nbase = rgb(g(f(0.25))/10 + f(0).y*0)",
+        ),
+        0.25,
+        1e-6,
+        "record argument",
+    );
+    // one-line defs still work, and records are checked
+    near(
+        val_src("def f(x) = x/2\nbase = rgb(f(0.5))"),
+        0.25,
+        1e-6,
+        "one-line def",
+    );
+    // a def returning another def's record, directly or through a local
+    let src =
+        "def f(x) =\n  return {y=x+1}\ndef g(x) = f(x*2)\ndef h(x) =\n  r = g(x)\n  return r\n";
+    near(
+        val_src(&format!("{src}base = rgb(h(0.25).y/2)")),
+        0.75,
+        1e-6,
+        "forwarded record",
+    );
+    // a def sees the program's names, not those of the def calling it
+    let src = "a = 3\ndef f(x) = x + a\ndef g(a) = f(1) + a\nbase = rgb(g(10)/100)";
+    near(val_src(src), 0.14, 1e-6, "lexical scope");
+    let src =
+        "a = 3\ndef f(x) = x + a\ndef g(a) =\n  a = a*2\n  return {y=f(1)}\nbase = rgb(g(10).y/10)";
+    near(
+        val_src(src),
+        0.4,
+        1e-6,
+        "a local rebinding a parameter stays hidden",
+    );
+    for (src, msg) in [
+        (
+            "def f(x) =\n  return {a=x}\nr = f(1)\nbase = rgb(r)",
+            "is a record",
+        ),
+        (
+            "def f(x) =\n  return {a=x}\nbase = rgb(f(1).b)",
+            "unknown field 'b' (fields: a)",
+        ),
+        ("def f(x) =\n  y = x\nbase = rgb(1)", "missing `return"),
+        (
+            "def f(x) =\n  y = x\n  base = 1\n  rgb(1)",
+            "expected `name = expression`",
+        ),
+        ("base = rgb({a=1})", "read one of its fields"),
+        (
+            "def f(uv) = uv\nbase = rgb(f(1))",
+            "parameter 'uv' is reserved",
+        ),
+        (
+            "def f(x) =\n  uv = x\n  return {a=uv}\nbase = rgb(f(1).a)",
+            "reserved",
+        ),
+    ] {
+        let e = fails(src);
+        assert!(e.contains(msg), "{src}: {e}");
+    }
+}
+
+/// `use "name"` imports the defs of a built-in library; unread fields stay uncomputed.
+#[test]
+fn use_imports_library_defs() {
+    let wood = "use \"wood\"\nsize 64 tile\nscale 4\nw = flatsawn(pos)\nbase = rgb(w.ring)";
+    let r = seam_ratio(wood);
+    assert!(r < 2.5, "wood: seam {r}");
+    let ring = build(wood, 1).unwrap();
+    let all = build(&wood.replace("w.ring", "w.ring*w.pore*w.knot"), 1).unwrap();
+    let skipped = |c: &crate::Compiled| c.lazy.iter().filter(|&&l| l).count();
+    assert!(
+        skipped(&ring) > skipped(&all),
+        "unread fields are not computed"
+    );
+    let r = seam_ratio("use \"weave\"\nsize 64 tile\nscale 30\nbase = rgb(twill(pos).h)");
+    assert!(r < 2.5, "twill: seam {r}");
+    let e = fails("use \"nope\"\nbase = rgb(1)");
+    assert!(e.contains("wood") && e.contains("weave"), "{e}");
+    // the importer's own def wins over the library's
+    near(
+        val_src("def flatsawn(p) = 0.5\nuse \"wood\"\nbase = rgb(flatsawn(uv))"),
+        0.5,
+        1e-6,
+        "own def",
+    );
+}
+
+/// A non-finite value is 0 in a blur (not a black image); passes are bounded.
+#[test]
+fn blur_ignores_inf_and_passes_are_bounded() {
+    let inf = gray(
+        "x = sel(uv.x*32, 1/(uv.x*0), 0.5)\nbase = rgb(blur(x, r=0.2))",
+        32,
+    );
+    let mid = inf.base[16 * 32 + 16][0];
+    assert!(
+        mid > 0.4 && mid < 0.6,
+        "a single inf does not blacken the blur: {mid}"
+    );
+    let mut src = String::new();
+    for i in 0..17 {
+        src += &format!("b{i} = blur(uv.x, r=0.01)\n");
+    }
+    src += "base = rgb(b0)";
+    assert!(fails(&src).contains("too many blur/grad passes"));
+}
+
+/// A variable no one reads, named like an output, is reported (the texture still builds).
+#[test]
+fn unread_outputs_warn() {
+    let c = build(
+        "base = rgb(0.5)\nheigth = uv.x\nclearcoat = 1\ntmp = 2\nband = 1\nrough = band",
+        1,
+    )
+    .unwrap();
+    assert_eq!(c.warnings.len(), 2, "{:?}", c.warnings);
+    assert!(c.warnings[0].contains("did you mean 'height'"));
+    assert!(c.warnings[1].contains("not an output"));
+}
+
+/// Mesh inputs: read after the program's own names, refused with tile, blur or grad.
+#[test]
+fn mesh_inputs_compile() {
+    let c = build(
+        "base = rgb(wpos.z + fid + iid + edge + curv + n.z + fpos.x)",
+        1,
+    )
+    .unwrap();
+    assert!(c.uses_mesh);
+    // a variable named like an input shadows it
+    assert!(
+        !build("n = 2\nedge = 0.5\nbase = rgb(n*edge)", 1)
+            .unwrap()
+            .uses_mesh
+    );
+    assert!(fails("size 64 tile\nbase = rgb(fid)").contains("cannot read it (remove `tile`)"));
+    assert!(fails("b = blur(uv.x)\nbase = rgb(fid*b)").contains("blur() or grad()"));
+    assert!(
+        fails("f = fid\nbase = rgb(blur(f))").contains("cannot be combined with the mesh inputs")
+    );
 }

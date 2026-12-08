@@ -1,8 +1,9 @@
 //! Hidden slots, strings, user functions (`def`) and unrolled loops.
 use super::{
-    int_text, keep_sc, konst, sel_idx, Bound, Cx, Def, Error, Expr, Lin, StrV, Ty, Var, F2, LZ,
-    MAX_DEF_NESTING, MAX_SLOTS, MAX_UNROLL, N, R, Z,
+    int_text, keep_sc, konst, reserved, sel_idx, Bound, Cx, Def, Error, Expr, Lin, Rec, Saved,
+    StrV, Ty, Var, F2, LZ, MAX_DEF_NESTING, MAX_SLOTS, MAX_UNROLL, N, R, Z,
 };
+use std::rc::Rc;
 
 impl Cx {
     /// Stores a per-pixel value in a hidden slot (evaluated once, read afterwards).
@@ -112,32 +113,131 @@ impl Cx {
         }
     }
 
-    pub(super) fn bind(&mut self, name: &str, b: Bound) -> (Option<Var>, Option<StrV>) {
-        let old = (self.vars.remove(name), self.strs.remove(name));
+    pub(super) fn bind(&mut self, name: &str, b: Bound) -> Saved {
+        let old = self.take(name);
+        let name = name.to_string();
         match b {
             Bound::V(v) => {
-                self.vars.insert(name.to_string(), v);
+                self.vars.insert(name, v);
             }
             Bound::S(s) => {
-                self.strs.insert(name.to_string(), s);
+                self.strs.insert(name, s);
+            }
+            Bound::R(r) => {
+                self.records.insert(name, r);
             }
         }
         old
     }
 
-    pub(super) fn unbind(&mut self, name: &str, old: (Option<Var>, Option<StrV>)) {
+    /// Removes the binding of `name`, returned for [`Cx::unbind`].
+    fn take(&mut self, name: &str) -> Saved {
+        (
+            self.vars.remove(name),
+            self.strs.remove(name),
+            self.records.remove(name),
+        )
+    }
+
+    /// Binds a parameter or local of the def being expanded (undone when it returns).
+    fn bind_local(&mut self, name: &str, b: Bound) {
+        let old = self.bind(name, b);
+        if let Some(f) = self.frames.last_mut() {
+            f.push((name.to_string(), old));
+        }
+    }
+
+    pub(super) fn unbind(&mut self, name: &str, old: Saved) {
         self.vars.remove(name);
         self.strs.remove(name);
+        self.records.remove(name);
         if let Some(v) = old.0 {
             self.vars.insert(name.to_string(), v);
         }
         if let Some(s) = old.1 {
             self.strs.insert(name.to_string(), s);
         }
+        if let Some(r) = old.2 {
+            self.records.insert(name.to_string(), r);
+        }
+    }
+
+    /// Whether `e` is a record: `{...}`, a record variable, or a call of a def returning one.
+    pub(super) fn is_rec(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Rec(_) => true,
+            Expr::Var(n) => self.records.contains_key(n),
+            Expr::Call(n, ..) => self.defs.get(n).is_some_and(|d| self.returns_rec(d, 0)),
+            _ => false,
+        }
+    }
+
+    /// Whether the body of `d` is a record: a `{...}`, a call of a def returning one, or a local
+    /// holding one (`def oak(p) = flatsawn(p*2)`).
+    fn returns_rec(&self, d: &Def, depth: usize) -> bool {
+        let mut e = &d.body;
+        // `return w` of a local `w = ...`: the local's expression decides
+        while let Expr::Var(n) = e {
+            match d.locals.iter().rev().find(|l| &l.1 == n) {
+                Some(l) => e = &l.2,
+                None => return false,
+            }
+        }
+        match e {
+            Expr::Rec(_) => true,
+            Expr::Call(n, ..) if depth < MAX_DEF_NESTING => self
+                .defs
+                .get(n)
+                .is_some_and(|c| c.name != d.name && self.returns_rec(c, depth + 1)),
+            _ => false,
+        }
+    }
+
+    /// Compiles a record: each field once, as a def argument (unread fields cost nothing at bake).
+    pub(super) fn record(&mut self, e: &Expr) -> Result<Rec, Error> {
+        match e {
+            Expr::Rec(items) => {
+                let mut fs = Vec::with_capacity(items.len());
+                for (n, x) in items {
+                    if self.is_rec(x) {
+                        return self.e(format!("field '{n}': a record cannot hold a record"));
+                    }
+                    let b = self.arg(x)?;
+                    fs.push((n.clone(), b));
+                }
+                Ok(Rc::new(fs))
+            }
+            Expr::Var(n) => Ok(Rc::clone(&self.records[n])),
+            Expr::Call(n, pos, named) => {
+                let d = self.defs[n].clone();
+                self.call_def_with(&d, pos, named, |cx, b| cx.record(b))
+            }
+            _ => self.e("expected a record"),
+        }
+    }
+
+    /// Field `f` of the record `e`, as an expression value.
+    pub(super) fn rec_field(&mut self, e: &Expr, f: &str) -> R {
+        let r = self.record(e)?;
+        let Some((_, b)) = r.iter().find(|x| x.0 == f) else {
+            let list: Vec<&str> = r.iter().map(|x| x.0.as_str()).collect();
+            return self.e(format!("unknown field '{f}' (fields: {})", list.join(", ")));
+        };
+        match b {
+            Bound::V(v) => Ok(match v.k {
+                Some(k) => (N::Const(k), v.ty, LZ),
+                None => (N::Slot(v.slot), v.ty, v.lin),
+            }),
+            Bound::S(_) => self.e(format!("field '{f}' is a string: only valid in text()")),
+            Bound::R(_) => self.e(format!("field '{f}' is a record")),
+        }
     }
 
     /// Def argument, compiled once: constant, string, or hidden slot.
     pub(super) fn arg(&mut self, e: &Expr) -> Result<Bound, Error> {
+        if self.is_rec(e) {
+            return Ok(Bound::R(self.record(e)?));
+        }
         if let Some(s) = self.str_val(e)? {
             return Ok(Bound::S(s));
         }
@@ -194,7 +294,19 @@ impl Cx {
         }
         let line = self.line;
         self.stack.push(name.clone());
-        let mut saved = vec![];
+        // the caller's parameters and locals are out of scope: what they hid comes back
+        let outer = self.frames.last().cloned().unwrap_or_default();
+        // in reverse: a name bound twice in that frame ends at what its first binding hid
+        let hidden: Vec<(String, Saved)> = outer
+            .into_iter()
+            .rev()
+            .map(|(n, old)| {
+                let cur = self.take(&n);
+                self.unbind(&n, old);
+                (n, cur)
+            })
+            .collect();
+        self.frames.push(vec![]);
         let mut r: Result<(), Error> = Ok(());
         // defaults are evaluated after the previous parameters are bound
         for ((pn, dflt), v) in d.params.iter().zip(vals) {
@@ -204,10 +316,27 @@ impl Cx {
                 (None, None) => self.e(format!("{name}(): missing argument '{pn}'")),
             };
             match b {
-                Ok(b) => saved.push((pn, self.bind(pn, b))),
+                Ok(b) => self.bind_local(pn, b),
                 Err(e) => {
                     r = Err(e);
                     break;
+                }
+            }
+        }
+        // block def: locals in order, each one sees the parameters and the previous locals
+        if r.is_ok() {
+            for (ln, n, e) in &d.locals {
+                self.line = *ln;
+                if reserved(n) {
+                    r = self.e(format!("'{n}' is reserved, pick another name"));
+                    break;
+                }
+                match self.arg(e) {
+                    Ok(b) => self.bind_local(n, b),
+                    Err(e) => {
+                        r = Err(e);
+                        break;
+                    }
                 }
             }
         }
@@ -217,8 +346,11 @@ impl Cx {
         });
         self.line = line;
         self.stack.pop();
-        for (pn, old) in saved.into_iter().rev() {
-            self.unbind(pn, old);
+        for (n, old) in self.frames.pop().unwrap_or_default().into_iter().rev() {
+            self.unbind(&n, old);
+        }
+        for (n, cur) in hidden.into_iter().rev() {
+            self.unbind(&n, cur);
         }
         r.map_err(|mut e| {
             if e.line == d.line && d.line != line {

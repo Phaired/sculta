@@ -20,6 +20,7 @@ pub mod font;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod glb;
+pub mod library;
 pub mod natural;
 pub mod noise;
 pub mod output;
@@ -29,6 +30,7 @@ pub mod parse;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod preview;
+pub mod surface;
 #[expect(
     clippy::unwrap_used,
     reason = "ported from forma-tex: checked invariants"
@@ -42,7 +44,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 pub use bake::{bake_glb, BakeOpts, Report};
-pub use eval::{builtins, compile, compile_with};
+pub use eval::{builtins, compile, compile_with, extra, Extra, EXTRAS};
 pub use parse::{parse, Error};
 pub use parse::{Param, Value};
 pub use sculta_core::{TexRef, TexVal};
@@ -51,6 +53,8 @@ pub use sculta_core::{TexRef, TexVal};
 pub const SPEC: &str = include_str!("../SPEC.md");
 /// Rarely needed details of [`SPEC`]: shape and text options, placement and UVs on Sculta parts.
 pub const SPEC_MORE: &str = include_str!("../SPEC_MORE.md");
+/// Topic `tex-mesh`: mesh inputs, low poly, look headers, layers, export settings.
+pub const SPEC_MESH: &str = include_str!("../SPEC_MESH.md");
 
 /// Compiles a `.ftex` source for one seed.
 pub fn build(src: &str, seed: u32) -> Result<Compiled, Error> {
@@ -70,6 +74,8 @@ struct Slots {
     /// Pass that last computed each on-demand slot, and the current pass.
     done: Vec<Cell<u32>>,
     pass: u32,
+    /// Mesh inputs of the current sample (surface bakes).
+    mesh: [f32; eval::MESH_W],
 }
 
 impl Slots {
@@ -80,6 +86,7 @@ impl Slots {
             ink: Cell::new(f32::INFINITY),
             done: vec![Cell::new(0); n],
             pass: 0,
+            mesh: [0.0; eval::MESH_W],
         }
     }
 
@@ -113,6 +120,7 @@ impl Slots {
             blurs,
             res,
             tile: c.tile,
+            mesh: &self.mesh,
             ink: &self.ink,
             taint: &self.text,
             lazy: Some(Lazy {
@@ -203,10 +211,22 @@ pub(crate) fn on_render_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 /// Full render at resolution `res` (blur passes, then the supersampled main pass), on a pool
 /// of large-stack threads (see `render_pool`).
 pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
-    on_render_pool(|| render_here(c, res, aa))
+    on_render_pool(|| render_here(c, res, aa, None))
 }
 
-fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
+/// Largest `emit` value kept (the bake writes values above 1 as an emissive strength).
+pub const MAX_EMIT: f32 = 100.0;
+
+/// Render of a texture reading the mesh inputs over the atlas of `surf` (see [`surface`]):
+/// each sample takes the user `uv` and mesh values of the triangle under it; texels off the
+/// charts stay 0. The relief keeps its strength per user `uv` unit whatever the atlas size.
+pub fn render_surface(c: &Compiled, surf: &surface::Surface, aa: u32) -> Images {
+    let mut img = on_render_pool(|| render_here(c, surf.res, aa, Some(surf)));
+    img.bump *= surf.px_per_uv / surf.res as f32;
+    img
+}
+
+fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>) -> Images {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
     for (bp, &bp_text) in c.blurs.iter().zip(&c.blur_text) {
@@ -235,10 +255,18 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             })
             .collect();
         let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
-        let mut data: Vec<f32> = rows.into_iter().flat_map(|r| r.0).collect();
+        // an inf or NaN pixel would spread over the whole blur: it counts as 0, like the outputs
+        let mut data: Vec<f32> = rows
+            .into_iter()
+            .flat_map(|r| r.0)
+            .map(|v| if v.is_finite() { v } else { 0.0 })
+            .collect();
         let ch = if bp.grad {
             data = noise::gradient(&data, r, res as f32, c.tile);
             2
+        } else if bp.dist {
+            data = noise::distance(&data, r, c.tile);
+            1
         } else {
             noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
             ch
@@ -253,7 +281,9 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
 
     let aa = aa.max(1);
     let inv = 1.0 / (aa * aa) as f32;
-    let rows: Vec<Vec<[f32; 10]>> = (0..r)
+    let nx = c.extras.len();
+    type Px = ([f32; 10], Vec<[f32; 3]>);
+    let rows: Vec<Vec<Px>> = (0..r)
         .into_par_iter()
         .map(|y| {
             let mut slots = Slots::new(c.nslots);
@@ -267,24 +297,39 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
             ]
             .into_iter()
             .flatten()
+            .chain(c.extras.iter().map(|e| e.1))
             .collect();
             let mut text = f32::INFINITY;
             let mut out = Vec::with_capacity(r);
             for x in 0..r {
                 let mut acc = [0.0f32; 10];
+                let mut accx = vec![[0.0f32; 3]; nx];
                 for sy in 0..aa {
                     for sx in 0..aa {
-                        let uv = [
+                        let mut uv = [
                             (x as f32 + (sx as f32 + 0.5) / aa as f32) / res as f32,
                             (y as f32 + (sy as f32 + 0.5) / aa as f32) / res as f32,
                         ];
+                        // surface bake: the user uv and the mesh values of the triangle here,
+                        // anti-aliasing widths per user uv unit
+                        let mut rres = res;
+                        if let Some(s) = surf {
+                            match s.at(uv[0] * res as f32, uv[1] * res as f32) {
+                                None => continue,
+                                Some((u, m)) => {
+                                    uv = u;
+                                    slots.mesh = m;
+                                    rres = s.px_per_uv.round().max(1.0) as u32;
+                                }
+                            }
+                        }
                         run(
                             c,
                             c.stmts.len(),
                             &mut slots,
                             uv,
                             [x as u32, y as u32],
-                            res,
+                            rres,
                             &bufs,
                         );
                         // only text that reaches an output map counts for legibility
@@ -315,29 +360,47 @@ fn render_here(c: &Compiled, res: u32, aa: u32) -> Images {
                         for k in 0..10 {
                             acc[k] += vals[k];
                         }
+                        for (a, &e) in accx.iter_mut().zip(&c.extras) {
+                            let v = rgb((e.1, e.2));
+                            for k in 0..3 {
+                                a[k] += v[k];
+                            }
+                        }
                     }
                 }
-                for a in &mut acc {
+                for a in acc.iter_mut().chain(accx.iter_mut().flatten()) {
                     *a = if a.is_finite() { *a * inv } else { 0.0 };
                 }
-                out.push(acc);
+                out.push((acc, accx));
             }
             c.record_text(text);
             out
         })
         .collect();
-    let px: Vec<[f32; 10]> = rows.into_iter().flatten().collect();
+    let (px, pxx): (Vec<[f32; 10]>, Vec<Vec<[f32; 3]>>) = rows.into_iter().flatten().unzip();
+    let extras = c
+        .extras
+        .iter()
+        .enumerate()
+        .map(|(k, e)| {
+            let (lo, hi) = EXTRAS[e.0].range;
+            let plane = pxx.iter().map(|p| p[k].map(|v| v.clamp(lo, hi))).collect();
+            (e.0, plane)
+        })
+        .collect();
     Images {
+        extras,
         res,
         base: px.iter().map(|p| [p[0], p[1], p[2]]).collect(),
         alpha: c.alpha.map(|_| px.iter().map(|p| p[6]).collect()),
         emit: c.emit.map(|_| {
             px.iter()
                 .map(|p| {
+                    // above 1: brighter than the colour (glTF emissive strength)
                     [
-                        p[7].clamp(0.0, 1.0),
-                        p[8].clamp(0.0, 1.0),
-                        p[9].clamp(0.0, 1.0),
+                        p[7].clamp(0.0, MAX_EMIT),
+                        p[8].clamp(0.0, MAX_EMIT),
+                        p[9].clamp(0.0, MAX_EMIT),
                     ]
                 })
                 .collect()
@@ -359,6 +422,8 @@ pub struct Info {
     pub aa: u32,
     /// `(name, kind: "num"|"color"|"str", default as text)` of each `param`.
     pub params: Vec<(String, &'static str, String)>,
+    /// Likely mistakes that still compile, see [`Compiled::warnings`].
+    pub warnings: Vec<String>,
 }
 
 impl std::fmt::Display for Info {
@@ -373,6 +438,9 @@ impl std::fmt::Display for Info {
         )?;
         for (n, k, d) in &self.params {
             write!(f, "\n  param {n} ({k}) = {d}")?;
+        }
+        for w in &self.warnings {
+            write!(f, "\n  WARN {w}")?;
         }
         Ok(())
     }
@@ -397,6 +465,7 @@ pub fn check_with(src: &str, seed: u32, set: &[(String, Value)]) -> Result<Info,
             .iter()
             .map(|q| (q.name.clone(), q.def.kind(), q.def.text()))
             .collect(),
+        warnings: c.warnings,
     })
 }
 
@@ -425,6 +494,9 @@ pub fn write_textures(
                 bake::AUTO_SIZE_MAX.max(c.size),
             )
         };
+        if s == seeds[0] {
+            lines.extend(c.warnings.iter().map(|w| format!("WARN {w}")));
+        }
         let img = render(&c, res, c.aa);
         let px = c.text_px(res);
         let nrm = output::normals(&img);
@@ -668,9 +740,12 @@ mod tests {
                 .map(str::to_string)
                 .collect()
         };
-        let (a, b) = (words(SPEC), words(SPEC_MORE));
+        let (a, b, c) = (words(SPEC), words(SPEC_MORE), words(SPEC_MESH));
         for f in builtins() {
-            assert!(a.iter().chain(&b).any(|w| w == f), "SPEC lacks `{f}`");
+            assert!(
+                a.iter().chain(&b).chain(&c).any(|w| w == f),
+                "SPEC lacks `{f}`"
+            );
         }
     }
 

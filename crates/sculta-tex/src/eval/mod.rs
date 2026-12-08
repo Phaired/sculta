@@ -143,6 +143,8 @@ pub enum N {
     Slot(u16),
     Uv,
     Pos(f32),
+    /// Mesh input (see [`MESH`]): offset in the sample's mesh values, width.
+    Mesh(u8, u8),
     Un(F1, Box<N>, u8),
     Bi(F2, Box<N>, Box<N>, u8, u8, u8),
     Tri(F3, Box<[N; 3]>, [u8; 3], u8),
@@ -158,6 +160,8 @@ pub enum N {
     Warp(Box<Coord>, f32, u32, f32, u32),
     Stripes(Box<N>, f32, f32),
     Gauss(u32),
+    /// Ordered-dither threshold 0..1 (8×8 Bayer matrix), in blocks of this many pixels.
+    Bayer(u32),
     Blur(u16, u8),
     /// sel(i, a0..an): index, choices (node, width), result width.
     Sel(Box<N>, Vec<(N, u8)>, u8),
@@ -249,9 +253,13 @@ pub struct BlurPass {
     pub radius: f32,
     /// `grad`: the buffer keeps the image-space gradient of the float `node` (2 channels).
     pub grad: bool,
+    /// `dist`: the buffer keeps the signed distance (uv units) to the border of `node` > 0.5.
+    pub dist: bool,
 }
 
 pub struct Compiled {
+    /// Likely mistakes that still compile (`heigth = ...`, an output this format lacks).
+    pub warnings: Vec<String>,
     pub stmts: Vec<(u16, N)>,
     pub nslots: usize,
     pub blurs: Vec<BlurPass>,
@@ -262,12 +270,17 @@ pub struct Compiled {
     pub alpha: Option<u16>,
     /// `emit` output: emitted colour (rgb, or grey float), baked to an emissive texture.
     pub emit: Option<(u16, Ty)>,
+    /// Outputs of [`EXTRAS`] the source sets: (index in `EXTRAS`, slot, type).
+    pub extras: Vec<(usize, u16, Ty)>,
     pub size: u32,
     pub tile: bool,
     pub aa: u32,
     pub bump: f32,
+    pub look: crate::parse::Look,
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
+    /// The source reads a mesh input ([`MESH`]): the bake lays it out over the mesh surface.
+    pub uses_mesh: bool,
     pub uses_aspect: bool,
     /// The source takes the `color` of the script's `mat()`: it reads the built-in input
     /// `color` or declares `param color`.
@@ -290,11 +303,20 @@ pub struct Compiled {
 }
 
 impl Compiled {
+    /// Value of `slot` when the compiler folded it to a constant.
+    pub fn const_slot(&self, slot: u16) -> Option<V> {
+        let k = *self.slot_stmt.get(slot as usize)?;
+        match self.stmts.get(k as usize)?.1 {
+            N::Const(v) => Some(v),
+            _ => None,
+        }
+    }
+
     /// Everything a render depends on, as text: two programs with the same key draw the same
     /// images (inputs and parameters are folded into the tree), so one render serves both.
     pub fn render_key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
             self.stmts,
             self.blurs,
             self.nslots,
@@ -304,6 +326,7 @@ impl Compiled {
             self.height,
             self.alpha,
             self.emit,
+            self.extras,
             self.size,
             self.tile,
             self.aa,
@@ -336,6 +359,24 @@ impl Compiled {
 /// (colour, default white: the `color=` of the script's `mat()`, per instance with a list).
 pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 
+/// Mesh inputs, read per texel when the bake lays the texture out over the mesh surface:
+/// (name, offset in the sample's mesh values, width). `wpos` world position (script frame,
+/// metres), `n` surface normal, `fid` / `iid` random 0..1 per facet / per instance, `edge`
+/// distance (m) to the nearest sharp edge of the facet, `curv` that edge's bend (1 = 90°
+/// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours).
+pub const MESH: [(&str, u8, u8); 7] = [
+    ("wpos", 0, 3),
+    ("n", 3, 3),
+    ("fid", 6, 1),
+    ("iid", 7, 1),
+    ("edge", 8, 1),
+    ("curv", 9, 1),
+    ("fpos", 10, 3),
+];
+/// Mesh values per sample (see [`MESH`]).
+pub const MESH_W: usize = 13;
+
+#[derive(Clone)]
 struct Var {
     slot: u16,
     ty: Ty,
@@ -350,11 +391,20 @@ enum StrV {
     Pick(u16, Vec<String>),
 }
 
-/// Binding of a local name (def argument, reduction index).
+/// Binding of a local name (def argument or local, reduction index).
+#[derive(Clone)]
 enum Bound {
     V(Var),
     S(StrV),
+    /// Record returned by a block `def` (fields resolved at compile time).
+    R(Rec),
 }
+
+/// Fields of a record value, in order.
+type Rec = std::rc::Rc<Vec<(String, Bound)>>;
+
+/// What a binding replaced, restored by [`Cx::unbind`].
+type Saved = (Option<Var>, Option<StrV>, Option<Rec>);
 
 /// Total reduction iterations unrolled per program.
 const MAX_UNROLL: u32 = 4096;
@@ -366,6 +416,8 @@ const MAX_DEF_NESTING: usize = 32;
 const MAX_WORK: u32 = 200_000;
 /// Slots per program (statements, def arguments, hidden values).
 const MAX_SLOTS: u16 = 60_000;
+/// Whole-image passes per program (`blur`, `grad`): each one holds an image in memory.
+const MAX_PASSES: usize = 16;
 
 struct Cx {
     seed: u32,
@@ -377,6 +429,10 @@ struct Cx {
     vars: HashMap<String, Var>,
     /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
     strs: HashMap<String, StrV>,
+    /// Record variables (`w = flatsawn(p)`), read field by field (`w.ring`).
+    records: HashMap<String, Rec>,
+    /// Slots of the variables read by name (for the unread-output warnings).
+    read: std::collections::HashSet<u16>,
     nslots: u16,
     blurs: Vec<BlurPass>,
     /// Compiled statements (including the hidden slots of def arguments).
@@ -384,6 +440,9 @@ struct Cx {
     defs: HashMap<String, Def>,
     /// Defs being expanded (recursion detection).
     stack: Vec<String>,
+    /// Per def being expanded: its parameters and locals with what each one hides. A def
+    /// sees the names of the program, never those of the def calling it.
+    frames: Vec<Vec<(String, Saved)>>,
     unrolled: u32,
     /// Current nesting of [`Cx::expr`] (def bodies expanded in place included).
     depth: usize,
@@ -395,6 +454,8 @@ struct Cx {
     env: [f32; 2],
     color: [f32; 3],
     used: [bool; 3],
+    /// A mesh input is read.
+    mesh: bool,
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -446,12 +507,17 @@ pub const SHAPES: &[&str] = &[
     "stroke", "bevel", "glow", "textd", "sign", "grad",
 ];
 
-/// Every built-in function name: [`FUNCS`], [`SHAPES`] and the patterns of the registry
+/// Functions added after scripts could name things so: not reserved, a `def` of the same
+/// name replaces the built-in and variables may use the names (like [`SHAPES`]).
+pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither"];
+
+/// Every built-in function name: [`FUNCS`], [`SHAPES`], [`LATE`] and the patterns of the registry
 /// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.
 pub fn builtins() -> impl Iterator<Item = &'static str> {
     FUNCS
         .iter()
         .chain(SHAPES)
+        .chain(LATE)
         .copied()
         .chain(BRICKS.iter().map(|b| b.name))
 }
@@ -584,6 +650,152 @@ fn suggest<'a>(w: &str, cands: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
+/// Material output beyond the core maps: a glTF extension property, written as a factor when
+/// constant over the texture, else as a map.
+pub struct Extra {
+    pub name: &'static str,
+    /// rgb (a grey float is accepted), else a float.
+    pub color: bool,
+    /// Value when unset (sRGB for colours), and the range it is clamped to.
+    pub default: f32,
+    pub range: (f32, f32),
+}
+
+/// Extension outputs, in a fixed order (bake and preview index this table):
+/// `coat`/`coat_rough` (KHR_materials_clearcoat), `specular` (KHR_materials_specular, 1 = the
+/// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
+/// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
+/// direction in degrees CCW from the image x axis).
+pub const EXTRAS: [Extra; 9] = [
+    Extra {
+        name: "coat",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "coat_rough",
+        color: false,
+        default: 0.03,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "specular",
+        color: false,
+        default: 1.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "ior",
+        color: false,
+        default: 1.5,
+        range: (1.0, 3.0),
+    },
+    Extra {
+        name: "sheen",
+        color: true,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "sheen_rough",
+        color: false,
+        default: 0.5,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "aniso",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "aniso_rot",
+        color: false,
+        default: 0.0,
+        range: (-360.0, 360.0),
+    },
+    Extra {
+        name: "transmission",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+];
+
+/// Index of the extension output `name` in [`EXTRAS`].
+pub fn extra(name: &str) -> usize {
+    EXTRAS
+        .iter()
+        .position(|x| x.name == name)
+        .expect("extension output")
+}
+
+/// The outputs a `.ftex` can set.
+pub const OUTPUTS: [&str; 15] = [
+    "base",
+    "rough",
+    "metal",
+    "height",
+    "alpha",
+    "emit",
+    "coat",
+    "coat_rough",
+    "specular",
+    "ior",
+    "sheen",
+    "sheen_rough",
+    "aniso",
+    "aniso_rot",
+    "transmission",
+];
+
+/// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
+const NOT_OUTPUTS: [&str; 16] = [
+    "albedo",
+    "color_out",
+    "diffuse",
+    "roughness",
+    "metallic",
+    "metalness",
+    "normal",
+    "bump",
+    "displacement",
+    "opacity",
+    "emission",
+    "emissive",
+    "ao",
+    "occlusion",
+    "glossiness",
+    "clearcoat",
+];
+
+/// One warning per variable that no output reads and whose name looks like an output.
+fn unread_outputs(cx: &Cx) -> Vec<String> {
+    let mut names: Vec<(&String, &Var)> = cx.vars.iter().collect();
+    names.sort_by_key(|(_, v)| v.slot);
+    names
+        .into_iter()
+        .filter(|(n, v)| !cx.read.contains(&v.slot) && !OUTPUTS.contains(&n.as_str()))
+        .filter_map(|(n, _)| {
+            // a typo of an output: 1 edit, 2 for longer names (`heigth`)
+            let near = OUTPUTS
+                .into_iter()
+                .find(|o| lev(n, o) <= if n.len() >= 5 { 2 } else { 1 });
+            if let Some(o) = near {
+                Some(format!("'{n}' is never read (did you mean '{o}'?)"))
+            } else if NOT_OUTPUTS.contains(&n.as_str()) {
+                Some(format!(
+                    "'{n}' is never read: not an output (outputs: {})",
+                    OUTPUTS.join(", ")
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn konst(n: &N) -> Option<V> {
     if let N::Const(v) = n {
         Some(*v)
@@ -654,11 +866,14 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         line: 0,
         vars: HashMap::new(),
         strs: HashMap::new(),
+        records: HashMap::new(),
+        read: Default::default(),
         nslots: 0,
         blurs: vec![],
         out: vec![],
         defs: HashMap::new(),
         stack: vec![],
+        frames: vec![],
         unrolled: 0,
         depth: 0,
         work: 0,
@@ -666,12 +881,22 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         env,
         color,
         used: [false; 3],
+        mesh: false,
     };
     for d in &p.defs {
         if reserved(&d.name) {
             return err(
                 d.line,
                 format!("'{}' is reserved, pick another name", d.name),
+            );
+        }
+        if let Some(q) = d.params.iter().find(|q| reserved(&q.0)) {
+            return err(
+                d.line,
+                format!(
+                    "def {}: parameter '{}' is reserved, pick another name",
+                    d.name, q.0
+                ),
             );
         }
     }
@@ -707,6 +932,16 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         }
         let slot = cx.nslots;
         cx.nslots += 1;
+        if cx.is_rec(e) {
+            // a record needs no slot of its own: its fields have theirs
+            let r = cx.record(e)?;
+            cx.vars.remove(&s.name);
+            cx.strs.remove(&s.name);
+            cx.records.insert(s.name.clone(), r);
+            cx.out.push((slot, N::Const(Z)));
+            continue;
+        }
+        cx.records.remove(&s.name);
         if let Some(t) = cx.str_val(e)? {
             // a string needs no real slot
             cx.vars.remove(&s.name);
@@ -763,16 +998,43 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         get("height", true)?,
         get("alpha", true)?,
     );
+    let mut extras = vec![];
+    for (i, x) in EXTRAS.iter().enumerate() {
+        let Some(v) = cx.vars.get(x.name) else {
+            continue;
+        };
+        let ok = if x.color {
+            matches!(v.ty, Ty::F | Ty::V3)
+        } else {
+            v.ty == Ty::F
+        };
+        if !ok {
+            return err(
+                0,
+                format!(
+                    "output '{}' must be {}, it is a {}",
+                    x.name,
+                    if x.color { "rgb or float" } else { "a float" },
+                    v.ty.name()
+                ),
+            );
+        }
+        extras.push((i, v.slot, v.ty));
+    }
     let roots: Vec<u16> = [Some(base.0), rough, metal, height, alpha, emit.map(|e| e.0)]
         .into_iter()
         .flatten()
+        .chain(extras.iter().map(|e| e.1))
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
+    let warnings = unread_outputs(&cx);
     let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
     for (k, (s, _)) in cx.out.iter().enumerate() {
         slot_stmt[*s as usize] = k as u32;
     }
     Ok(Compiled {
+        warnings,
+        extras,
         rough,
         metal,
         height,
@@ -788,7 +1050,9 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         tile: p.tile,
         aa: p.aa,
         bump: p.bump,
+        look: p.look,
         uses_face: cx.used[0],
+        uses_mesh: cx.mesh,
         uses_aspect: cx.used[1],
         uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
         has_text: cx.has_text,
@@ -804,10 +1068,12 @@ fn pure_const(n: &N) -> bool {
         N::Slot(_)
         | N::Uv
         | N::Pos(_)
+        | N::Mesh(..)
         | N::Noise(..)
         | N::Brick(..)
         | N::Warp(..)
         | N::Gauss(_)
+        | N::Bayer(_)
         | N::Text(_)
         | N::Blur(..) => false,
         N::Sel(i, o, _) => pure_const(i) && o.iter().all(|x| pure_const(&x.0)),

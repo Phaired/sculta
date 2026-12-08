@@ -13,6 +13,9 @@
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod merge;
+pub use merge::MergeReport;
+
 /// Primitive geometry: (positions, normals if present, indices).
 pub type PrimGeom = (Vec<[f32; 3]>, Option<Vec<[f32; 3]>>, Vec<u32>);
 
@@ -20,6 +23,8 @@ pub const REPEAT: u32 = 10497;
 pub const CLAMP_TO_EDGE: u32 = 33071;
 
 const LINEAR: u32 = 9729;
+const NEAREST: u32 = 9728;
+const NEAREST_MIPMAP_LINEAR: u32 = 9986;
 const LINEAR_MIPMAP_LINEAR: u32 = 9987;
 const ARRAY_BUFFER: u32 = 34962;
 const ELEMENT_ARRAY_BUFFER: u32 = 34963;
@@ -655,6 +660,13 @@ impl Glb {
                         .is_some_and(|b| *b == data)
             })
         }) {
+            // shared by several materials: named after all of them (`oak+walnut_orm`)
+            let old = self.json["images"][i]["name"].as_str().unwrap_or("");
+            if let (Some((a, k)), Some((b, _))) = (old.rsplit_once('_'), name.rsplit_once('_')) {
+                if !a.split('+').any(|x| x == b) {
+                    self.json["images"][i]["name"] = json!(format!("{a}+{b}_{k}"));
+                }
+            }
             return i;
         }
         let views = arr_mut(&mut self.json, "bufferViews");
@@ -673,7 +685,18 @@ impl Glb {
     /// Adds a sampler (same wrap S/T, mag LINEAR, min LINEAR_MIPMAP_LINEAR) -> index.
     /// Reuses an identical existing sampler.
     pub fn add_sampler(&mut self, wrap: u32) -> usize {
-        let s = json!({"magFilter": LINEAR, "minFilter": LINEAR_MIPMAP_LINEAR, "wrapS": wrap, "wrapT": wrap});
+        self.add_sampler_filtered(wrap, false)
+    }
+
+    /// [`Self::add_sampler`], with mag NEAREST and min NEAREST_MIPMAP_LINEAR when `nearest`
+    /// (crisp texels up close: pixel art, flat low-poly colours).
+    pub fn add_sampler_filtered(&mut self, wrap: u32, nearest: bool) -> usize {
+        let (mag, min) = if nearest {
+            (NEAREST, NEAREST_MIPMAP_LINEAR)
+        } else {
+            (LINEAR, LINEAR_MIPMAP_LINEAR)
+        };
+        let s = json!({"magFilter": mag, "minFilter": min, "wrapS": wrap, "wrapT": wrap});
         let samplers = arr_mut(&mut self.json, "samplers");
         if let Some(i) = samplers.iter().position(|x| *x == s) {
             return i;
@@ -693,7 +716,7 @@ impl Glb {
     }
 
     /// Wires the textures into the material: baseColorTexture, metallicRoughnessTexture
-    /// (ORM: G=rough, B=metal), occlusionTexture (same ORM, R), normalTexture (index, texCoord);
+    /// (ORM: G=rough, B=metal; no occlusionTexture, AO is 1), normalTexture (index, texCoord);
     /// sets baseColorFactor to [1,1,1,a] (keeps alpha), metallicFactor=1, roughnessFactor=1.
     ///
     /// Only the factors covered by an actually provided texture are reset to 1.
@@ -724,7 +747,6 @@ impl Glb {
             pbr["metallicRoughnessTexture"] = json!({"index": o});
             pbr["metallicFactor"] = json!(1.0);
             pbr["roughnessFactor"] = json!(1.0);
-            m.insert("occlusionTexture".into(), json!({"index": o}));
         }
         if let Some((n, tc)) = normal {
             let info = if tc == 0 {
@@ -736,7 +758,28 @@ impl Glb {
         }
     }
 
-    /// Sets `alphaMode: "BLEND"` on material `mat` (its base colour texture carries alpha).
+    /// Sets the roughness and metalness factors of material `mat` (no ORM map: both constant).
+    pub fn set_pbr_factors(&mut self, mat: usize, rough: f32, metal: f32) {
+        if let Some(m) = self.json.get_mut("materials").and_then(|m| m.get_mut(mat)) {
+            let pbr = &mut m["pbrMetallicRoughness"];
+            pbr["roughnessFactor"] = json!(rough.clamp(0.0, 1.0));
+            pbr["metallicFactor"] = json!(metal.clamp(0.0, 1.0));
+        }
+    }
+
+    /// Sets the emissive strength of material `mat` (KHR_materials_emissive_strength, used, never
+    /// required), multiplying the one the script set.
+    pub fn scale_emissive_strength(&mut self, mat: usize, k: f32) {
+        let Some(m) = self.json.get_mut("materials").and_then(|m| m.get_mut(mat)) else {
+            return;
+        };
+        let ext = "KHR_materials_emissive_strength";
+        let s = m["extensions"][ext]["emissiveStrength"]
+            .as_f64()
+            .unwrap_or(1.0) as f32;
+        self.set_material_extension(mat, ext, json!({ "emissiveStrength": s * k }));
+    }
+
     /// Sets the emissive texture of material `mat`; its `emissiveFactor` (from
     /// `mat(emissive=)`) becomes the multiplier, `[1, 1, 1]` when unset or black.
     pub fn set_emissive_texture(&mut self, mat: usize, tex: usize) {
@@ -757,6 +800,51 @@ impl Glb {
         }
     }
 
+    /// Sets `materials[mat].extensions[ext] = value` and lists `ext` in `extensionsUsed`.
+    pub fn set_material_extension(&mut self, mat: usize, ext: &str, value: Value) {
+        if let Some(m) = self
+            .json
+            .get_mut("materials")
+            .and_then(|m| m.get_mut(mat))
+            .and_then(Value::as_object_mut)
+        {
+            let e = m.entry("extensions").or_insert_with(|| json!({}));
+            if !e.is_object() {
+                *e = json!({});
+            }
+            e[ext] = value;
+        }
+        let used = arr_mut(&mut self.json, "extensionsUsed");
+        if !used.iter().any(|x| x.as_str() == Some(ext)) {
+            used.push(json!(ext));
+        }
+    }
+
+    /// Repeats the normal map of material `mat` `k` times per UV unit
+    /// (`KHR_texture_transform`, listed in `extensionsUsed` only: a viewer without it reads the
+    /// map at the colour's scale).
+    pub fn set_normal_scale(&mut self, mat: usize, k: f32) {
+        let Some(n) = self
+            .json
+            .get_mut("materials")
+            .and_then(|m| m.get_mut(mat))
+            .and_then(|m| m.get_mut("normalTexture"))
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        let ext = "KHR_texture_transform";
+        n.insert(
+            "extensions".into(),
+            json!({ ext: { "scale": [k, k], "texCoord": 0 } }),
+        );
+        let used = arr_mut(&mut self.json, "extensionsUsed");
+        if !used.iter().any(|x| x.as_str() == Some(ext)) {
+            used.push(json!(ext));
+        }
+    }
+
+    /// Sets `alphaMode: "BLEND"` on material `mat` (its base colour texture carries alpha).
     pub fn set_alpha_blend(&mut self, mat: usize) {
         if let Some(m) = self
             .json
@@ -1935,6 +2023,12 @@ mod tests {
         assert_ne!(g.add_sampler(CLAMP_TO_EDGE), s);
         let img = g.add_image(tiny_png(), "image/png", "base");
         let img2 = g.add_image(tiny_png(), "image/png", "orm");
+        // one image for identical bytes, named after every material sharing it
+        let mut h = Glb::from_bytes(&g.to_bytes().unwrap()).unwrap();
+        let a = h.add_image(vec![1, 2, 3], "image/png", "oak_orm");
+        assert_eq!(h.add_image(vec![1, 2, 3], "image/png", "walnut_orm"), a);
+        assert_eq!(h.add_image(vec![1, 2, 3], "image/png", "oak_orm"), a);
+        assert_eq!(h.json["images"][a]["name"], "oak+walnut_orm");
         let base = g.add_texture(img, s, "base");
         let orm = g.add_texture(img2, s, "orm");
         g.json["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"][3] = json!(0.5);
@@ -1971,10 +2065,8 @@ mod tests {
         assert_eq!(g2.blobs.values().next().unwrap(), &tiny_png());
         let m = &g2.json["materials"][0];
         assert_eq!(m["pbrMetallicRoughness"]["metallicFactor"], json!(1.0));
-        assert_eq!(
-            m["occlusionTexture"]["index"],
-            m["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
-        );
+        // AO is always 1: no occlusionTexture
+        assert!(m.get("occlusionTexture").is_none());
         assert!(m["normalTexture"]["index"].is_u64());
         let prim = &g2.json["meshes"][0]["primitives"][0];
         let acc = |k: &str| &g2.json["accessors"][prim["attributes"][k].as_u64().unwrap() as usize];
@@ -2055,10 +2147,8 @@ mod tests {
         assert_eq!(g3.to_bytes().unwrap(), good);
         assert_eq!(g3.json["materials"][1]["alphaMode"], "BLEND");
         let m = &g3.json["materials"][0];
-        assert_eq!(
-            m["occlusionTexture"]["index"],
-            m["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"]
-        );
+        // AO is always 1: no occlusionTexture
+        assert!(m.get("occlusionTexture").is_none());
         let prim = &g3.json["meshes"][0]["primitives"][0];
         let acc = |k: &str| &g3.json["accessors"][prim["attributes"][k].as_u64().unwrap() as usize];
         assert_eq!(acc("TEXCOORD_0")["type"], "VEC2");

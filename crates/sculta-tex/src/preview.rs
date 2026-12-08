@@ -316,10 +316,35 @@ struct Mat {
     base_tex: Option<TexUse>,
     orm_tex: Option<TexUse>,
     normal_tex: Option<TexUse>,
+    /// `KHR_texture_transform` scale of the normal map (a detail repeating on TEXCOORD_0).
+    normal_uv: f32,
+    /// `KHR_materials_emissive_strength`.
+    emit_k: f32,
+    /// `KHR_materials_unlit`.
+    unlit: bool,
     occlusion: bool,
     normal_scale: f32,
     blend: bool,
     transmission: f32,
+    ext: MatExt,
+}
+
+/// glTF material extensions the preview shades: clearcoat, specular/ior, sheen.
+#[derive(Default)]
+struct MatExt {
+    coat: f32,
+    coat_rough: f32,
+    /// Clearcoat (R) and its roughness (G) maps.
+    coat_tex: Option<TexUse>,
+    coat_rough_tex: Option<TexUse>,
+    /// Reflectance of the dielectric at normal incidence: ((ior-1)/(ior+1))² × specular.
+    f0: f32,
+    spec_tex: Option<TexUse>,
+    /// Linear sheen colour and roughness, and their map (RGB colour, A roughness).
+    sheen: V3,
+    sheen_rough: f32,
+    sheen_tex: Option<TexUse>,
+    sheen_rough_tex: Option<TexUse>,
 }
 
 #[derive(Clone, Copy)]
@@ -525,12 +550,43 @@ impl Scene {
                         == orm_tex.map(|t| t.0),
                 orm_tex,
                 normal_tex: tex(&m["normalTexture"], false),
+                normal_uv: fnum(
+                    &m["normalTexture"]["extensions"]["KHR_texture_transform"]["scale"][0],
+                    1.0,
+                ),
+                emit_k: fnum(
+                    &m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"],
+                    1.0,
+                ),
+                unlit: m["extensions"].get("KHR_materials_unlit").is_some(),
                 normal_scale: fnum(&m["normalTexture"]["scale"], 1.0),
                 blend: m["alphaMode"].as_str() == Some("BLEND"),
                 transmission: fnum(
                     &m["extensions"]["KHR_materials_transmission"]["transmissionFactor"],
                     0.0,
                 ),
+                ext: {
+                    let x = &m["extensions"];
+                    let (cc, sp, sh) = (
+                        &x["KHR_materials_clearcoat"],
+                        &x["KHR_materials_specular"],
+                        &x["KHR_materials_sheen"],
+                    );
+                    let ior = fnum(&x["KHR_materials_ior"]["ior"], 1.5).max(1.0);
+                    let sc = &sh["sheenColorFactor"];
+                    MatExt {
+                        coat: fnum(&cc["clearcoatFactor"], 0.0),
+                        coat_rough: fnum(&cc["clearcoatRoughnessFactor"], 0.0),
+                        coat_tex: tex(&cc["clearcoatTexture"], false),
+                        coat_rough_tex: tex(&cc["clearcoatRoughnessTexture"], false),
+                        f0: ((ior - 1.0) / (ior + 1.0)).powi(2) * fnum(&sp["specularFactor"], 1.0),
+                        spec_tex: tex(&sp["specularTexture"], false),
+                        sheen: [f(sc, 0, 0.0), f(sc, 1, 0.0), f(sc, 2, 0.0)],
+                        sheen_rough: fnum(&sh["sheenRoughnessFactor"], 0.0),
+                        sheen_tex: tex(&sh["sheenColorTexture"], true),
+                        sheen_rough_tex: tex(&sh["sheenRoughnessTexture"], false),
+                    }
+                },
             });
         }
         let default_mat = mats.len() as u32;
@@ -544,10 +600,17 @@ impl Scene {
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
+            normal_uv: 1.0,
+            emit_k: 1.0,
+            unlit: false,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
             transmission: 0.0,
+            ext: MatExt {
+                f0: 0.04,
+                ..MatExt::default()
+            },
         });
         let floor_mat = mats.len() as u32;
         mats.push(Mat {
@@ -560,10 +623,17 @@ impl Scene {
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
+            normal_uv: 1.0,
+            emit_k: 1.0,
+            unlit: false,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
             transmission: 0.0,
+            ext: MatExt {
+                f0: 0.04,
+                ..MatExt::default()
+            },
         });
 
         // --- textures (decoded in parallel)
@@ -995,15 +1065,16 @@ impl Scene {
         let q = weights(px, py);
         let (qx, qy) = (weights(px + 1.0, py), weights(px, py + 1.0));
         // texture sample on UV set k, with its screen derivatives for the LOD
-        let sample = |(i, k): TexUse| {
-            let uv = uv_at(q, k);
-            let (ux, uy) = (uv_at(qx, k), uv_at(qy, k));
+        let sample_k = |(i, k): TexUse, s: f32| {
+            let uv = uv_at(q, k).map(|u| u * s);
+            let (ux, uy) = (uv_at(qx, k).map(|u| u * s), uv_at(qy, k).map(|u| u * s));
             self.texs[i].sample(
                 uv,
                 [ux[0] - uv[0], ux[1] - uv[1]],
                 [uy[0] - uv[0], uy[1] - uv[1]],
             )
         };
+        let sample = |tu: TexUse| sample_k(tu, 1.0);
         let pos = i3(q, &|v| v.p);
         let mut ng = norm(i3(q, &|v| v.n));
         let vdir = norm(sub(cam.eye, pos));
@@ -1034,7 +1105,7 @@ impl Scene {
         let mut n = ng;
         let mut var = (0.5 * curv).min(0.18);
         if let (Some(tu), true) = (m.normal_tex, t.has_t) {
-            let c = sample(tu);
+            let c = sample_k(tu, m.normal_uv);
             let raw = [c[0] * 2.0 - 1.0, c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0];
             // Toksvig: a shortened averaged (mip) normal = unresolved relief -> rougher
             // (tolerance: a flat normal stored in 8 bits is only ~0.992 long)
@@ -1055,10 +1126,32 @@ impl Scene {
         let a2 = (rough.powi(4) + var).min(1.0);
         let rough = a2.sqrt().sqrt(); // widened "perceptual" roughness
         let nv = dot(n, vdir).clamp(1e-3, 1.0);
-        let f0 = mix([0.04; 3], base, metal);
+        let x = &m.ext;
+        let mut f0d = x.f0;
+        if let Some(tu) = x.spec_tex {
+            f0d *= sample(tu)[3];
+        }
+        let f0 = mix([f0d.min(1.0); 3], base, metal);
         let diff = mul(base, 1.0 - metal);
+        let mut sheen = x.sheen;
+        let mut sheen_rough = x.sheen_rough;
+        if let Some(tu) = x.sheen_tex {
+            let c = sample(tu);
+            sheen = vmul(sheen, [c[0], c[1], c[2]]);
+        }
+        if let Some(tu) = x.sheen_rough_tex {
+            sheen_rough *= sample(tu)[3];
+        }
+        let mut coat = x.coat;
+        let mut coat_rough = x.coat_rough;
+        if let Some(tu) = x.coat_tex {
+            coat *= sample(tu)[0];
+        }
+        if let Some(tu) = x.coat_rough_tex {
+            coat_rough *= sample(tu)[1];
+        }
 
-        let mut col = m.emissive;
+        let mut col = mul(m.emissive, m.emit_k);
         if let Some(tu) = m.emissive_tex {
             let c = sample(tu);
             col = vmul(col, [c[0], c[1], c[2]]);
@@ -1100,7 +1193,37 @@ impl Scene {
         );
         let dif = mul(vmul(diff, ctx.env.irr(n)), ao_t);
         col = add(col, add(dif, spec));
+        // sheen (cloth): a soft rim, stronger at grazing angles and for smooth fibres
+        if sheen.iter().any(|&c| c > 0.0) {
+            let rim = (1.0 - nv).powf(1.0 + 3.0 * (1.0 - sheen_rough)) * (0.6 + 0.4 * sheen_rough);
+            let lit = add(ctx.env.irr(n), mul(KEY_COL, nl.max(0.0) * 0.5));
+            col = add(col, mul(vmul(sheen, lit), rim * ao_t));
+        }
+        // clearcoat: a smooth dielectric layer (F0 0.04) over everything, on the geometric normal
+        if coat > 0.0 {
+            let cn = ng;
+            let cnv = dot(cn, vdir).clamp(1e-3, 1.0);
+            let fc = coat * (0.04 + 0.96 * (1.0 - cnv).powi(5));
+            let cr = coat_rough.clamp(0.03, 1.0);
+            let ca2 = cr.powi(4);
+            let rc = sub(mul(cn, 2.0 * cnv), vdir);
+            let mut layer = mul(ctx.env.spec(rc, cr), fc * so);
+            let cnl = dot(cn, l);
+            if cnl > 0.0 {
+                let vis = ctx.shadow.map_or(1.0, |s| s.lit(pos, ng, noise));
+                let hv = norm(add(l, vdir));
+                let nh = dot(cn, hv).max(0.0);
+                let d = ca2 / (std::f32::consts::PI * ((nh * nh) * (ca2 - 1.0) + 1.0).powi(2));
+                let s = (d * 0.25 / cnv.max(0.2)).min(40.0) * KEY_SPEC * coat * 0.04;
+                layer = add(layer, mul(KEY_COL, s * cnl * vis));
+            }
+            col = add(mul(col, 1.0 - fc), layer);
+        }
 
+        // KHR_materials_unlit: the base colour as is (glTF: no lighting)
+        if m.unlit {
+            col = base;
+        }
         if m.blend {
             let a = (alpha * (1.0 - 0.5 * m.transmission)).clamp(0.0, 1.0);
             // diffuse attenuated by alpha, specular kept (glass reflections)

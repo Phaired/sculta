@@ -1304,7 +1304,16 @@ impl<'a> Parser<'a> {
                 if is_bool {
                     self.bool_read_depth += 1;
                 }
-                let args_res = self.parse_call_args();
+                // `| flat` with nothing after it reads as `| flat()`: any op, its own checks
+                // then report a missing argument; anything else needs the parentheses
+                let args_res = match self.peek() {
+                    Tok::LParen => self.parse_call_args(),
+                    Tok::Pipe | Tok::Newline | Tok::Eof | Tok::RParen => Ok((Vec::new(), HashMap::new())),
+                    other => Err(format!(
+                        "line {line}: '{op_name}' takes its arguments in parentheses: `| {op_name}(...)`, got {}",
+                        other.describe()
+                    )),
+                };
                 if is_bool {
                     self.bool_read_depth = self.bool_read_depth.saturating_sub(1);
                     used_bool_op = true;

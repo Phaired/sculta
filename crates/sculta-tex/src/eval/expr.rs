@@ -2,7 +2,8 @@
 use super::{
     brick, builtins, err, ev, keep_sc, konst, lin_sc, named_color, noise, pure_const, row, sc1,
     sc_row, suggest, tile_fit, v3, BlurPass, Cell, Coord, Ctx, Cx, Error, Expr, Lin, Op, Ty,
-    BRICKS, F1, F2, F3, INPUTS, LZ, MAX_DEPTH, MAX_WORK, N, NK, R, SHAPES, V, Z,
+    BRICKS, F1, F2, F3, INPUTS, LATE, LZ, MAX_DEPTH, MAX_PASSES, MAX_WORK, MESH, MESH_W, N, NK, R,
+    SHAPES, V, Z,
 };
 
 impl Cx {
@@ -38,6 +39,7 @@ impl Cx {
                 blurs: &[],
                 res: 1,
                 tile: false,
+                mesh: &[0.0; MESH_W],
                 ink: &Cell::new(f32::INFINITY),
                 taint: &[],
                 lazy: None,
@@ -85,14 +87,41 @@ impl Cx {
                     Ty::V2,
                     [[self.scale, 0.0], [0.0, self.scale], [0.0; 2]],
                 )),
-                _ => match self.vars.get(n) {
-                    Some(v) => match v.k {
-                        Some(k) => Ok((N::Const(k), v.ty, LZ)),
-                        None => Ok((N::Slot(v.slot), v.ty, v.lin)),
-                    },
+                _ => match self.vars.get(n).cloned() {
+                    Some(v) => {
+                        self.read.insert(v.slot);
+                        match v.k {
+                            Some(k) => Ok((N::Const(k), v.ty, LZ)),
+                            None => Ok((N::Slot(v.slot), v.ty, v.lin)),
+                        }
+                    }
+                    None if self.records.contains_key(n) => {
+                        let list: Vec<&str> =
+                            self.records[n].iter().map(|x| x.0.as_str()).collect();
+                        self.e(format!(
+                            "'{n}' is a record: read a field (fields: {})",
+                            list.join(", ")
+                        ))
+                    }
                     None if self.strs.contains_key(n) => self.e(format!(
                         "'{n}' is a string: it is only valid in text({n}, ...)"
                     )),
+                    None if MESH.iter().any(|m| m.0 == n) => {
+                        let &(_, off, w) = MESH.iter().find(|m| m.0 == n).unwrap();
+                        if self.tile {
+                            return self.e(format!(
+                                "'{n}' is a mesh input: a `tile` texture cannot read it (remove `tile`)"
+                            ));
+                        }
+                        if !self.blurs.is_empty() {
+                            return self.e(format!(
+                                "'{n}' is a mesh input: it cannot be combined with blur() or grad()"
+                            ));
+                        }
+                        self.mesh = true;
+                        let ty = if w == 3 { Ty::V3 } else { Ty::F };
+                        Ok((N::Mesh(off, w), ty, LZ))
+                    }
                     None if n == "color" => {
                         self.used[2] = true;
                         let c = self.color;
@@ -150,6 +179,10 @@ impl Cx {
                 let rb = self.num(b, "operator")?;
                 self.bin(f, ra, rb)
             }
+            Expr::Rec(_) => {
+                self.e("a record {...} is not a value: read one of its fields (`{a=1}.a`)")
+            }
+            Expr::Field(a, f) if self.is_rec(a) => self.rec_field(a, f),
             Expr::Field(a, f) => {
                 let (n, t, l) = self.expr(a)?;
                 let fields = match t {
@@ -428,6 +461,11 @@ impl Cx {
             }
             Ok(())
         };
+        if LATE.contains(&name) {
+            if let Some(d) = self.defs.get(name).cloned() {
+                return self.call_def(&d, pos, named);
+            }
+        }
         if SHAPES.contains(&name) {
             if let Some(d) = self.defs.get(name).cloned() {
                 return self.call_def(&d, pos, named);
@@ -681,8 +719,21 @@ impl Cx {
                     vec![1.0, 0.5, 2.0, p[0]]
                 };
                 let (p, t, l) = self.expr(&pos[0])?;
-                // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
-                let c = self.coord(p, t, &l, name, Some(2))?;
+                // a vec3 coordinate: solid 3D noise (mesh positions), which does not repeat
+                let c = if t == Ty::V3 {
+                    if self.tile {
+                        return self.e(format!("{name}: a vec3 coordinate (3D noise) does not repeat: drop `tile` or pass a vec2"));
+                    }
+                    Coord {
+                        p,
+                        pw: 3,
+                        sc: [1.0; 2],
+                        per: [0; 2],
+                    }
+                } else {
+                    // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
+                    self.coord(p, t, &l, name, Some(2))?
+                };
                 let s = self.next_seed(pr[3] as u32);
                 Ok((
                     N::Noise(
@@ -744,6 +795,14 @@ impl Cx {
                 let pr = self.params(name, pos, 1, named, &[("r", 0.01)])?;
                 let (a, t, _) = self.num(&pos[0], name)?;
                 let w = t.w();
+                if self.mesh {
+                    return self.e("blur() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
                 let k = self.blurs.len() as u16;
                 self.blurs.push(BlurPass {
                     stmt: self.out.len(),
@@ -756,6 +815,7 @@ impl Cx {
                         pr[0].clamp(0.0, 1.0)
                     },
                     grad: false,
+                    dist: false,
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -789,6 +849,71 @@ impl Cx {
                     _ => LZ,
                 };
                 self.fold(N::Sel(Box::new(i), opts, w), Ty::from_w(w), nl)
+            }
+            "dist" => {
+                simple(self)?;
+                self.argc(name, pos, 1, 1)?;
+                let (a, t, _) = self.num(&pos[0], name)?;
+                if t != Ty::F {
+                    return self.e(format!("dist expects a float mask, got {}", t.name()));
+                }
+                if self.mesh {
+                    return self.e("dist() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad/dist passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
+                let k = self.blurs.len() as u16;
+                self.blurs.push(BlurPass {
+                    stmt: self.out.len(),
+                    node: a,
+                    w: 1,
+                    radius: 0.0,
+                    grad: false,
+                    dist: true,
+                });
+                // a distance in uv units: fill()/stroke() anti-alias it like a shape
+                Ok((N::Blur(k, 1), Ty::F, lin_sc([1.0, 0.0])))
+            }
+            "dither" => {
+                self.argc(name, pos, 1, 3)?;
+                let pr = self.params(name, pos, 1, named, &[("levels", 2.0), ("cell", 1.0)])?;
+                let l = pr[0].round().clamp(2.0, 256.0) - 1.0;
+                let cell = pr[1].round().clamp(1.0, 64.0) as u32;
+                // floor(clamp(t)*(levels - 1) + threshold) / (levels - 1); t is read once
+                let ct = Expr::Call("clamp".into(), vec![pos[0].clone()], vec![]);
+                let c = self.num(&ct, name)?;
+                let k = |v: f32| {
+                    let mut c = Z;
+                    c[0] = v;
+                    (N::Const(c), Ty::F, LZ)
+                };
+                let s = self.bin(F2::Mul, c, k(l))?;
+                let s = self.bin(F2::Add, s, (N::Bayer(cell), Ty::F, LZ))?;
+                let w = s.1.w();
+                let f = self.fold(N::Un(F1::Floor, Box::new(s.0), w), s.1, LZ)?;
+                self.bin(F2::Div, f, k(l))
+            }
+            "outline" => {
+                self.argc(name, pos, 1, 2)?;
+                let w = match (pos.get(1), named) {
+                    (Some(w), []) => w.clone(),
+                    (None, [(n, w)]) if n == "w" => w.clone(),
+                    (None, []) => Expr::Num(0.004),
+                    _ => return self.e("outline(mask, w=0.004) expects a mask and a width"),
+                };
+                let d = Expr::Call("dist".into(), vec![pos[0].clone()], vec![]);
+                self.expr(&Expr::Call("stroke".into(), vec![d, w], vec![]))
+            }
+            "ramp" => {
+                simple(self)?;
+                if pos.len() < 3 {
+                    return self
+                        .e("ramp(t, c0, c1, ...) expects a position and at least two stops");
+                }
+                self.call_def(&ramp_def(pos.len() - 1, self.line), pos, &[])
             }
             "text" => self.text(pos, named, false),
             "rand" => {
@@ -826,5 +951,38 @@ impl Cx {
                 self.e(format!("unknown function '{name}'{hint}"))
             }
         }
+    }
+}
+
+/// `ramp(t, c0, …, cn)` as a block def: `s` is bound once (a slot), then the two
+/// neighbouring stops (picked by `sel`, which clamps) are mixed by its fraction.
+fn ramp_def(n: usize, line: usize) -> super::Def {
+    use super::Op;
+    let v = |x: &str| Expr::Var(x.into());
+    let call = |f: &str, a: Vec<Expr>| Expr::Call(f.into(), a, vec![]);
+    let stops: Vec<String> = (0..n).map(|i| format!("c{i}")).collect();
+    let sel = |i: Expr| {
+        let mut a = vec![i];
+        a.extend(stops.iter().map(|c| v(c)));
+        call("sel", a)
+    };
+    let s = Expr::Bin(
+        Op::Mul,
+        Box::new(call("clamp", vec![v("t")])),
+        Box::new(Expr::Num((n - 1) as f32)),
+    );
+    let next = Expr::Bin(Op::Add, Box::new(v("s")), Box::new(Expr::Num(1.0)));
+    let mut params = vec![("t".to_string(), None)];
+    params.extend(stops.iter().map(|c| (c.clone(), None)));
+    super::Def {
+        line,
+        name: "ramp".into(),
+        params,
+        locals: vec![(line, "s".into(), s)],
+        body: call(
+            "mix",
+            vec![sel(v("s")), sel(next), call("fract", vec![v("s")])],
+        ),
+        at: usize::MAX,
     }
 }
