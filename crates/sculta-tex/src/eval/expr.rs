@@ -38,7 +38,7 @@ impl Cx {
                 slots: &[],
                 blurs: &[],
                 res: 1,
-                tile: false,
+                tile: [false; 2],
                 mesh: &[0.0; MESH_W],
                 ink: &Cell::new(f32::INFINITY),
                 taint: &[],
@@ -350,7 +350,7 @@ impl Cx {
     /// image period holds a whole number (at least `fit`; None: as is) of lattice periods, whichever uv
     /// axis it follows (swapped, mirrored or mixed in a rational ratio such as 45°).
     pub(super) fn coord(
-        &self,
+        &mut self,
         p: N,
         t: Ty,
         l: &Lin,
@@ -367,8 +367,31 @@ impl Cx {
         let mut per = [0; 2];
         if let (true, Some(min_per)) = (self.tile, fit) {
             for i in 0..t.w() as usize {
-                match tile_fit(l[i], min_per) {
-                    Ok(Some((s, n))) => (sc[i], per[i]) = (s, n),
+                // only the axes that repeat constrain the frequency
+                let row = [
+                    if self.wrap[0] { l[i][0] } else { 0.0 },
+                    if self.wrap[1] { l[i][1] } else { 0.0 },
+                ];
+                match tile_fit(row, min_per) {
+                    Ok(Some((s, n))) => {
+                        // rounding to whole periods moves the frequency a little; a turned
+                        // coordinate may only repeat at a far higher (or lower) one
+                        if !(0.75..=1.34).contains(&s) {
+                            let why = if super::axis_scale(row).is_some() {
+                                "whole periods across the image"
+                            } else {
+                                "a turned coordinate repeats at 0°, 45°, 90° or atan(a/b) for small a, b: 26.57°, 18.43°…"
+                            };
+                            let msg = format!(
+                                "line {}: {fname}: with `tile`, the coordinate's frequency becomes {s:.2}× to repeat ({why})",
+                                self.line
+                            );
+                            if !self.warn.contains(&msg) {
+                                self.warn.push(msg);
+                            }
+                        }
+                        (sc[i], per[i]) = (s, n)
+                    }
                     Ok(None) => {}
                     Err(r) => {
                         return self.e(format!(

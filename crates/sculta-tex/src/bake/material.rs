@@ -750,7 +750,15 @@ pub(super) fn bake_material(
             MAT_BYTES_WARN / 1024
         ));
     }
-    let s = glb.add_sampler_filtered(wrap, c0.look.nearest);
+    // `tile x` / `tile y`: the other axis clamps (no seam where the image does not repeat)
+    let ax = |w: bool| {
+        if wrap == REPEAT && !w {
+            CLAMP_TO_EDGE
+        } else {
+            wrap
+        }
+    };
+    let s = glb.add_sampler_st(ax(c0.wrap[0]), ax(c0.wrap[1]), c0.look.nearest);
     let base_mime = if maps.alpha.is_some() || c0.look.lossless {
         "image/png"
     } else {

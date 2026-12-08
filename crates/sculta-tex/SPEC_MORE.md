@@ -7,6 +7,7 @@ Complements `sculta tex --spec`.
 - `sel` clamps its index and takes any type; `blur` r × width; `grad(d)`: `dot(grad(d), vec(-1,-1))` lights a bevel.
 - `bricks` `jitter` shifts vertical joints. `grid` `.id` = j*nx+i, `.line` includes the frame. `wood`: p in board widths, counts per board, `diffuse=1` even pores. `weave`: warp along y, `.warp` 1 on top, satin = a ends, step b. `hash(floor(w.t))` varies per wood ring. `irregular`: rings `fract(irregular(length(p)*9))`.
 - Leather/cracks: `voronoi(warp(p))`, `.f2 - .f1`.
+- Imports: `use "wood"` (`flatsawn(p)`), `"weave"` (`twill(p)`).
 
 ## Shapes
 Shapes → signed distance (p units, < 0 in, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)` (centred, full size), `star(p, r, n=5, inner=0.5)` (point up), `poly(p, v1, …)` (3..64 const vec2), `seg(p, a, b)`, `bez(p, a, b, c)` (control b, unsigned), `textd(…)` (text args, to ink); n inner k soft constant. `min`/`max` union/inter., `smin(a, b, k=0.05)`, `rot(p, deg)` (CCW), `radial(p, n)` (repeats a shape drawn up n×). Masks: `fill(d, soft=auto)`, `stroke(d, w)` (band w wide), `bevel(d, w)` (0 edge → 1 at w), `glow(d, r)` (1 inside → 0 at r); auto = 1 px when p, d scale by constants.

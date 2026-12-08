@@ -274,6 +274,8 @@ pub struct Compiled {
     pub extras: Vec<(usize, u16, Ty)>,
     pub size: u32,
     pub tile: bool,
+    /// Axes that repeat (u, v), see [`crate::parse::Program::wrap`].
+    pub wrap: [bool; 2],
     pub aa: u32,
     pub bump: f32,
     pub look: crate::parse::Look,
@@ -316,7 +318,7 @@ impl Compiled {
     /// images (inputs and parameters are folded into the tree), so one render serves both.
     pub fn render_key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
             self.stmts,
             self.blurs,
             self.nslots,
@@ -329,6 +331,7 @@ impl Compiled {
             self.extras,
             self.size,
             self.tile,
+            self.wrap,
             self.aa,
             self.bump,
             self.stmt_text,
@@ -425,7 +428,10 @@ struct Cx {
     has_text: bool,
     scale: f32,
     tile: bool,
+    wrap: [bool; 2],
     line: usize,
+    /// Compile-time notices (a tiled coordinate whose frequency had to change, ...).
+    warn: Vec<String>,
     vars: HashMap<String, Var>,
     /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
     strs: HashMap<String, StrV>,
@@ -665,8 +671,9 @@ pub struct Extra {
 /// `coat`/`coat_rough` (KHR_materials_clearcoat), `specular` (KHR_materials_specular, 1 = the
 /// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
 /// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
-/// direction in degrees CCW from the image x axis).
-pub const EXTRAS: [Extra; 9] = [
+/// direction in degrees CCW from the image x axis), `transmission` (KHR_materials_transmission),
+/// `subsurface` (KHR_materials_diffuse_transmission: colour of the light through, skin, leaves).
+pub const EXTRAS: [Extra; 10] = [
     Extra {
         name: "coat",
         color: false,
@@ -721,6 +728,12 @@ pub const EXTRAS: [Extra; 9] = [
         default: 0.0,
         range: (0.0, 1.0),
     },
+    Extra {
+        name: "subsurface",
+        color: true,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
 ];
 
 /// Index of the extension output `name` in [`EXTRAS`].
@@ -732,7 +745,7 @@ pub fn extra(name: &str) -> usize {
 }
 
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 15] = [
+pub const OUTPUTS: [&str; 16] = [
     "base",
     "rough",
     "metal",
@@ -748,6 +761,7 @@ pub const OUTPUTS: [&str; 15] = [
     "aniso",
     "aniso_rot",
     "transmission",
+    "subsurface",
 ];
 
 /// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
@@ -863,7 +877,9 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         has_text: false,
         scale: p.scale,
         tile: p.tile,
+        wrap: p.wrap,
         line: 0,
+        warn: Vec::new(),
         vars: HashMap::new(),
         strs: HashMap::new(),
         records: HashMap::new(),
@@ -1027,7 +1043,8 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .chain(extras.iter().map(|e| e.1))
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
-    let warnings = unread_outputs(&cx);
+    let mut warnings = unread_outputs(&cx);
+    warnings.extend(cx.warn.iter().cloned());
     let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
     for (k, (s, _)) in cx.out.iter().enumerate() {
         slot_stmt[*s as usize] = k as u32;
@@ -1048,6 +1065,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         blurs: cx.blurs,
         size: p.size,
         tile: p.tile,
+        wrap: p.wrap,
         aa: p.aa,
         bump: p.bump,
         look: p.look,

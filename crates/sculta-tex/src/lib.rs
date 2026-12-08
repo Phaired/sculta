@@ -119,7 +119,7 @@ impl Slots {
             slots: &self.v,
             blurs,
             res,
-            tile: c.tile,
+            tile: c.wrap,
             mesh: &self.mesh,
             ink: &self.ink,
             taint: &self.text,
@@ -262,13 +262,13 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
             .map(|v| if v.is_finite() { v } else { 0.0 })
             .collect();
         let ch = if bp.grad {
-            data = noise::gradient(&data, r, res as f32, c.tile);
+            data = noise::gradient(&data, r, res as f32, c.wrap);
             2
         } else if bp.dist {
-            data = noise::distance(&data, r, c.tile);
+            data = noise::distance(&data, r, c.wrap);
             1
         } else {
-            noise::blur(&mut data, r, ch, bp.radius * res as f32, c.tile);
+            noise::blur(&mut data, r, ch, bp.radius * res as f32, c.wrap);
             ch
         };
         bufs.push(Buf {
@@ -409,6 +409,7 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
         metal: px.iter().map(|p| p[4]).collect(),
         height: px.iter().map(|p| p[5]).collect(),
         tile: c.tile,
+        wrap: c.wrap,
         bump: c.bump,
     }
 }

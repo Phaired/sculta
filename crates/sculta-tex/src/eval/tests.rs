@@ -462,6 +462,60 @@ fn dither_keeps_the_mean_and_dist_measures_the_border() {
 }
 
 #[test]
+fn tile_one_axis() {
+    // `tile x`: seamless along u only; the v frequency is left as written
+    let seam = |src: &str| {
+        let n = 64usize;
+        let img = gray(src, n as u32);
+        let at = |x: usize, y: usize| img.base[(y % n) * n + (x % n)][0];
+        let (mut sx, mut sy, mut inner) = (0.0, 0.0, 0.0);
+        for k in 0..n {
+            sx += (at(n - 1, k) - at(0, k)).abs();
+            sy += (at(k, n - 1) - at(k, 0)).abs();
+            for j in 0..n - 1 {
+                inner += (at(j, k) - at(j + 1, k)).abs();
+            }
+        }
+        let inner = inner / (n - 1) as f32;
+        (sx / inner, sy / inner)
+    };
+    let (x, y) = seam("size 64 tile x\nbase = rgb(fbm(pos*vec(3.3, 2.7)))");
+    assert!(x < 2.5 && y > 2.5, "x {x} y {y}");
+    let (x, y) = seam("size 64 tile y\nbase = rgb(fbm(pos*vec(3.3, 2.7)))");
+    assert!(x > 2.5 && y < 2.5, "x {x} y {y}");
+    // a gradient along v tiles along u: no frequency warning, no fit on v
+    let c = build(
+        "size 64 tile x\nb = bricks(pos*vec(4, 2.5))\nbase = rgb(b.mask*(1 - uv.y))",
+        1,
+    )
+    .unwrap();
+    assert_eq!(c.wrap, [true, false]);
+    assert!(fails("size 64 tile z\nbase = rgb(0.5)").contains("`x`, `y`"));
+}
+
+#[test]
+fn tile_warns_when_the_frequency_changes() {
+    let w = |e: &str| {
+        build(
+            &format!("size 64 tile\nb = bricks({e})\nbase = rgb(b.mask)"),
+            1,
+        )
+        .unwrap()
+        .warnings
+    };
+    let turned = w("rot(pos*4, 20)");
+    assert!(
+        turned
+            .iter()
+            .any(|m| m.contains("26.57°") && m.contains("line 2")),
+        "{turned:?}"
+    );
+    assert!(w("pos*0.3").iter().any(|m| m.contains("whole periods")));
+    assert!(w("rot(pos*4, 45)").is_empty());
+    assert!(w("pos*4.2").is_empty());
+}
+
+#[test]
 fn vec3_noise_is_solid() {
     // a vec3 coordinate: 3D noise, changing along z as along x and y
     for f in ["noise", "perlin", "fbm", "ridged"] {
@@ -497,6 +551,11 @@ fn parquet_patterns_tile() {
     for e in [
         "herringbone(pos*8, n=3).edge",
         "chevron(pos*6).edge*chevron(pos*6).id",
+        "strands(pos*8, len=2, width=0.3).h",
+        "strands(pos.yx*vec(6, 9), angle=30, n=3).h",
+        "panels(pos*3, depth=5).edge*4",
+        "panels(pos.yx*vec(2, 3), gap=0.1).mask",
+        "scatter(pos*4, size=1.2, n=3, cluster=0.7, aspect=0.4).mask",
     ] {
         let r = seam_ratio(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"));
         assert!(r < 2.5, "{e}: seam {r}");
@@ -1707,4 +1766,38 @@ fn mesh_inputs_compile() {
     assert!(
         fails("f = fid\nbase = rgb(blur(f))").contains("cannot be combined with the mesh inputs")
     );
+}
+
+#[test]
+fn strands_panels_and_dense_scatter_cover() {
+    // mean of a field over a 64 px tile
+    let mean = |e: &str| {
+        let img = gray(&format!("size 64 tile\nbase = rgb(clamp({e}, 0, 1))"), 64);
+        img.base.iter().map(|p| p[0]).sum::<f32>() / img.base.len() as f32
+    };
+    // strands: a fur coat, mostly covered, deeper with more strands per cell
+    let (a, b) = (
+        mean("strands(pos*10, width=0.3, n=1).mask"),
+        mean("strands(pos*10, width=0.3, n=4).mask"),
+    );
+    assert!(a > 0.3 && b > a, "{a} {b}");
+    // panels: plates with thin seams, ids spread over 0..1, deeper levels cut smaller panels
+    let m = mean("panels(pos*3, gap=0.04).mask");
+    assert!(m > 0.7 && m < 0.99, "{m}");
+    let id = mean("panels(pos*3).id");
+    assert!((id - 0.5).abs() < 0.2, "{id}");
+    let (s1, s5) = (
+        mean("panels(pos*3, depth=1).size.x"),
+        mean("panels(pos*3, depth=5).size.x"),
+    );
+    assert!(s5 < s1, "{s1} {s5}");
+    // scatter: more spots per cell cover more; clusters leave bare patches
+    let (one, three) = (
+        mean("scatter(pos*6, size=0.8).mask"),
+        mean("scatter(pos*6, size=0.8, n=3).mask"),
+    );
+    assert!(three > one + 0.1, "{one} {three}");
+    // stacked spots keep whole ellipses: a spot's mask never cuts another's inside its own
+    let whole = mean("scatter(pos*6, size=1, n=3, aspect=0.3).mask");
+    assert!(whole > 0.2, "{whole}");
 }

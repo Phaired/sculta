@@ -65,6 +65,9 @@ impl Cx {
                 l: &l,
                 out,
                 tile: self.tile,
+                fit: [0, 1].map(|i| {
+                    (self.wrap[0] && l[i][0].abs() > 1e-4) || (self.wrap[1] && l[i][1].abs() > 1e-4)
+                }),
             };
             if let Err(m) = f(&mut x) {
                 return self.e(m);

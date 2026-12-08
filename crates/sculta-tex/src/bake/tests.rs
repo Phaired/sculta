@@ -1585,7 +1585,7 @@ fn script_order_maps_z_up_axes() {
 #[test]
 fn bake_extension_outputs() {
     let src = "size 32 tile\nbase = rgb(0.5)\ncoat = 1\ncoat_rough = 0.1\nior = 1.45\n\
-               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90\ntransmission = 0.8";
+               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90\ntransmission = 0.8\nsubsurface = #ff0000";
     let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
     assert!(crate::glb::validate_bytes(&g.to_bytes().unwrap()).is_empty());
     let x = &g.json["materials"][0]["extensions"];
@@ -1620,7 +1620,11 @@ fn bake_extension_outputs() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
-    assert_eq!(used.len(), 6, "{used:?}");
+    assert_eq!(used.len(), 7, "{used:?}");
+    let sss = &x["KHR_materials_diffuse_transmission"];
+    assert_eq!(sss["diffuseTransmissionFactor"], 1.0);
+    assert_eq!(sss["diffuseTransmissionColorFactor"][0], 1.0);
+    assert_eq!(sss["diffuseTransmissionColorFactor"][1], 0.0);
     assert!(
         (x["KHR_materials_transmission"]["transmissionFactor"]
             .as_f64()

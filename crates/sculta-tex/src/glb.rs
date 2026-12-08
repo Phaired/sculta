@@ -691,12 +691,17 @@ impl Glb {
     /// [`Self::add_sampler`], with mag NEAREST and min NEAREST_MIPMAP_LINEAR when `nearest`
     /// (crisp texels up close: pixel art, flat low-poly colours).
     pub fn add_sampler_filtered(&mut self, wrap: u32, nearest: bool) -> usize {
+        self.add_sampler_st(wrap, wrap, nearest)
+    }
+
+    /// [`Self::add_sampler_filtered`] with its own wrap along S (u) and T (v).
+    pub fn add_sampler_st(&mut self, wrap_s: u32, wrap_t: u32, nearest: bool) -> usize {
         let (mag, min) = if nearest {
             (NEAREST, NEAREST_MIPMAP_LINEAR)
         } else {
             (LINEAR, LINEAR_MIPMAP_LINEAR)
         };
-        let s = json!({"magFilter": mag, "minFilter": min, "wrapS": wrap, "wrapT": wrap});
+        let s = json!({"magFilter": mag, "minFilter": min, "wrapS": wrap_s, "wrapT": wrap_t});
         let samplers = arr_mut(&mut self.json, "samplers");
         if let Some(i) = samplers.iter().position(|x| *x == s) {
             return i;

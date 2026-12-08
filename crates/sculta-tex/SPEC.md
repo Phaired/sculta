@@ -2,13 +2,13 @@
 One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map from `height` (glTF). Each seed = a variant.
 
 ## Syntax
-- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile` = seamless), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (relief).
+- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile` = seamless, `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (relief).
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., name=v)` / `--set name=v`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1), unary `-`. Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
 - Colours `#rrggbb`, `#rgb`, names (`red`, `gold`, `gray`…).
 - Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h, not with `tile`), `color` = `mat(color=)`.
-- Named args are constants (number, param, `rand`, `pick`), except `text`'s `at` `p` `rot` `fit`.
+- Named args are constants (number, param, `rand`, `pick`), except `text`'s `at p rot fit`.
 
 ## Outputs
 `base` (rgb or grey, required), `rough` (0.5), `metal` (0), `height` (0..1, 0.5), `alpha`, `emit` (rgb glow).
@@ -26,7 +26,7 @@ Patterns → fields (`.name`):
 - `cells(p)`: unit cells → `.id` (0..1), `.local`, `.cell` (index), `.edge`.
 - `stripes(x, width=0.5, soft=0.05)`: band of period 1.
 - `irregular(x, amount=0.5)`: x unevenly spaced (rings, strata).
-- `scatter(p, density=0.3, size=0.3, spin=1)`: sparse spots → `.mask`, `.d` (/radius), `.id`, `.center`, `.local` (turned).
+- `scatter(p, density=0.3, size=0.3, spin=1, n=1, cluster=0, aspect=1)`: spots → `.mask`, `.d` (/radius), `.id`, `.center`, `.local` (turned).
 - `wood(p, rings=12, cut=0, depth=0.6, taper=0.3, irr=0.5, pores=0, rays=0, knots=0, early=0.25, diffuse=0)`: x = grain, a board per y unit; `cut` 0 flat, 1 quarter, 2 end → `.t` (years), `.ring` (0 early → 1 late), `.pore`, `.ray`, `.board`, `.edge`, `.knot`.
 - `weave(p, pat=0, a=2, b=1, w=0.9, irr=0.3)`: a yarn per unit; `pat` 0 plain, 1 twill a/b, 2 satin → `.h`, `.warp`, `.id`, `.fiber`, `.gap`.
 
@@ -34,7 +34,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt. Imports: `use "wood"` (`flatsawn(p)`), `"weave"` (`twill(p)`).
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
 
 ## Example
 ```
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron dist dither`, vec3 noise, layers `coat sheen transmission`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron strands panels dist dither`, vec3 noise, matcap, layers `coat sheen subsurface`…: `tex-mesh` (`--spec mesh`). Check: `sculta tex f.ftex --check`.

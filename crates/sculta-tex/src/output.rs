@@ -18,6 +18,8 @@ pub struct Images {
     pub metal: Vec<f32>,
     pub height: Vec<f32>, // 0..1
     pub tile: bool,
+    /// Axes that repeat (u, v).
+    pub wrap: [bool; 2],
     pub bump: f32, // relief strength (`bump` header, default 1)
 }
 
@@ -30,10 +32,9 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
         return Vec::new();
     }
     let h = &img.height;
-    let tile = img.tile;
     // (H[i+1] - H[i-1]) * res / 2 = dH/duv, then the relief factor.
     let k = res as f32 * 0.5 * img.bump * 0.03;
-    let prev = |i: usize| {
+    let prev = |i: usize, tile: bool| {
         if i > 0 {
             i - 1
         } else if tile {
@@ -42,7 +43,7 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
             0
         }
     };
-    let next = |i: usize| {
+    let next = |i: usize, tile: bool| {
         if i + 1 < res {
             i + 1
         } else if tile {
@@ -51,11 +52,12 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
             res - 1
         }
     };
+    let [tx, ty] = img.wrap;
     let mut out = vec![[0.0f32, 0.0, 1.0]; res * res];
     out.par_chunks_mut(res).enumerate().for_each(|(y, row)| {
-        let (yu, yd) = (prev(y), next(y)); // yu = row above (smaller v = +Y)
+        let (yu, yd) = (prev(y, ty), next(y, ty)); // yu = row above (smaller v = +Y)
         for (x, n) in row.iter_mut().enumerate() {
-            let sx = (h[y * res + next(x)] - h[y * res + prev(x)]) * k;
+            let sx = (h[y * res + next(x, tx)] - h[y * res + prev(x, tx)]) * k;
             // +Y = image up = decreasing row index.
             let sy = (h[yu * res + x] - h[yd * res + x]) * k;
             let inv = 1.0 / (sx * sx + sy * sy + 1.0).sqrt();
@@ -374,6 +376,7 @@ mod tests {
             metal: vec![0.0; r * r],
             height,
             tile: false,
+            wrap: [false; 2],
             bump: 4.0,
         }
     }
@@ -392,6 +395,7 @@ mod tests {
             metal: vec![0.0; r * r],
             height: (0..r * r).map(|i| f(i % r, i / r)).collect(),
             tile: false,
+            wrap: [false; 2],
             bump: 1.0,
         };
         // Rises to the right: the normal tilts towards -X.
