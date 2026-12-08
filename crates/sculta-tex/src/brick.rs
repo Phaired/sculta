@@ -386,6 +386,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_pattern_is_documented() {
+        // SPEC.md is what authors (and models) read: each entry, parameter and field appears
+        for b in BRICKS {
+            let at = crate::SPEC
+                .find(&format!("`{}(", b.name))
+                .unwrap_or_else(|| panic!("SPEC lacks `{}(", b.name));
+            let line = crate::SPEC[at..].lines().next().unwrap();
+            // a variant documented as "same" as the previous entry lists only its defaults
+            let same = line.contains(": same");
+            for q in b.params {
+                let d = format!("{}={}", q.name, q.def);
+                assert!(line.contains(&d) || same, "{}: SPEC lacks {d}", b.name);
+            }
+            for f in b.fields.iter().filter(|_| !b.scalar() && !same) {
+                assert!(line.contains(&format!("`.{}`", f.0)), "{}.{}", b.name, f.0);
+            }
+        }
+    }
+
+    #[test]
     fn registry_is_consistent() {
         for (n, b) in BRICKS.iter().enumerate() {
             assert_eq!(find(b.name), Some(n as u8));
