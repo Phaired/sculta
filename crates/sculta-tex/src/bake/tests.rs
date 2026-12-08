@@ -792,13 +792,32 @@ fn plan_cells_groups_by_face_and_aspect() {
     let (of, cells) = plan_cells(&ch, 1, true, true);
     assert_eq!(of, [1, 0, 1, 0, 2, 3]);
     assert_eq!(cells.len(), 4);
-    // two variants never share a cell; more than 4 aspect clusters fall back to the median
+    // two variants never share a cell; 6 formats keep 6 cells at their own aspect
     let many: Vec<(usize, u8, f32)> = (0..7)
         .map(|k| (k / 6, 0, 1.5f32.powi(k as i32 % 6)))
         .collect();
     let (of, cells) = plan_cells(&many, 2, false, true);
-    assert_eq!(of, [0, 0, 0, 0, 0, 0, 1]);
-    assert_eq!(cells, [(0, 1, 1.5f32.powi(3)), (1, 1, 1.0)]);
+    assert_eq!(of, [0, 1, 2, 3, 4, 5, 6]);
+    assert_eq!(cells[5], (0, 1, 1.5f32.powi(5)));
+    // keycaps: 10 widths from 1u to 6.25u all keep their aspect within 15 %
+    let keys: Vec<(usize, u8, f32)> = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.75, 3.0, 4.0, 6.25]
+        .iter()
+        .map(|&a| (0, 0, a))
+        .collect();
+    let (of, cells) = plan_cells(&keys, 1, false, true);
+    assert!(cells.len() >= 8, "{cells:?}");
+    assert!(keys
+        .iter()
+        .zip(&of)
+        .all(|(k, &o)| (cells[o].2 / k.2 - 1.0).abs() < 0.15));
+    // past MAX_ASPECTS formats the clusters widen instead of collapsing to one median
+    let wide: Vec<(usize, u8, f32)> = (0..40).map(|k| (0, 0, 1.1f32.powi(k))).collect();
+    let (of, cells) = plan_cells(&wide, 1, false, true);
+    assert!(cells.len() > 4 && cells.len() <= super::atlas::MAX_ASPECTS);
+    assert!(wide
+        .iter()
+        .zip(&of)
+        .all(|(k, &o)| (cells[o].2 / k.2).ln().abs() < 0.7));
 }
 
 #[test]

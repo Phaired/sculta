@@ -37,7 +37,7 @@ pub mod surface;
 )]
 pub mod uvgen;
 
-use eval::{ev, ev_text, Buf, Compiled, Ctx, Lazy, Ty, V};
+use eval::{ev, ev_text, BlurPass, Buf, Compiled, Ctx, Lazy, Ty, N, V};
 use output::Images;
 use rayon::prelude::*;
 use std::cell::Cell;
@@ -142,18 +142,21 @@ impl Slots {
 
 fn run(
     c: &Compiled,
-    upto: usize,
     slots: &mut Slots,
     uv: [f32; 2],
     px: [u32; 2],
     res: u32,
     blurs: &[Buf],
+    need: Option<&[bool]>,
 ) {
+    // a pass runs the statements before it that it reads; the outputs run them all
+    let upto = need.map_or(c.stmts.len(), |n| n.len());
+    let skip = |k: usize, slot: u16| c.lazy[slot as usize] || need.is_some_and(|n| !n[k]);
     // plain pass; `text()` notes in `ink` whether it drew anything at this sample
     slots.ink.set(f32::INFINITY);
     slots.next_pass();
-    for (slot, node) in &c.stmts[..upto] {
-        if c.lazy[*slot as usize] {
+    for (k, (slot, node)) in c.stmts[..upto].iter().enumerate() {
+        if skip(k, *slot) {
             continue;
         }
         let v = ev(node, &slots.ctx(c, uv, px, res, blurs));
@@ -167,8 +170,8 @@ fn run(
     }
     // some text has ink here: run again, tracking which variables show it (rarer, slower)
     slots.next_pass();
-    for ((slot, node), &text) in c.stmts[..upto].iter().zip(&c.stmt_text) {
-        if c.lazy[*slot as usize] {
+    for (k, ((slot, node), &text)) in c.stmts[..upto].iter().zip(&c.stmt_text).enumerate() {
+        if skip(k, *slot) {
             continue;
         }
         let cx = slots.ctx(c, uv, px, res, blurs);
@@ -239,7 +242,7 @@ pub fn sample(c: &Compiled, slot: u16, uvs: &[[f32; 2]], res: u32) -> Vec<V> {
                         (uv[0] * res as f32).max(0.0) as u32,
                         (uv[1] * res as f32).max(0.0) as u32,
                     ];
-                    run(c, c.stmts.len(), slots, uv, px, res, &bufs);
+                    run(c, slots, uv, px, res, &bufs, None);
                     slots.get(slot)
                 },
             )
@@ -256,38 +259,34 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
 fn passes(c: &Compiled, res: u32) -> Vec<Buf> {
     let r = res as usize;
     let mut bufs: Vec<Buf> = Vec::new();
-    for (bp, &bp_text) in c.blurs.iter().zip(&c.blur_text) {
+    // passes that read the same variable (`grad(h)` and `shadow(h)`) evaluate it once
+    let slot_of = |bp: &BlurPass, text: bool| match bp.node {
+        N::Slot(k) if !text => Some((k, bp.w)),
+        _ => None,
+    };
+    let keys: Vec<_> = c
+        .blurs
+        .iter()
+        .zip(&c.blur_text)
+        .map(|(bp, &t)| slot_of(bp, t))
+        .collect();
+    let mut kept: Vec<((u16, u8), Vec<f32>)> = Vec::new();
+    for (i, (bp, &bp_text)) in c.blurs.iter().zip(&c.blur_text).enumerate() {
         let ch = bp.w as usize;
-        let rows: Vec<(Vec<f32>, f32)> = (0..r)
-            .into_par_iter()
-            .map(|y| {
-                let mut slots = Slots::new(c.nslots);
-                let mut row = Vec::with_capacity(r * ch);
-                let mut text = f32::INFINITY;
-                for x in 0..r {
-                    let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
-                    run(c, bp.stmt, &mut slots, uv, [x as u32, y as u32], res, &bufs);
-                    let cx = slots.ctx(c, uv, [x as u32, y as u32], res, &bufs);
-                    let v = if bp_text {
-                        slots.ink.set(f32::INFINITY);
-                        let v = ev_text(&bp.node, &cx);
-                        text = text.min(slots.ink.get());
-                        v
-                    } else {
-                        ev(&bp.node, &cx)
-                    };
-                    row.extend_from_slice(&v[..ch]);
-                }
-                (row, text)
-            })
-            .collect();
-        let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
-        // an inf or NaN pixel would spread over the whole blur: it counts as 0, like the outputs
-        let mut data: Vec<f32> = rows
-            .into_iter()
-            .flat_map(|r| r.0)
-            .map(|v| if v.is_finite() { v } else { 0.0 })
-            .collect();
+        let key = keys[i];
+        let hit = key.and_then(|k| kept.iter().position(|e| e.0 == k));
+        let (mut data, text) = if let Some(j) = hit {
+            (kept[j].1.clone(), f32::INFINITY)
+        } else {
+            raw_pass(c, i, bp, bp_text, res, &bufs)
+        };
+        if let Some(k) = key {
+            if hit.is_none() && keys[i + 1..].contains(&key) {
+                kept.push((k, data.clone()));
+            }
+            // drop a copy no later pass needs
+            kept.retain(|e| keys[i + 1..].contains(&Some(e.0)));
+        }
         let ch = if let Some(s) = bp.shadow {
             data = noise::shadow(&data, r, s, c.wrap);
             1
@@ -309,6 +308,58 @@ fn passes(c: &Compiled, res: u32) -> Vec<Buf> {
         });
     }
     bufs
+}
+
+/// The input of pass `bp` evaluated over the image (inf and NaN as 0), and the text size it read.
+fn raw_pass(
+    c: &Compiled,
+    i: usize,
+    bp: &BlurPass,
+    bp_text: bool,
+    res: u32,
+    bufs: &[Buf],
+) -> (Vec<f32>, f32) {
+    let r = res as usize;
+    let ch = bp.w as usize;
+    let rows: Vec<(Vec<f32>, f32)> = (0..r)
+        .into_par_iter()
+        .map(|y| {
+            let mut slots = Slots::new(c.nslots);
+            let mut row = Vec::with_capacity(r * ch);
+            let mut text = f32::INFINITY;
+            for x in 0..r {
+                let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
+                run(
+                    c,
+                    &mut slots,
+                    uv,
+                    [x as u32, y as u32],
+                    res,
+                    bufs,
+                    Some(&c.pass_need[i]),
+                );
+                let cx = slots.ctx(c, uv, [x as u32, y as u32], res, bufs);
+                let v = if bp_text {
+                    slots.ink.set(f32::INFINITY);
+                    let v = ev_text(&bp.node, &cx);
+                    text = text.min(slots.ink.get());
+                    v
+                } else {
+                    ev(&bp.node, &cx)
+                };
+                row.extend_from_slice(&v[..ch]);
+            }
+            (row, text)
+        })
+        .collect();
+    let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
+    // an inf or NaN pixel would spread over the whole blur: it counts as 0, like the outputs
+    let data: Vec<f32> = rows
+        .into_iter()
+        .flat_map(|r| r.0)
+        .map(|v| if v.is_finite() { v } else { 0.0 })
+        .collect();
+    (data, text)
 }
 
 fn render_rest(
@@ -364,15 +415,7 @@ fn render_rest(
                                 }
                             }
                         }
-                        run(
-                            c,
-                            c.stmts.len(),
-                            &mut slots,
-                            uv,
-                            [x as u32, y as u32],
-                            rres,
-                            &bufs,
-                        );
+                        run(c, &mut slots, uv, [x as u32, y as u32], rres, &bufs, None);
                         // only text that reaches an output map counts for legibility
                         text = text.min(slots.text_of(outputs.iter().copied()));
                         let rgb = |(s, t): (u16, Ty)| {
@@ -823,6 +866,40 @@ mod tests {
             assert_eq!(&png[1..4], b"PNG");
         }
         assert!(preview_view_png(&baked, 64, "nope").is_err());
+    }
+
+    #[test]
+    fn preview_cuts_mask_texels_out() {
+        // a red box, alpha 0.3 (cut out at 0.5) or 0.7 (kept): the centre of the view
+        let centre_red = |alpha: f32| {
+            let mut m = sculta_core::primitives::make_box(1.0, 1.0, 1.0, 1);
+            m.materials = vec![sculta_core::Material {
+                name: "cut".into(),
+                tex: Some(Box::new(TexRef {
+                    src: format!("size 64 tile\nbase = rgb(0.9,0.1,0.1)\nalpha = {alpha}"),
+                    ..TexRef::default()
+                })),
+                ..sculta_core::Material::default()
+            }];
+            m.faces.iter_mut().for_each(|f| f.mat_id = 0);
+            let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+            let (baked, _) = bake_glb(&glb, Path::new("."), &BakeOpts::default()).unwrap();
+            let mut g = glb::Glb::from_bytes(&baked).unwrap();
+            g.json["materials"][0]["alphaMode"] = serde_json::json!("MASK");
+            g.json["materials"][0]["alphaCutoff"] = serde_json::json!(0.5);
+            let rgb = preview(
+                &g.to_bytes().unwrap(),
+                64,
+                64,
+                preview::View::Overview,
+                &preview::RenderOpts::default(),
+            )
+            .unwrap();
+            let c = &rgb[(32 * 64 + 32) * 3..][..3];
+            c[0] > 80 && c[0] > c[1].saturating_mul(2)
+        };
+        assert!(centre_red(0.7), "kept");
+        assert!(!centre_red(0.3), "cut out");
     }
 
     #[test]

@@ -325,6 +325,8 @@ pub struct Compiled {
     /// order, and the statement that computes it.
     pub lazy: Vec<bool>,
     pub slot_stmt: Vec<u32>,
+    /// Per blur pass: which statements before it the pass needs (see [`lazy::pass_needs`]).
+    pub pass_need: Vec<Vec<bool>>,
 }
 
 impl Compiled {
@@ -1096,6 +1098,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .chain(comb)
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
+    let pass_need = lazy::pass_needs(&cx.out, &cx.blurs, cx.nslots as usize);
     let mut warnings = unread_outputs(&cx);
     for &(i, slot, _) in &extras {
         if cx.read.contains(&slot) {
@@ -1122,6 +1125,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         emit,
         lazy,
         slot_stmt,
+        pass_need,
         base,
         stmts: cx.out,
         nslots: cx.nslots as usize,
