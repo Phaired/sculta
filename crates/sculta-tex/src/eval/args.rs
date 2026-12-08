@@ -134,6 +134,7 @@ impl Cx {
                 radius: 0.0,
                 grad: true,
                 dist: false,
+                shadow: None,
             });
             return Ok((N::Blur(k, 2), Ty::V2, LZ));
         }

@@ -57,7 +57,8 @@ impl Cx {
             ));
         }
         let mut c = self.coord(p, t, &l, name, b.periodic.then_some(1))?;
-        let mut out = [[0.0; 2]; 3];
+        // the coordinate's derivatives (rows 0, 1): positions in units of p follow it
+        let mut out = [l[0], l[1], [0.0; 2]];
         if let Some(f) = b.prep {
             let mut x = Prep {
                 k: &mut k,
@@ -65,6 +66,10 @@ impl Cx {
                 l: &l,
                 out,
                 tile: self.tile,
+                fit: [0, 1].map(|i| {
+                    (self.wrap[0] && l[i][0].abs() > 1e-4) || (self.wrap[1] && l[i][1].abs() > 1e-4)
+                }),
+                seed: self.seed,
             };
             if let Err(m) = f(&mut x) {
                 return self.e(m);

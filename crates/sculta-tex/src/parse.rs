@@ -224,6 +224,8 @@ pub struct Look {
     pub nearest: bool,
     pub lossless: bool,
     pub unlit: bool,
+    /// Fur shells (prototype): layers, hair length in µm, droop in % of the length.
+    pub shells: Option<[u32; 3]>,
 }
 
 #[derive(Debug, Clone)]
@@ -231,6 +233,8 @@ pub struct Program {
     pub params: Vec<Param>,
     pub size: u32,
     pub tile: bool,
+    /// Axes that repeat seamlessly (u, v): `tile` both, `tile x` / `tile y` one.
+    pub wrap: [bool; 2],
     pub aa: u32,
     pub scale: f32,
     pub bump: f32,
@@ -305,15 +309,20 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             continue;
         }
         if ch == '"' {
-            let st = i + 1;
-            i = st;
+            // `\"` and `\\` put a quote or a backslash in the string
+            i += 1;
+            let mut t = String::new();
             while i < c.len() && c[i] != '"' {
+                if c[i] == '\\' && matches!(c.get(i + 1), Some('"' | '\\')) {
+                    i += 1;
+                }
+                t.push(c[i]);
                 i += 1;
             }
             if i >= c.len() {
                 return err(line, "missing closing quote '\"'");
             }
-            out.push(Tok::Str(c[st..i].iter().collect()));
+            out.push(Tok::Str(t));
             i += 1;
             continue;
         }
@@ -695,6 +704,7 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
         params: vec![],
         size: 512,
         tile: false,
+        wrap: [false; 2],
         aa: 1,
         scale: 1.0,
         bump: 1.0,
@@ -777,7 +787,15 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
                 (Some(Tok::Id(k)), t)
                     if matches!(
                         k.as_str(),
-                        "size" | "aa" | "scale" | "bump" | "tile" | "filter" | "lossless" | "unlit"
+                        "size"
+                            | "aa"
+                            | "scale"
+                            | "bump"
+                            | "tile"
+                            | "filter"
+                            | "lossless"
+                            | "unlit"
+                            | "shells"
                     ) && t != Some(&Tok::Eq) =>
                 {
                     header(&mut p, k, &toks[1..], line)?;
@@ -894,6 +912,23 @@ fn def_line(toks: Vec<Tok>, line: usize, at: usize) -> Result<(Def, bool), Error
     ))
 }
 
+/// `tile` (both axes), `tile x` or `tile y` (that axis only).
+fn set_tile(p: &mut Program, axis: Option<&Tok>, line: usize) -> Result<(), Error> {
+    p.wrap = match axis {
+        None => [true, true],
+        Some(Tok::Id(a)) if a == "x" => [true, p.wrap[1]],
+        Some(Tok::Id(a)) if a == "y" => [p.wrap[0], true],
+        Some(t) => {
+            return err(
+                line,
+                format!("`tile` takes `x`, `y` or nothing, found {}", show(t)),
+            )
+        }
+    };
+    p.tile = true;
+    Ok(())
+}
+
 fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Error> {
     let num = |i: usize| -> Result<f32, Error> {
         match rest.get(i) {
@@ -910,7 +945,7 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
             p.size = v as u32;
             match rest.get(1) {
                 None => {}
-                Some(Tok::Id(t)) if t == "tile" => p.tile = true,
+                Some(Tok::Id(t)) if t == "tile" => set_tile(p, rest.get(2), line)?,
                 Some(t) => {
                     return err(
                         line,
@@ -919,7 +954,7 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
                 }
             }
         }
-        "tile" => p.tile = true,
+        "tile" => set_tile(p, rest.first(), line)?,
         "aa" => p.aa = (num(0)? as u32).clamp(1, 4),
         "scale" => p.scale = num(0)?,
         "bump" => p.bump = num(0)?,
@@ -930,6 +965,21 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
         },
         "lossless" => p.look.lossless = true,
         "unlit" => p.look.unlit = true,
+        // `shells N LEN [DROOP]`: N layers, hair LEN metres long, tips droop by DROOP × LEN
+        "shells" => {
+            let n = num(0)?.clamp(1.0, 64.0) as u32;
+            let len = num(1)?.clamp(0.0, 1.0);
+            let droop = if rest.len() > 2 {
+                num(2)?.clamp(0.0, 2.0)
+            } else {
+                0.0
+            };
+            p.look.shells = Some([
+                n,
+                (len * 1e6).round() as u32,
+                (droop * 100.0).round() as u32,
+            ]);
+        }
         _ => unreachable!(),
     }
     Ok(())
@@ -944,10 +994,12 @@ fn split_code(raw: &str) -> Vec<String> {
     let mut cur = String::new();
     let mut in_str = false;
     let mut prev = ' '; // last non-blank character outside strings
+    let mut esc = false; // after a backslash in a string
     for &ch in &c {
         if in_str {
             cur.push(ch);
-            in_str = ch != '"';
+            in_str = esc || ch != '"';
+            esc = !esc && ch == '\\';
             continue;
         }
         match ch {

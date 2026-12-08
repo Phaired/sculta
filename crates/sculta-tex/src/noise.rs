@@ -37,11 +37,28 @@ pub fn u01(h: u32) -> f32 {
 /// by slow trends plus step-to-step variation, so that unit steps of the result are 0.5x..2x
 /// wide at `irr = 1`. A function of `t` alone: every step keeps its width wherever it is read.
 pub fn irregular(t: f32, irr: f32, seed: u32) -> f32 {
+    irregular_p(t, irr, seed, 0)
+}
+
+/// [`irregular`] that repeats every `per` units of t (0: never): the offset is periodic, so
+/// whole bands stay whole across a tile seam.
+pub fn irregular_p(t: f32, irr: f32, seed: u32, per: i32) -> f32 {
     if irr <= 0.0 {
         return t;
     }
-    let trend = fbm(t * 0.11, 0.37, [0, 0], seed ^ 5, 3, 0.55, 2.3) - 0.5;
-    let step = value(t * 0.9, 0.61, [0, 0], seed ^ 3) - 0.5;
+    // frequency f rounded to whole periods over `per`
+    let fit = |f: f32| {
+        if per > 0 {
+            let n = ((per as f32 * f).round() as i32).max(1);
+            (n as f32 / per as f32, [n, 0])
+        } else {
+            (f, [0, 0])
+        }
+    };
+    let (f1, p1) = fit(0.11);
+    let (f2, p2) = fit(0.9);
+    let trend = fbm(t * f1, 0.37, p1, seed ^ 5, 3, 0.55, 2.3) - 0.5;
+    let step = value(t * f2, 0.61, p2, seed ^ 3) - 0.5;
     t + irr * (3.0 * trend + 0.9 * step)
 }
 
@@ -76,31 +93,116 @@ pub struct Spot {
 /// radius `size * (0.6..1.4)` (size <= 0.5 cell), placed so that it stays inside its cell;
 /// returns the nearest one relative to its radius. Periodic with `per`.
 pub fn scatter(x: f32, y: f32, per: [i32; 2], seed: u32, chance: f32, size: f32) -> Spot {
+    scatter_n(x, y, per, seed, chance, size, [1.0, 0.0, 0.0, 1.0])
+}
+
+/// [`scatter`] with `n` candidate spots per cell, sizes up to 2 cells (centres anywhere in
+/// their cell above 0.5, searched as far as the largest spot reaches) and `cluster` 0..1
+/// gathering the spots in patches (a smooth noise of the cell scales their chance).
+/// A spot is an ellipse `aspect` wide across its length, turned by up
+/// to `spin` turns (`d` is measured in it). n = 1, size ≤ 0.5, cluster 0, aspect 1 gives exactly
+/// [`scatter`]'s spots.
+pub fn scatter_n(
+    x: f32,
+    y: f32,
+    per: [i32; 2],
+    seed: u32,
+    chance: f32,
+    size: f32,
+    [n, cluster, spin, aspect]: [f32; 4],
+) -> Spot {
     let (ix, iy) = (x.floor() as i32, y.floor() as i32);
-    let size = size.clamp(0.01, 0.5);
+    let size = size.clamp(0.01, 2.0);
+    let inside = size <= 0.5;
+    // largest radius 1.4 × size: the cells whose spots can reach the point
+    let reach = if inside {
+        1
+    } else {
+        (1.4 * size).ceil() as i32 + 1
+    };
+    // patches: about 5 cells across, whole periods when tiled
+    let cp = per.map(|p| {
+        if p > 0 {
+            ((p as f32 / 5.0).round() as i32).max(1)
+        } else {
+            0
+        }
+    });
+    let cs = [0, 1].map(|i| {
+        if per[i] > 0 {
+            cp[i] as f32 / per[i] as f32
+        } else {
+            0.2
+        }
+    });
     let mut best = Spot {
         d: 9.0,
         ..Spot::default()
     };
-    for j in iy - 1..=iy + 1 {
-        for i in ix - 1..=ix + 1 {
-            let h = h2(fold(i, per[0]), fold(j, per[1]), seed ^ 0x5CA7);
-            if u01(h) >= chance {
-                continue;
-            }
-            let r = size * (0.6 + 0.8 * u01(hash_u32(h ^ 3)));
-            let cx = i as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 1));
-            let cy = j as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 2));
-            let d = (x - cx).hypot(y - cy) / r;
-            if d < best.d {
-                best = Spot {
-                    d,
-                    id: u01(hash_u32(h ^ 4)),
-                    cx,
-                    cy,
-                    r,
-                    turn: u01(hash_u32(h ^ 5)),
+    let mut rank = 0.0;
+    for j in iy - reach..=iy + reach {
+        for i in ix - reach..=ix + reach {
+            let p = if cluster > 0.0 {
+                let c = perlin(
+                    (i as f32 + 0.5) * cs[0],
+                    (j as f32 + 0.5) * cs[1],
+                    cp,
+                    seed ^ 0xC175,
+                );
+                let m = smoothstep(0.42, 0.58, c);
+                chance * (1.0 - cluster + cluster * 2.0 * m)
+            } else {
+                chance
+            };
+            for k in 0..(n as u32).max(1) {
+                let s = if k == 0 {
+                    seed ^ 0x5CA7
+                } else {
+                    seed ^ 0x5CA7 ^ k.wrapping_mul(0x2F6B_1D35)
                 };
+                let h = h2(fold(i, per[0]), fold(j, per[1]), s);
+                if u01(h) >= p {
+                    continue;
+                }
+                let r = size * (0.6 + 0.8 * u01(hash_u32(h ^ 3)));
+                let (cx, cy) = if inside {
+                    (
+                        i as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 1)),
+                        j as f32 + r + (1.0 - 2.0 * r) * u01(hash_u32(h ^ 2)),
+                    )
+                } else {
+                    (
+                        i as f32 + u01(hash_u32(h ^ 1)),
+                        j as f32 + u01(hash_u32(h ^ 2)),
+                    )
+                };
+                let turn = u01(hash_u32(h ^ 5));
+                let d = if aspect < 1.0 {
+                    let (sn, cs) = (std::f32::consts::TAU * spin * turn).sin_cos();
+                    let (dx, dy) = (x - cx, y - cy);
+                    (cs * dx + sn * dy).hypot((cs * dy - sn * dx) / aspect.max(0.05)) / r
+                } else {
+                    (x - cx).hypot(y - cy) / r
+                };
+                // overlapping spots stack: the covering one on top wins, so stamps drawn
+                // within their radius stay whole
+                let top = u01(hash_u32(h ^ 6));
+                let wins = if d < 1.0 {
+                    best.d >= 1.0 || top > rank
+                } else {
+                    best.d >= 1.0 && d < best.d
+                };
+                if wins {
+                    rank = top;
+                    best = Spot {
+                        d,
+                        id: u01(hash_u32(h ^ 4)),
+                        cx,
+                        cy,
+                        r,
+                        turn,
+                    };
+                }
             }
         }
     }
@@ -252,6 +354,7 @@ pub struct Vor {
     pub id: f32,   // random cell id in [0,1) (indices wrapped by per)
     pub cx: f32,   // cell center (feature point), same coordinates as x,y
     pub cy: f32,
+    pub vtx: f32, // distance to the nearest corner of the cell (where three cells meet)
 }
 
 /// Voronoi/Worley. jitter in [0,1]: 0 = regular grid, 1 = fully random.
@@ -297,6 +400,8 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     let cix = ix.wrapping_add(bi);
     let ciy = iy.wrapping_add(bj);
     let mut edge = f32::MAX;
+    // the cell as a polygon around the point (origin), clipped by each neighbour's bisector
+    let mut poly = Poly::square(4.0);
     for j in -2i32..=2 {
         let rh = row_hash(fold(ciy.wrapping_add(j), per[1]), seed);
         for i in -2i32..=2 {
@@ -310,9 +415,13 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
             let dy = ry - mry;
             let l2 = dx * dx + dy * dy;
             if l2 > 1e-12 {
-                let e = (0.5 * ((mrx + rx) * dx + (mry + ry) * dy)) / l2.sqrt();
+                let c = 0.5 * ((mrx + rx) * dx + (mry + ry) * dy);
+                let e = c / l2.sqrt();
                 if e < edge {
                     edge = e;
+                }
+                if e < 2.0 {
+                    poly = poly.clip(dx, dy, c);
                 }
             }
         }
@@ -325,6 +434,48 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
         id: u01(hash_u32(bh ^ 0x68E3_1DA4)),
         cx: x + mrx,
         cy: y + mry,
+        vtx: poly.v[..poly.n]
+            .iter()
+            .map(|q| q[0].hypot(q[1]))
+            .fold(f32::MAX, f32::min),
+    }
+}
+
+/// A small convex polygon (a Voronoi cell), on the stack.
+#[derive(Clone, Copy)]
+struct Poly {
+    v: [[f32; 2]; 32],
+    n: usize,
+}
+
+impl Poly {
+    fn square(r: f32) -> Poly {
+        let mut v = [[0.0; 2]; 32];
+        v[..4].copy_from_slice(&[[-r, -r], [r, -r], [r, r], [-r, r]]);
+        Poly { v, n: 4 }
+    }
+
+    /// The part where `x*dx + y*dy <= c`.
+    fn clip(&self, dx: f32, dy: f32, c: f32) -> Poly {
+        let mut out = Poly {
+            v: [[0.0; 2]; 32],
+            n: 0,
+        };
+        let side = |q: [f32; 2]| q[0] * dx + q[1] * dy - c;
+        for k in 0..self.n {
+            let (a, b) = (self.v[k], self.v[(k + 1) % self.n]);
+            let (sa, sb) = (side(a), side(b));
+            if sa <= 0.0 && out.n < 32 {
+                out.v[out.n] = a;
+                out.n += 1;
+            }
+            if (sa <= 0.0) != (sb <= 0.0) && out.n < 32 {
+                let t = sa / (sa - sb);
+                out.v[out.n] = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                out.n += 1;
+            }
+        }
+        out
     }
 }
 
@@ -467,15 +618,17 @@ pub fn stripes(x: f32, width: f32, soft: f32) -> f32 {
 
 /// Gradient of a 1-channel `res`×`res` image in units per uv (`scale` = pixels per uv):
 /// central differences, one-sided at the borders unless `tile` wraps. 2 channels (d/du, d/dv).
-pub fn gradient(data: &[f32], res: usize, scale: f32, tile: bool) -> Vec<f32> {
+pub fn gradient(data: &[f32], res: usize, scale: f32, tile: [bool; 2]) -> Vec<f32> {
     let n = res as i64;
     let at = |x: i64, y: i64| data[(y * n + x) as usize];
     let mut out = vec![0.0; res * res * 2];
     for y in 0..n {
         for x in 0..n {
+            // one axis at a time: dx along u (wraps with tile[0]), dy along v (tile[1])
             let d = |dx: i64, dy: i64| {
+                let t = if dx != 0 { tile[0] } else { tile[1] };
                 let (mut x0, mut y0, mut x1, mut y1) = (x - dx, y - dy, x + dx, y + dy);
-                if tile {
+                if t {
                     (x0, y0, x1, y1) = (
                         x0.rem_euclid(n),
                         y0.rem_euclid(n),
@@ -485,7 +638,7 @@ pub fn gradient(data: &[f32], res: usize, scale: f32, tile: bool) -> Vec<f32> {
                 } else {
                     (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(n - 1), y1.min(n - 1));
                 }
-                let steps = if tile { 2 } else { (x1 - x0 + y1 - y0).max(1) };
+                let steps = if t { 2 } else { (x1 - x0 + y1 - y0).max(1) };
                 (at(x1, y1) - at(x0, y0)) * scale / steps as f32
             };
             let i = ((y * n + x) * 2) as usize;
@@ -499,7 +652,7 @@ pub fn gradient(data: &[f32], res: usize, scale: f32, tile: bool) -> Vec<f32> {
 /// Signed distance (uv units, negative inside) from each pixel of a 1-channel `res`×`res`
 /// mask to the border of its inside (> 0.5): exact Euclidean distance transform between pixel
 /// centres (Felzenszwalb & Huttenlocher), less half a pixel. `tile` wraps the distances.
-pub fn distance(data: &[f32], res: usize, tile: bool) -> Vec<f32> {
+pub fn distance(data: &[f32], res: usize, tile: [bool; 2]) -> Vec<f32> {
     let n = res * res;
     let inside: Vec<bool> = data[..n].iter().map(|&v| v > 0.5).collect();
     let to_in = edt(&inside, res, tile, true);
@@ -525,7 +678,7 @@ pub fn distance(data: &[f32], res: usize, tile: bool) -> Vec<f32> {
 }
 
 /// Squared distance (pixels) to the nearest pixel whose `inside` equals `target`.
-fn edt(inside: &[bool], res: usize, tile: bool, target: bool) -> Vec<f32> {
+fn edt(inside: &[bool], res: usize, tile: [bool; 2], target: bool) -> Vec<f32> {
     use rayon::prelude::*;
     let far = (2 * res * res) as f32;
     let f: Vec<f32> = inside
@@ -533,7 +686,7 @@ fn edt(inside: &[bool], res: usize, tile: bool, target: bool) -> Vec<f32> {
         .map(|&v| if v == target { 0.0 } else { far })
         .collect();
     // a wrapped line is laid out three times and the middle copy kept
-    let line = |src: &[f32]| -> Vec<f32> {
+    let line = |src: &[f32], tile: bool| -> Vec<f32> {
         if tile {
             let ext: Vec<f32> = src.iter().chain(src).chain(src).copied().collect();
             edt_1d(&ext)[res..2 * res].to_vec()
@@ -541,10 +694,15 @@ fn edt(inside: &[bool], res: usize, tile: bool, target: bool) -> Vec<f32> {
             edt_1d(src)
         }
     };
-    let rows: Vec<f32> = f.par_chunks(res).flat_map(&line).collect();
+    let rows: Vec<f32> = f.par_chunks(res).flat_map(|r| line(r, tile[0])).collect();
     let cols: Vec<Vec<f32>> = (0..res)
         .into_par_iter()
-        .map(|x| line(&(0..res).map(|y| rows[y * res + x]).collect::<Vec<_>>()))
+        .map(|x| {
+            line(
+                &(0..res).map(|y| rows[y * res + x]).collect::<Vec<_>>(),
+                tile[1],
+            )
+        })
         .collect();
     let mut out = vec![0.0; res * res];
     for (x, c) in cols.iter().enumerate() {
@@ -594,7 +752,7 @@ fn edt_1d(f: &[f32]) -> Vec<f32> {
 /// Separable in-place Gaussian blur of a `res`x`res` image with `ch` interleaved channels.
 /// sigma in pixels. tile=true: wrapped edges, otherwise clamp. Approximated by 3 successive
 /// box blurs (O(n) sliding window). Rows are parallelized with rayon.
-pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
+pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: [bool; 2]) {
     use rayon::prelude::*;
     if res == 0 || ch == 0 || sigma.is_nan() || sigma <= 0.0 {
         return;
@@ -609,7 +767,7 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
     }
     let stride = res * ch;
 
-    let rows = |buf: &mut [f32]| {
+    let rows = |buf: &mut [f32], tile: bool| {
         buf.par_chunks_mut(stride)
             .for_each_init(Vec::new, |pad: &mut Vec<f32>, row| {
                 for &r in &radii {
@@ -620,13 +778,13 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: bool) {
             });
     };
 
-    // Rows.
-    rows(data);
+    // Rows (along u), then columns (along v).
+    rows(data, tile[0]);
 
     // Columns: transpose, blur rows, transpose back.
     let mut tmp = vec![0.0f32; n];
     transpose(data, &mut tmp, res, ch);
-    rows(&mut tmp);
+    rows(&mut tmp, tile[1]);
     transpose(&tmp, data, res, ch);
 }
 
@@ -880,6 +1038,53 @@ fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
                 row[x * ch..(x + 1) * ch].copy_from_slice(&src[s..s + ch]);
             }
         });
+}
+
+/// Cast shadow of a height field (`res`², 1 channel): each pixel looks back toward the light,
+/// against `dir` (unit vector in uv, where shadows fall), up to `len` uv; a step of 1 in height
+/// casts a shadow `len` long. Returns clamp(depth below the occluders' horizon / `soft`) in 0..1.
+/// Wrapped axes sample across the border, the others clamp.
+pub fn shadow(data: &[f32], res: usize, s: [f32; 4], tile: [bool; 2]) -> Vec<f32> {
+    use rayon::prelude::*;
+    let n = res as f32;
+    let [ux, uy, len, soft] = s;
+    // length in pixels, at most 512 samples (a stride beyond that)
+    let px = (len * n).max(1.0);
+    let steps = px.ceil().min(512.0) as usize;
+    let step = px / steps as f32;
+    let fetch = |x: i64, y: i64| {
+        let r = res as i64;
+        let c = |v: i64, t: bool| {
+            if t {
+                v.rem_euclid(r)
+            } else {
+                v.clamp(0, r - 1)
+            }
+        };
+        data[(c(y, tile[1]) * r + c(x, tile[0])) as usize]
+    };
+    let sample = |x: f32, y: f32| {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let (x0, y0) = (x0 as i64, y0 as i64);
+        let a = fetch(x0, y0) * (1.0 - fx) + fetch(x0 + 1, y0) * fx;
+        let b = fetch(x0, y0 + 1) * (1.0 - fx) + fetch(x0 + 1, y0 + 1) * fx;
+        a * (1.0 - fy) + b * fy
+    };
+    (0..res * res)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % res) as f32, (i / res) as f32);
+            let h = data[i];
+            let mut depth = 0.0f32;
+            for k in 1..=steps {
+                let t = k as f32 * step;
+                let o = sample(x - ux * t, y - uy * t);
+                depth = depth.max(o - h - t / px);
+            }
+            (depth / soft).clamp(0.0, 1.0)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1271,7 +1476,7 @@ mod tests {
             .map(|c| mean(&img.iter().skip(c).step_by(ch).copied().collect::<Vec<_>>()))
             .collect();
         let mut b = img.clone();
-        blur(&mut b, res, ch, 2.5, true);
+        blur(&mut b, res, ch, 2.5, [true; 2]);
         for (c, &m0c) in m0.iter().enumerate() {
             let m = mean(&b.iter().skip(c).step_by(ch).copied().collect::<Vec<_>>());
             assert!((m - m0c).abs() < 1e-4, "channel {c} mean: {m} vs {}", m0c);
@@ -1288,7 +1493,7 @@ mod tests {
         let mut imp = vec![0.0f32; res * res];
         imp[0] = 1.0;
         let mut t = imp.clone();
-        blur(&mut t, res, 1, 2.0, true);
+        blur(&mut t, res, 1, 2.0, [true; 2]);
         assert!((t.iter().sum::<f32>() - 1.0).abs() < 1e-4);
         assert!(
             at(&t, res - 1, 0) > 1e-3
@@ -1317,25 +1522,25 @@ mod tests {
 
         // clamp: nothing crosses over, a constant image stays constant
         let mut c = imp.clone();
-        blur(&mut c, res, 1, 2.0, false);
+        blur(&mut c, res, 1, 2.0, [false; 2]);
         assert_eq!(at(&c, res - 1, 0), 0.0);
         assert_eq!(at(&c, 0, res - 1), 0.0);
         assert!(at(&c, 0, 0) > at(&t, 0, 0));
         let mut k = vec![0.37f32; res * res * 2];
-        blur(&mut k, res, 2, 5.0, false);
+        blur(&mut k, res, 2, 5.0, [false; 2]);
         assert!(k.iter().all(|&v| (v - 0.37).abs() < 1e-5));
 
         // radius larger than the image, zero sigma, huge or infinite sigma: no panic
         for s in [1e30f32, f32::INFINITY] {
             let mut h = img.clone();
-            blur(&mut h, 64, 3, s, true);
+            blur(&mut h, 64, 3, s, [true; 2]);
             assert!((mean(&h) - mean(&img)).abs() < 1e-3);
         }
         let mut big = img.clone();
-        blur(&mut big, 64, 3, 200.0, true);
+        blur(&mut big, 64, 3, 200.0, [true; 2]);
         assert!((mean(&big) - mean(&img)).abs() < 1e-4);
         let mut z = img.clone();
-        blur(&mut z, 64, 3, 0.0, true);
+        blur(&mut z, 64, 3, 0.0, [true; 2]);
         assert_eq!(z, img);
     }
 

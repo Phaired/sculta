@@ -336,7 +336,38 @@ fn bake_glb_here(
     }
     let world = glb.mesh_world_matrices();
     let mut report = Report::default();
-    for (mi, name, tex) in todo {
+    let groups = share_groups(&glb.json, &todo);
+    let mut dropped: Vec<usize> = vec![];
+    for (gi, (mi, name, tex)) in todo.iter().enumerate() {
+        let (mi, name, tex) = (*mi, name.clone(), tex.clone());
+        let Some(members) = groups.get(&gi) else {
+            continue; // baked with the first material of its group
+        };
+        // primitives of every member, retargeted to this material
+        let mut parts = material::Parts::default();
+        let mut prims: Vec<PrimRef> = vec![];
+        for (q, &g) in members.iter().enumerate() {
+            let mq = todo[g].0;
+            for p in glb
+                .primitives()
+                .into_iter()
+                .filter(|p| p.material == Some(mq))
+            {
+                glb.json["meshes"][p.mesh]["primitives"][p.prim]["material"] =
+                    serde_json::json!(mi);
+                prims.push(PrimRef {
+                    material: Some(mi),
+                    ..p
+                });
+                parts.of.push(q);
+            }
+            if members.len() > 1 {
+                parts.texs.push(todo[g].2.clone());
+            }
+            if q > 0 {
+                dropped.push(mq);
+            }
+        }
         if let Some(m) = glb.json["materials"][mi].as_object_mut() {
             let empty = m
                 .get_mut("extras")
@@ -349,30 +380,33 @@ fn bake_glb_here(
                 m.remove("extras");
             }
         }
-        let prims: Vec<PrimRef> = glb
-            .primitives()
-            .into_iter()
-            .filter(|p| p.material == Some(mi))
-            .collect();
         if prims.is_empty() {
             continue;
         }
-        let (line, warn) = bake_material(
+        let (mut line, warn) = bake_material(
             &mut glb,
             &world,
             mi,
             &name,
             &tex,
             &prims,
+            &parts,
             base_dir,
             opts,
             &mut report.image_bytes,
         )
         .map_err(|e| format!("material '{name}': {e}"))?;
         report.materials += 1;
+        if members.len() > 1 {
+            line.push_str(&format!(
+                " [{} materials '{name}' share one atlas]",
+                members.len()
+            ));
+        }
         report.lines.push(line);
         report.warnings.extend(warn);
     }
+    drop_materials(&mut glb.json, &dropped);
     if opts.merge {
         let m = glb.merge_by_material()?;
         report.lines.push(format!(
@@ -383,6 +417,77 @@ fn bake_glb_here(
     let out = glb.to_bytes()?;
     report.seconds = t0.elapsed().as_secs_f32();
     Ok((out, report))
+}
+
+/// Groups the textured materials that can share one bake: same name, same glTF settings, same
+/// texture settings and the same params set (values may differ: they become per-instance lists).
+/// Key: index in `todo` of each group's first material; value: indices of its members.
+fn share_groups(
+    json: &serde_json::Value,
+    todo: &[(usize, String, TexRef)],
+) -> HashMap<usize, Vec<usize>> {
+    let key = |(mi, name, tex): &(usize, String, TexRef)| {
+        let mut m = json["materials"][*mi].clone();
+        if let Some(o) = m.as_object_mut() {
+            o.remove("extras");
+        }
+        let mut t = tex.clone();
+        let mut names: Vec<String> = t.set.drain(..).map(|x| x.0).collect();
+        names.extend(t.per.drain(..).map(|x| x.0));
+        names.sort();
+        (
+            name.clone(),
+            m.to_string(),
+            serde_json::to_string(&t).unwrap_or_default(),
+            names,
+        )
+    };
+    let keys: Vec<_> = todo.iter().map(key).collect();
+    let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+    for i in 0..todo.len() {
+        match (0..i).find(|&j| keys[j] == keys[i] && out.contains_key(&j)) {
+            Some(j) => out.get_mut(&j).map(|v| v.push(i)).unwrap_or(()),
+            None => {
+                out.insert(i, vec![i]);
+            }
+        }
+    }
+    out
+}
+
+/// Removes the materials no primitive uses any more and renumbers the references.
+fn drop_materials(json: &mut serde_json::Value, dropped: &[usize]) {
+    if dropped.is_empty() {
+        return;
+    }
+    let Some(mats) = json["materials"].as_array_mut() else {
+        return;
+    };
+    let n = mats.len();
+    let mut new = vec![usize::MAX; n];
+    let mut k = 0;
+    for (i, slot) in new.iter_mut().enumerate() {
+        if !dropped.contains(&i) {
+            *slot = k;
+            k += 1;
+        }
+    }
+    let mut i = 0;
+    mats.retain(|_| {
+        i += 1;
+        !dropped.contains(&(i - 1))
+    });
+    if let Some(meshes) = json["meshes"].as_array_mut() {
+        for p in meshes
+            .iter_mut()
+            .filter_map(|m| m["primitives"].as_array_mut())
+            .flatten()
+        {
+            if let Some(mi) = p["material"].as_u64() {
+                p["material"] = serde_json::json!(new[mi as usize]);
+            }
+        }
+    }
 }
 
 /// Normal map of `mat(detail=)`: a tileable `.ftex` whose `height` is fine relief repeated every

@@ -569,14 +569,22 @@ fn tint_at(g: &Glb, x: f32) -> [f32; 3] {
 
 /// Mean base colour (0..1) seen by the vertices whose (position, normal) pass `keep`.
 fn tint_where(g: &Glb, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f32; 3] {
-    let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
+    tint_prim(g, 0, keep)
+}
+
+/// [`tint_where`] on primitive `prim` of the first mesh.
+fn tint_prim(g: &Glb, prim: usize, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f32; 3] {
+    let at = &g.json["meshes"][0]["primitives"][prim]["attributes"];
     let (p, _) = g
         .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
         .unwrap();
     let (nrm, _) = g
         .accessor_f32(at["NORMAL"].as_u64().unwrap() as usize)
         .unwrap();
-    let uv = uvs(g);
+    let (uv, _) = g
+        .accessor_f32(at["TEXCOORD_0"].as_u64().unwrap() as usize)
+        .unwrap();
+    let uv: Vec<[f32; 2]> = uv.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
     let img = &g.json["images"][0];
     let bytes = g
         .blob(img["bufferView"].as_u64().unwrap() as usize)
@@ -1585,7 +1593,7 @@ fn script_order_maps_z_up_axes() {
 #[test]
 fn bake_extension_outputs() {
     let src = "size 32 tile\nbase = rgb(0.5)\ncoat = 1\ncoat_rough = 0.1\nior = 1.45\n\
-               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90\ntransmission = 0.8";
+               sheen = #ff0000\nspecular = 0.5\naniso = 0.4\naniso_rot = 90\ntransmission = 0.8\nsubsurface = #ff0000";
     let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
     assert!(crate::glb::validate_bytes(&g.to_bytes().unwrap()).is_empty());
     let x = &g.json["materials"][0]["extensions"];
@@ -1620,7 +1628,11 @@ fn bake_extension_outputs() {
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
-    assert_eq!(used.len(), 6, "{used:?}");
+    assert_eq!(used.len(), 7, "{used:?}");
+    let sss = &x["KHR_materials_diffuse_transmission"];
+    assert_eq!(sss["diffuseTransmissionFactor"], 1.0);
+    assert_eq!(sss["diffuseTransmissionColorFactor"][0], 1.0);
+    assert_eq!(sss["diffuseTransmissionColorFactor"][1], 0.0);
     assert!(
         (x["KHR_materials_transmission"]["transmissionFactor"]
             .as_f64()
@@ -1910,4 +1922,122 @@ fn bake_look_headers_and_vertex_colours() {
         "{:?}",
         rep.warnings
     );
+}
+
+#[test]
+fn bake_same_material_with_other_params_shares_one_atlas() {
+    // two mat("touche") with the same .ftex: one sets teinte (box at x=0, no id), the other
+    // lists it per instance (ids 1, 2 at x=1, 2) -> one material, one atlas, 3 cells
+    let src = "size 64\nparam teinte = #ffffff\nbase = teinte";
+    let one = TexRef {
+        set: vec![("teinte".into(), TexVal::Str("#ff0000".into()))],
+        ..tex(src)
+    };
+    let two = TexRef {
+        per: vec![(
+            "teinte".into(),
+            vec![TexVal::Str("#00ff00".into()), TexVal::Str("#0000ff".into())],
+        )],
+        ..tex(src)
+    };
+    let mut m = three_boxes(false);
+    m.materials = [one, two]
+        .into_iter()
+        .map(|t| Material {
+            name: "touche".into(),
+            tex: Some(Box::new(t)),
+            ..Material::default()
+        })
+        .collect();
+    let per_box = m.faces.len() / 3;
+    for (i, f) in m.faces.iter_mut().enumerate() {
+        let k = (i / per_box) as u32;
+        f.mat_id = u16::from(k > 0);
+        f.inst = k;
+    }
+    let (g, rep) = bake(&m);
+    assert_clean(&g, 1);
+    assert_eq!(g.json["materials"].as_array().unwrap().len(), 1);
+    assert!(
+        rep.lines[0].contains("3 instances, 3 variants"),
+        "{}",
+        rep.lines[0]
+    );
+    assert!(rep.lines[0].contains("2 materials 'touche' share one atlas"));
+    let near = |x: f32| move |p: &[f32], _: &[f32]| (p[0] - x).abs() < 0.2;
+    let (a, b, c) = (
+        tint_prim(&g, 0, near(0.0)),
+        tint_prim(&g, 1, near(1.0)),
+        tint_prim(&g, 1, near(2.0)),
+    );
+    assert!(a[0] > 0.8 && a[1] < 0.2, "x=0 red: {a:?}");
+    assert!(b[1] > 0.8 && b[0] < 0.2, "x=1 green: {b:?}");
+    assert!(c[2] > 0.8 && c[0] < 0.2, "x=2 blue: {c:?}");
+}
+
+/// Positions of primitive `prim` of the first mesh.
+fn prim_positions(g: &Glb, prim: usize) -> Vec<[f32; 3]> {
+    let at = &g.json["meshes"][0]["primitives"][prim]["attributes"];
+    let (p, _) = g
+        .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
+        .unwrap();
+    p.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect()
+}
+
+#[test]
+fn shells_close_over_sharp_edges_and_lean_with_comb() {
+    let fur = |comb: &str| {
+        let src = format!("size 64 tile\nshells 4 0.02\nbase = rgb(0.5)\nalpha = 1\n{comb}");
+        bake(&textured(make_box(0.2, 0.2, 0.2, 1), tex(&src))).0
+    };
+    let g = fur("");
+    let mats = g.json["materials"].as_array().unwrap();
+    assert_eq!(mats.len(), 5, "skin + 4 layers");
+    assert!(mats[0].get("alphaMode").is_none(), "the skin stays opaque");
+    let cut: Vec<f64> = mats[1..]
+        .iter()
+        .map(|m| {
+            assert_eq!(m["alphaMode"], "MASK");
+            m["alphaCutoff"].as_f64().unwrap()
+        })
+        .collect();
+    assert!(cut.windows(2).all(|w| w[0] < w[1]), "{cut:?}");
+    let img = &mats[0]["pbrMetallicRoughness"]["baseColorTexture"]["index"];
+    assert!(mats[1..]
+        .iter()
+        .all(|m| &m["pbrMetallicRoughness"]["baseColorTexture"]["index"] == img));
+    // top layer: the copies of a corner (one per face) stay together, 2 cm out diagonally
+    let top = prim_positions(&g, 4);
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+    let skin = prim_positions(&g, 0);
+    for (i, p) in skin.iter().enumerate() {
+        for (j, q) in skin.iter().enumerate() {
+            if near(*p, *q) {
+                assert!(
+                    near(top[i], top[j]),
+                    "split corner {:?} / {:?}",
+                    top[i],
+                    top[j]
+                );
+            }
+        }
+    }
+    let out = (0..3)
+        .map(|k| (top[0][k] - skin[0][k]).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    assert!((out - 0.02).abs() < 2e-3, "{out}");
+    // comb along u leans the tips sideways, within the faces' planes
+    let combed = prim_positions(&fur("comb = vec(1, 0)"), 4);
+    let shift: f32 = combed
+        .iter()
+        .zip(&top)
+        .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt())
+        .sum::<f32>()
+        / top.len() as f32;
+    assert!(shift > 0.005, "{shift}");
+    let e = crate::build("size 64 tile\nbase = rgb(0.5)\ncomb = 1", 1)
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("vec2"), "{e}");
 }

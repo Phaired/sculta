@@ -1,4 +1,4 @@
-//! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`, `transmission`): 8-bit planes, constants
+//! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`, `transmission`, `subsurface`): 8-bit planes, constants
 //! detected across the programs of a material, and their glTF `KHR_materials_*` wiring (a
 //! constant becomes a factor, a varying output a lossless map).
 use super::encode::{png_bytes, q8, Maps};
@@ -242,6 +242,29 @@ pub(super) fn wire(
         let mut e = Map::new();
         put(&mut e, &tr, "transmissionFactor", "transmissionTexture", t);
         glb.set_material_extension(mi, "KHR_materials_transmission", Value::Object(e));
+    }
+    // subsurface: diffuse light through the surface, tinted (factor 1 × colour)
+    let is = extra("subsurface");
+    let ss = val(is);
+    if set(is) && !matches!(ss, Val::Fixed(x) if x == [0.0; 3]) {
+        let mut e = Map::new();
+        e.insert("diffuseTransmissionFactor".into(), json!(1.0));
+        match ss {
+            Val::Fixed(x) => {
+                e.insert(
+                    "diffuseTransmissionColorFactor".into(),
+                    json!(x.map(srgb_lin)),
+                );
+            }
+            Val::Map(p) => {
+                let t = image(glb, 3, p.to_vec(), "subsurface")?;
+                e.insert(
+                    "diffuseTransmissionColorTexture".into(),
+                    json!({ "index": t }),
+                );
+            }
+        }
+        glb.set_material_extension(mi, "KHR_materials_diffuse_transmission", Value::Object(e));
     }
     Ok((bytes, warn))
 }

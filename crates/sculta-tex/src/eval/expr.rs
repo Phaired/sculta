@@ -11,11 +11,14 @@ impl Cx {
         err(self.line, m)
     }
 
+    /// Seed of a call: its own per call site, or, with `seed=k` (k ≠ 0), the same for every
+    /// call that passes k, so `voronoi(p, seed=1)` and `voronoi(q, seed=1)` share their cells.
     pub(super) fn next_seed(&mut self, user: u32) -> u32 {
         self.site += 1;
-        noise::hash_u32(
-            self.seed ^ self.site.wrapping_mul(0x85eb_ca6b) ^ user.wrapping_mul(0xc2b2_ae35),
-        )
+        if user != 0 {
+            return noise::hash_u32(self.seed ^ user.wrapping_mul(0xc2b2_ae35) ^ 0x5EED);
+        }
+        noise::hash_u32(self.seed ^ self.site.wrapping_mul(0x85eb_ca6b))
     }
 
     pub(super) fn num(&mut self, e: &Expr, what: &str) -> R {
@@ -38,7 +41,7 @@ impl Cx {
                 slots: &[],
                 blurs: &[],
                 res: 1,
-                tile: false,
+                tile: [false; 2],
                 mesh: &[0.0; MESH_W],
                 ink: &Cell::new(f32::INFINITY),
                 taint: &[],
@@ -216,6 +219,14 @@ impl Cx {
                     // `.local`: the 3rd row keeps the scale (d local / d uv) for the anti-aliasing of text()
                     let lin = match (t, f.as_str()) {
                         (Ty::Rec(..), "local") => [[0.0; 2], [0.0; 2], l[2]],
+                        // a cell centre in units of p moves with p: a pattern of it repeats
+                        // with the tile (`noise(v.cell*0.5)`)
+                        (Ty::Rec(b, _), "cell" | "center")
+                            if BRICKS[b as usize].periodic
+                                && BRICKS[b as usize].name != "cells" =>
+                        {
+                            [l[0], l[1], [0.0; 2]]
+                        }
                         // distance in units of p: its scale, for fill()/stroke()
                         (Ty::Rec(b, _), f) if BRICKS[b as usize].dist.contains(&f) => {
                             lin_sc([l[0][0].hypot(l[0][1]).max(l[1][0].hypot(l[1][1])), 0.0])
@@ -350,7 +361,7 @@ impl Cx {
     /// image period holds a whole number (at least `fit`; None: as is) of lattice periods, whichever uv
     /// axis it follows (swapped, mirrored or mixed in a rational ratio such as 45°).
     pub(super) fn coord(
-        &self,
+        &mut self,
         p: N,
         t: Ty,
         l: &Lin,
@@ -367,8 +378,31 @@ impl Cx {
         let mut per = [0; 2];
         if let (true, Some(min_per)) = (self.tile, fit) {
             for i in 0..t.w() as usize {
-                match tile_fit(l[i], min_per) {
-                    Ok(Some((s, n))) => (sc[i], per[i]) = (s, n),
+                // only the axes that repeat constrain the frequency
+                let row = [
+                    if self.wrap[0] { l[i][0] } else { 0.0 },
+                    if self.wrap[1] { l[i][1] } else { 0.0 },
+                ];
+                match tile_fit(row, min_per) {
+                    Ok(Some((s, n))) => {
+                        // rounding to whole periods moves the frequency a little; a turned
+                        // coordinate may only repeat at a far higher (or lower) one
+                        if !(0.75..=1.34).contains(&s) {
+                            let why = if super::axis_scale(row).is_some() {
+                                "whole periods across the image"
+                            } else {
+                                "a turned coordinate repeats at 0°, 45°, 90° or atan(a/b) for small a, b: 26.57°, 18.43°…"
+                            };
+                            let msg = format!(
+                                "line {}: {fname}: with `tile`, the coordinate's frequency becomes {s:.2}× to repeat ({why})",
+                                self.line
+                            );
+                            if !self.warn.contains(&msg) {
+                                self.warn.push(msg);
+                            }
+                        }
+                        (sc[i], per[i]) = (s, n)
+                    }
                     Ok(None) => {}
                     Err(r) => {
                         return self.e(format!(
@@ -383,6 +417,7 @@ impl Cx {
             pw: t.w(),
             sc,
             per,
+            d: [l[0], l[1]],
         })
     }
 
@@ -729,6 +764,7 @@ impl Cx {
                         pw: 3,
                         sc: [1.0; 2],
                         per: [0; 2],
+                        d: [[0.0; 2]; 2],
                     }
                 } else {
                     // a value-noise lattice needs 2 cells per period (1 cell = one flat value)
@@ -761,14 +797,18 @@ impl Cx {
                 if t != Ty::V2 {
                     return self.e(format!("warp expects a vec2 coordinate, got {}", t.name()));
                 }
-                let c = self.coord(p, t, &l, name, Some(2))?;
+                // warp returns p moved by a noise: fitting only sets the noise's frequency
+                let c = self.coord(p, t, &l, name, Some(1))?;
                 let s = self.next_seed(pr[3] as u32);
-                // integer freq to stay periodic
-                let fq = if self.tile {
+                // integer freq to stay periodic; a noise lattice needs 2 cells per period
+                let mut fq = if self.tile {
                     pr[2].round().max(1.0)
                 } else {
                     pr[2]
                 };
+                if self.tile && c.per.iter().any(|&n| n > 0 && (n as f32 * fq) < 2.0) {
+                    fq *= 2.0;
+                }
                 Ok((
                     N::Warp(Box::new(c), pr[0], (pr[1] as u32).clamp(1, 8), fq, s),
                     Ty::V2,
@@ -816,6 +856,7 @@ impl Cx {
                     },
                     grad: false,
                     dist: false,
+                    shadow: None,
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -873,9 +914,80 @@ impl Cx {
                     radius: 0.0,
                     grad: false,
                     dist: true,
+                    shadow: None,
                 });
                 // a distance in uv units: fill()/stroke() anti-alias it like a shape
                 Ok((N::Blur(k, 1), Ty::F, lin_sc([1.0, 0.0])))
+            }
+            "shadow" => {
+                // shadow(h, dir=vec(1,1), len=0.1, soft=0.02): cast shadow of a height
+                self.argc(name, pos, 1, 4)?;
+                let arg = |k: usize, key: &str| {
+                    named
+                        .iter()
+                        .find(|x| x.0 == key)
+                        .map(|x| &x.1)
+                        .or(pos.get(k))
+                };
+                if let Some((n, _)) = named
+                    .iter()
+                    .find(|x| !matches!(x.0.as_str(), "dir" | "len" | "soft"))
+                {
+                    return self.e(format!(
+                        "shadow has no named argument '{n}' (dir, len, soft)"
+                    ));
+                }
+                let (a, t, _) = self.num(&pos[0], name)?;
+                if t != Ty::F {
+                    return self.e(format!("shadow expects a float height, got {}", t.name()));
+                }
+                let dir = match arg(1, "dir") {
+                    None => [1.0, 1.0],
+                    Some(e) => {
+                        let (n, t, _) = self.num(e, name)?;
+                        match (konst(&n), t) {
+                            (Some(k), Ty::V2) if k[0].is_finite() && k[1].is_finite() => {
+                                [k[0], k[1]]
+                            }
+                            _ => {
+                                return self.e(
+                                    "shadow: 'dir' must be a constant vec2 (where shadows fall, e.g. vec(1,1))",
+                                )
+                            }
+                        }
+                    }
+                };
+                let norm = dir[0].hypot(dir[1]);
+                if norm < 1e-6 {
+                    return self.e("shadow: 'dir' must not be zero");
+                }
+                let len = self.konst_arg(name, "len", arg(2, "len"), 0.1)?;
+                let soft = self.konst_arg(name, "soft", arg(3, "soft"), 0.02)?;
+                if self.mesh {
+                    return self
+                        .e("shadow() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad/dist/shadow passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
+                let k = self.blurs.len() as u16;
+                self.blurs.push(BlurPass {
+                    stmt: self.out.len(),
+                    node: a,
+                    w: 1,
+                    radius: 0.0,
+                    grad: false,
+                    dist: false,
+                    shadow: Some([
+                        dir[0] / norm,
+                        dir[1] / norm,
+                        len.clamp(1e-4, 1.0),
+                        soft.max(1e-4),
+                    ]),
+                });
+                Ok((N::Blur(k, 1), Ty::F, LZ))
             }
             "dither" => {
                 self.argc(name, pos, 1, 3)?;

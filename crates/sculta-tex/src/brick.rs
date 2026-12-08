@@ -80,6 +80,10 @@ pub struct Prep<'a> {
     /// Linear info of the record (`.local` reads row 2); zero by default.
     pub out: Lin,
     pub tile: bool,
+    /// Per coordinate component: it must repeat (it varies along an axis that tiles).
+    pub fit: [bool; 2],
+    /// The program's seed (fields shared by several calls derive from it).
+    pub seed: u32,
 }
 
 /// Point where a pattern is evaluated.
@@ -143,6 +147,9 @@ pub const BRICKS: &[Brick] = &[
             ("edge", 2, 1),
             ("id", 3, 1),
             ("cell", 4, 2),
+            // the same centre under the name every pattern uses for a position
+            ("center", 4, 2),
+            ("vtx", 6, 1),
         ],
         vec2: false,
         reserved: true,
@@ -153,7 +160,15 @@ pub const BRICKS: &[Brick] = &[
         fold: None,
         eval: |a, k, o| {
             let v = noise::voronoi(a.x, a.y, a.c.per, a.seed, k[0]);
-            o[..6].copy_from_slice(&[v.f1, v.f2, v.edge, v.id, v.cx / a.c.sc[0], v.cy / a.c.sc[1]]);
+            o[..7].copy_from_slice(&[
+                v.f1,
+                v.f2,
+                v.edge,
+                v.id,
+                v.cx / a.c.sc[0],
+                v.cy / a.c.sc[1],
+                v.vtx,
+            ]);
         },
     },
     Brick {
@@ -283,19 +298,25 @@ pub const BRICKS: &[Brick] = &[
         fields: &[("t", 0, 1)],
         vec2: false,
         reserved: false,
-        periodic: false,
+        // with `tile` a linear coordinate is fitted to whole periods and the offset repeats
+        periodic: true,
         seeded: true,
         dist: &[],
         prep: None,
         fold: None,
-        eval: |a, k, o| o[0] = noise::irregular(a.x, k[0], a.seed),
+        eval: |a, k, o| {
+            o[0] = noise::irregular_p(a.x, k[0], a.seed, a.c.per[0]) / a.c.sc[0];
+        },
     },
     Brick {
         name: "scatter",
         params: &[
             r("density", 0.3, 0.0, 1.0),
-            r("size", 0.3, 0.01, 0.5),
+            r("size", 0.3, 0.01, 2.0),
             r("spin", 1.0, 0.0, 1.0),
+            i("n", 1.0, 1.0, 4.0),
+            r("cluster", 0.0, 0.0, 1.0),
+            r("aspect", 1.0, 0.05, 1.0),
         ],
         fields: &[
             ("mask", 0, 1),
@@ -319,7 +340,15 @@ pub const BRICKS: &[Brick] = &[
         }),
         fold: None,
         eval: |a, k, o| {
-            let s = noise::scatter(a.x, a.y, a.c.per, a.seed, k[0], k[1]);
+            let s = noise::scatter_n(
+                a.x,
+                a.y,
+                a.c.per,
+                a.seed,
+                k[0],
+                k[1],
+                [k[3], k[4], k[2], k[5]],
+            );
             let m = 1.0 - ((s.d - 0.85) / 0.15).clamp(0.0, 1.0);
             // position in the spot, turned by its own angle (up to `spin` turns)
             let (sn, cs) = (std::f32::consts::TAU * k[2] * s.turn).sin_cos();
@@ -344,6 +373,7 @@ pub const BRICKS: &[Brick] = &[
             ("local", 1, 2),
             ("cell", 3, 2),
             ("edge", 5, 1),
+            ("vtx", 6, 1),
         ],
         vec2: false,
         reserved: false,
@@ -371,7 +401,13 @@ pub const BRICKS: &[Brick] = &[
             } else {
                 (fx.min(1.0 - fx) / a.c.sc[0]).min(fy.min(1.0 - fy) / a.c.sc[1])
             };
-            o[..6].copy_from_slice(&[id, fx, fy, ci, cj, edge]);
+            // to the nearest corner
+            let vtx = if a.c.pw == 1 {
+                edge
+            } else {
+                (fx.min(1.0 - fx) / a.c.sc[0]).hypot(fy.min(1.0 - fy) / a.c.sc[1])
+            };
+            o[..7].copy_from_slice(&[id, fx, fy, ci, cj, edge, vtx]);
         },
     },
     Brick {
@@ -464,7 +500,135 @@ pub const BRICKS: &[Brick] = &[
         fold: None,
         eval: chevron,
     },
+    Brick {
+        name: "strands",
+        params: &[
+            r("len", 3.0, 0.1, 8.0),
+            r("width", 0.12, 0.005, 2.0),
+            p("angle", 90.0),
+            r("flow", 0.35, 0.0, 1.0),
+            r("freq", 2.0, 0.0, 32.0),
+            r("taper", 0.8, 0.0, 1.0),
+            i("n", 2.0, 1.0, 4.0),
+            i("field", 0.0, 0.0, 15.0),
+        ],
+        fields: &[
+            ("h", 0, 1),
+            ("t", 1, 1),
+            ("id", 2, 1),
+            ("mask", 3, 1),
+            ("root", 4, 2),
+            // the flow direction here (unit, p axes): `comb = s.dir` leans fur shells with it
+            ("dir", 6, 2),
+        ],
+        vec2: true,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &[],
+        // the flow lives in uv: calls with the same `field` bend the same way, whatever their scale
+        prep: Some(|x| {
+            let f = x.k[7] as u32;
+            x.k[7] =
+                (noise::hash_u32(x.seed ^ f.wrapping_mul(0x51ED_27A3) ^ 0xF10) & 0xFF_FFFF) as f32;
+            Ok(())
+        }),
+        fold: None,
+        eval: strands,
+    },
+    Brick {
+        name: "panels",
+        params: &[
+            i("depth", 4.0, 1.0, 8.0),
+            r("min", 0.12, 0.01, 0.5),
+            r("gap", 0.02, 0.0, 0.5),
+            r("bevel", 0.02, 0.0, f32::INFINITY),
+        ],
+        fields: &[
+            ("mask", 0, 1),
+            ("id", 1, 1),
+            ("edge", 2, 1),
+            ("local", 3, 2),
+            ("center", 5, 2),
+            ("size", 7, 2),
+            ("level", 9, 1),
+        ],
+        vec2: true,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &["edge"],
+        prep: None,
+        fold: None,
+        eval: panels,
+    },
 ];
+
+/// Recursive cuts of each unit cell (hull plating): each level halves the panel across its
+/// longer side at 1/4, 1/3, 1/2, 2/3 or 3/4, never below `min`; deeper levels stop more often.
+fn panels(a: &At, k: &[f32], o: &mut [f32]) {
+    let (depth, min, gap, bevel) = (k[0] as u32, k[1], k[2], k[3]);
+    let (i, j) = (a.x.floor(), a.y.floor());
+    let ci = fold_per(i as i32, a.c.per[0]);
+    let cj = fold_per(j as i32, a.c.per[1]);
+    let mut h = noise::h2(ci, cj, a.seed ^ 0x9A4E);
+    let (mut lo, mut hi) = ([i, j], [i + 1.0, j + 1.0]);
+    let mut level = 0.0;
+    for d in 0..depth {
+        let r = |n: u32| noise::u01(noise::hash_u32(h ^ n));
+        if d > 0 && r(7) < 0.12 * d as f32 {
+            break;
+        }
+        let size = [hi[0] - lo[0], hi[1] - lo[1]];
+        let mut ax = if size[0] > 1.5 * size[1] {
+            0
+        } else if size[1] > 1.5 * size[0] {
+            1
+        } else {
+            (r(3) < 0.5) as usize
+        };
+        if size[ax] < 2.0 * min {
+            ax = 1 - ax;
+            if size[ax] < 2.0 * min {
+                break;
+            }
+        }
+        const CUTS: [f32; 5] = [0.25, 1.0 / 3.0, 0.5, 2.0 / 3.0, 0.75];
+        let mut t = CUTS[(noise::hash_u32(h ^ 11) % 5) as usize];
+        if size[ax] * t.min(1.0 - t) < min {
+            t = 0.5;
+        }
+        let cut = lo[ax] + t * size[ax];
+        let p = if ax == 0 { a.x } else { a.y };
+        if p < cut {
+            hi[ax] = cut;
+            h = noise::hash_u32(h ^ 0x51);
+        } else {
+            lo[ax] = cut;
+            h = noise::hash_u32(h ^ 0xA3);
+        }
+        level += 1.0;
+    }
+    let e = (a.x - lo[0])
+        .min(hi[0] - a.x)
+        .min(a.y - lo[1])
+        .min(hi[1] - a.y);
+    let m = ((e - 0.5 * gap) / bevel.max(1e-6)).clamp(0.0, 1.0);
+    let sc = 0.5 * (a.c.sc[0] + a.c.sc[1]);
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    o[..10].copy_from_slice(&[
+        m * m * (3.0 - 2.0 * m),
+        noise::u01(noise::hash_u32(h ^ 0x1D)),
+        e / sc,
+        (a.x - lo[0]) / size[0],
+        (a.y - lo[1]) / size[1],
+        0.5 * (lo[0] + hi[0]) / a.c.sc[0],
+        0.5 * (lo[1] + hi[1]) / a.c.sc[1],
+        size[0] / a.c.sc[0],
+        size[1] / a.c.sc[1],
+        level,
+    ]);
+}
 
 use std::f32::consts::{FRAC_1_SQRT_2, SQRT_2};
 
@@ -588,12 +752,100 @@ fn chevron(a: &At, k: &[f32], o: &mut [f32]) {
     plank(a, k, p, period, o)
 }
 
+/// Strands (fur, hair, grass): `n` roots per unit cell, each a tapered stroke `len` cells
+/// long made of two segments that follow a flow field (`angle` turned by up to `flow` half
+/// turns of a smooth noise of frequency `freq`); the topmost strand under the point wins.
+fn strands(a: &At, k: &[f32], o: &mut [f32]) {
+    let (len, width, angle, flow, freq, taper) = (k[0], k[1], k[2], k[3], k[4], k[5]);
+    let n = k[6] as u32;
+    let per = a.c.per;
+    // flow noise over uv (`freq` cycles across the image, whole ones when tiled), shared by
+    // the calls of the same `field`
+    let tiled = per[0] > 0 || per[1] > 0;
+    let fp = if tiled {
+        (freq.round() as i32).max(1)
+    } else {
+        0
+    };
+    let fq = if tiled { fp as f32 } else { freq };
+    let fseed = k[7] as u32;
+    let seed = a.seed;
+    let dir = |x: f32, y: f32| {
+        let f = match a.c.uv(x, y) {
+            Some([u, v]) => noise::perlin(u * fq, v * fq, [fp; 2], fseed) - 0.5,
+            None => 0.0,
+        };
+        let t = (angle + flow * 360.0 * f).to_radians();
+        (t.cos(), t.sin())
+    };
+    let seg = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| {
+        let (dx, dy) = (bx - ax, by - ay);
+        let l2 = (dx * dx + dy * dy).max(1e-12);
+        let s = (((px - ax) * dx + (py - ay) * dy) / l2).clamp(0.0, 1.0);
+        ((px - ax - s * dx).hypot(py - ay - s * dy), s)
+    };
+    let reach = (len + width).ceil() as i32;
+    let (cx, cy) = (a.x.floor() as i32, a.y.floor() as i32);
+    let mut best = [0.0f32; 6];
+    for j in cy - reach..=cy + reach {
+        for i in cx - reach..=cx + reach {
+            for r in 0..n {
+                let h = noise::h2(
+                    fold_per(i, per[0]),
+                    fold_per(j, per[1]),
+                    seed ^ r.wrapping_mul(0x9E37),
+                );
+                let (x0, y0) = (
+                    i as f32 + noise::u01(h),
+                    j as f32 + noise::u01(noise::hash_u32(h ^ 1)),
+                );
+                if (a.x - x0).hypot(a.y - y0) > len + width {
+                    continue;
+                }
+                let l = 0.5 * len * (0.75 + 0.5 * noise::u01(noise::hash_u32(h ^ 2)));
+                let (d0x, d0y) = dir(x0, y0);
+                let (x1, y1) = (x0 + d0x * l, y0 + d0y * l);
+                let (d1x, d1y) = dir(x1, y1);
+                let (x2, y2) = (x1 + d1x * l, y1 + d1y * l);
+                let (e0, s0) = seg(a.x, a.y, x0, y0, x1, y1);
+                let (e1, s1) = seg(a.x, a.y, x1, y1, x2, y2);
+                let (e, t) = if e0 <= e1 {
+                    (e0, 0.5 * s0)
+                } else {
+                    (e1, 0.5 + 0.5 * s1)
+                };
+                let w = 0.5 * width * (1.0 - taper * t);
+                if e >= w {
+                    continue;
+                }
+                let m = 1.0 - e / w.max(1e-6);
+                let hgt = m.sqrt() * (1.0 - 0.35 * t);
+                if hgt > best[0] {
+                    best = [hgt, t, noise::u01(noise::hash_u32(h ^ 3)), 1.0, x0, y0];
+                }
+            }
+        }
+    }
+    let cov = (best[0] * 4.0).min(1.0);
+    let (dx, dy) = dir(a.x, a.y);
+    o[..8].copy_from_slice(&[
+        best[0],
+        best[1],
+        best[2],
+        cov,
+        best[4] / a.c.sc[0],
+        best[5] / a.c.sc[1],
+        dx,
+        dy,
+    ]);
+}
+
 /// Rows of hexagons; with `tile`, the cell count (within ±25 % of the asked one, an even
 /// row count) that keeps them closest to regular: `pos*6` on a square tile gets 7 × 8.
 fn hex_prep(x: &mut Prep) -> Result<(), String> {
     fit_rows(x, 1.0, HEX_H, 0.5)?;
     let [n0, m0] = x.c.per;
-    if !x.tile || n0 <= 0 || m0 <= 0 {
+    if !x.tile || n0 <= 0 || m0 <= 0 || x.fit != [true; 2] {
         return Ok(());
     }
     // asked size of the image in cells (columns, rows)
@@ -782,12 +1034,12 @@ fn fit_rows(x: &mut Prep, w: f32, h: f32, off: f32) -> Result<(), String> {
         crate::eval::axis_scale(l[1]).unwrap_or(0.0),
     );
     if x.tile {
-        if px > 1e-4 {
+        if x.fit[0] && px > 1e-4 {
             let n = (px / w).round().max(1.0);
             x.c.sc[0] = n * w / px;
             per[0] = n as i32;
         }
-        if py > 1e-4 {
+        if x.fit[1] && py > 1e-4 {
             let mut m = 1.0;
             while m < 8.0 && ((off * m).fract() > 0.02 && (off * m).fract() < 0.98) {
                 m += 1.0;
@@ -888,6 +1140,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         let at = |x: f32, y: f32| {
             let mut o = [0.0f32; LANES];
@@ -929,6 +1182,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         let mut k = [0.0, 0.05];
         let mut x = Prep {
@@ -937,6 +1191,8 @@ mod tests {
             l: &l,
             out: [[0.0; 2]; 3],
             tile: true,
+            fit: [true; 2],
+            seed: 1,
         };
         hex_prep(&mut x).unwrap();
         let (sc, per) = (x.c.sc, x.c.per);
@@ -954,6 +1210,7 @@ mod tests {
             pw: 2,
             sc: [1.0, 1.0],
             per: [0, 0],
+            d: [[1.0, 0.0], [0.0, 1.0]],
         };
         for (f, n) in [
             (herringbone as fn(&At, &[f32], &mut [f32]), 3.0),

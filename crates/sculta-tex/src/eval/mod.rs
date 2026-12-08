@@ -135,6 +135,23 @@ pub struct Coord {
     pub pw: u8,
     pub sc: [f32; 2],
     pub per: [i32; 2],
+    /// d(component)/d(uv) before fitting (rows x, y): maps the coordinate back to uv.
+    pub d: [[f32; 2]; 2],
+}
+
+impl Coord {
+    /// uv of the fitted coordinate (x, y), up to a constant offset; None if it does not span uv.
+    pub fn uv(&self, x: f32, y: f32) -> Option<[f32; 2]> {
+        let a = [0, 1].map(|i| self.d[i].map(|v| v * self.sc[i]));
+        let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        if self.pw != 2 || det.abs() < 1e-9 {
+            return None;
+        }
+        Some([
+            (a[1][1] * x - a[0][1] * y) / det,
+            (a[0][0] * y - a[1][0] * x) / det,
+        ])
+    }
 }
 
 #[derive(Debug)]
@@ -255,6 +272,9 @@ pub struct BlurPass {
     pub grad: bool,
     /// `dist`: the buffer keeps the signed distance (uv units) to the border of `node` > 0.5.
     pub dist: bool,
+    /// `shadow`: the buffer keeps the cast shadow of the height `node`: (direction the shadows
+    /// fall, unit vector in uv; length cast by a step of 1; softness), see [`crate::noise::shadow`].
+    pub shadow: Option<[f32; 4]>,
 }
 
 pub struct Compiled {
@@ -272,8 +292,13 @@ pub struct Compiled {
     pub emit: Option<(u16, Ty)>,
     /// Outputs of [`EXTRAS`] the source sets: (index in `EXTRAS`, slot, type).
     pub extras: Vec<(usize, u16, Ty)>,
+    /// `comb` output (vec2, uv axes): where fur shells lean, read per vertex (see
+    /// [`crate::sample`]); not an image.
+    pub comb: Option<u16>,
     pub size: u32,
     pub tile: bool,
+    /// Axes that repeat (u, v), see [`crate::parse::Program::wrap`].
+    pub wrap: [bool; 2],
     pub aa: u32,
     pub bump: f32,
     pub look: crate::parse::Look,
@@ -316,7 +341,7 @@ impl Compiled {
     /// images (inputs and parameters are folded into the tree), so one render serves both.
     pub fn render_key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
             self.stmts,
             self.blurs,
             self.nslots,
@@ -329,6 +354,7 @@ impl Compiled {
             self.extras,
             self.size,
             self.tile,
+            self.wrap,
             self.aa,
             self.bump,
             self.stmt_text,
@@ -425,7 +451,10 @@ struct Cx {
     has_text: bool,
     scale: f32,
     tile: bool,
+    wrap: [bool; 2],
     line: usize,
+    /// Compile-time notices (a tiled coordinate whose frequency had to change, ...).
+    warn: Vec<String>,
     vars: HashMap<String, Var>,
     /// String variables (`param label = "17"`, `s = "EVEN"`), usable in text().
     strs: HashMap<String, StrV>,
@@ -509,7 +538,7 @@ pub const SHAPES: &[&str] = &[
 
 /// Functions added after scripts could name things so: not reserved, a `def` of the same
 /// name replaces the built-in and variables may use the names (like [`SHAPES`]).
-pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither"];
+pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither", "shadow"];
 
 /// Every built-in function name: [`FUNCS`], [`SHAPES`], [`LATE`] and the patterns of the registry
 /// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.
@@ -665,8 +694,9 @@ pub struct Extra {
 /// `coat`/`coat_rough` (KHR_materials_clearcoat), `specular` (KHR_materials_specular, 1 = the
 /// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
 /// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
-/// direction in degrees CCW from the image x axis).
-pub const EXTRAS: [Extra; 9] = [
+/// direction in degrees CCW from the image x axis), `transmission` (KHR_materials_transmission),
+/// `subsurface` (KHR_materials_diffuse_transmission: colour of the light through, skin, leaves).
+pub const EXTRAS: [Extra; 10] = [
     Extra {
         name: "coat",
         color: false,
@@ -721,6 +751,12 @@ pub const EXTRAS: [Extra; 9] = [
         default: 0.0,
         range: (0.0, 1.0),
     },
+    Extra {
+        name: "subsurface",
+        color: true,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
 ];
 
 /// Index of the extension output `name` in [`EXTRAS`].
@@ -732,7 +768,7 @@ pub fn extra(name: &str) -> usize {
 }
 
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 15] = [
+pub const OUTPUTS: [&str; 17] = [
     "base",
     "rough",
     "metal",
@@ -748,6 +784,8 @@ pub const OUTPUTS: [&str; 15] = [
     "aniso",
     "aniso_rot",
     "transmission",
+    "subsurface",
+    "comb",
 ];
 
 /// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
@@ -863,7 +901,9 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         has_text: false,
         scale: p.scale,
         tile: p.tile,
+        wrap: p.wrap,
         line: 0,
+        warn: Vec::new(),
         vars: HashMap::new(),
         strs: HashMap::new(),
         records: HashMap::new(),
@@ -955,12 +995,25 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         cx.strs.remove(&s.name);
         cx.vars.insert(s.name.clone(), Var { slot, ty, lin, k });
     }
+    // the line that last sets `name`, for errors about outputs
+    let at = |name: &str| {
+        p.stmts
+            .iter()
+            .rev()
+            .find(|s| s.name == name)
+            .map_or(0, |s| s.line)
+    };
+    let taken = |name: &str| format!(" ('{name}' is an output name: rename a helper variable)");
     let get = |name: &str, want_f: bool| -> Result<Option<u16>, Error> {
         match cx.vars.get(name) {
             None => Ok(None),
             Some(v) if want_f && v.ty != Ty::F => err(
-                0,
-                format!("output '{name}' must be a float, it is a {}", v.ty.name()),
+                at(name),
+                format!(
+                    "output '{name}' must be a float, it is a {}{}",
+                    v.ty.name(),
+                    taken(name)
+                ),
             ),
             Some(v) => Ok(Some(v.slot)),
         }
@@ -998,6 +1051,20 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         get("height", true)?,
         get("alpha", true)?,
     );
+    let comb = match cx.vars.get("comb") {
+        None => None,
+        Some(v) if v.ty != Ty::V2 => {
+            return err(
+                at("comb"),
+                format!(
+                    "output 'comb' must be a vec2 (where fur shells lean, e.g. comb = 0.5*strands(pos*40).dir), it is a {}{}",
+                    v.ty.name(),
+                    taken("comb")
+                ),
+            );
+        }
+        Some(v) => Some(v.slot),
+    };
     let mut extras = vec![];
     for (i, x) in EXTRAS.iter().enumerate() {
         let Some(v) = cx.vars.get(x.name) else {
@@ -1010,12 +1077,13 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         };
         if !ok {
             return err(
-                0,
+                at(x.name),
                 format!(
-                    "output '{}' must be {}, it is a {}",
+                    "output '{}' must be {}, it is a {}{}",
                     x.name,
                     if x.color { "rgb or float" } else { "a float" },
-                    v.ty.name()
+                    v.ty.name(),
+                    taken(x.name)
                 ),
             );
         }
@@ -1025,9 +1093,20 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         .into_iter()
         .flatten()
         .chain(extras.iter().map(|e| e.1))
+        .chain(comb)
         .collect();
     let lazy = lazy_slots(&cx.out, &cx.blurs, &roots, cx.nslots as usize);
-    let warnings = unread_outputs(&cx);
+    let mut warnings = unread_outputs(&cx);
+    for &(i, slot, _) in &extras {
+        if cx.read.contains(&slot) {
+            let n = EXTRAS[i].name;
+            warnings.push(format!(
+                "line {}: '{n}' is an output (a material layer) and is also read: if it is a helper, rename it",
+                at(n)
+            ));
+        }
+    }
+    warnings.extend(cx.warn.iter().cloned());
     let mut slot_stmt = vec![u32::MAX; cx.nslots as usize];
     for (k, (s, _)) in cx.out.iter().enumerate() {
         slot_stmt[*s as usize] = k as u32;
@@ -1035,6 +1114,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
     Ok(Compiled {
         warnings,
         extras,
+        comb,
         rough,
         metal,
         height,
@@ -1048,6 +1128,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         blurs: cx.blurs,
         size: p.size,
         tile: p.tile,
+        wrap: p.wrap,
         aa: p.aa,
         bump: p.bump,
         look: p.look,

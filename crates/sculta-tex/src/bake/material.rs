@@ -20,14 +20,24 @@ pub(super) fn bake_material(
     name: &str,
     tex: &TexRef,
     prims: &[PrimRef],
+    parts: &Parts,
     base_dir: &Path,
     opts: &BakeOpts,
     image_bytes: &mut usize,
 ) -> Result<(String, Vec<String>), String> {
+    // materials sharing this one's `.ftex` (see `share_groups`): the params they all set alike
+    // stay constant, the others become per-instance lists once instances are numbered
+    let common;
+    let tex = if parts.texs.len() > 1 {
+        common = common_part(&parts.texs);
+        &common
+    } else {
+        tex
+    };
     let src = load_source(tex, base_dir, opts)?;
     let order = script_order(&tex.order)?;
     let set = tex_set(tex);
-    let per: Vec<(String, Vec<Value>)> = tex
+    let mut per: Vec<(String, Vec<Value>)> = tex
         .per
         .iter()
         .map(|(k, l)| (k.clone(), l.iter().map(tex_value).collect()))
@@ -60,7 +70,10 @@ pub(super) fn bake_material(
     let mut centers: Vec<[f32; 3]> = vec![];
     // Param index of tagged instances (`inst - 1`); None = untagged component, numbered by `order`.
     let mut fixed: Vec<Option<usize>> = vec![];
-    for &p in prims {
+    // part (sharing material) of each instance
+    let mut inst_part: Vec<usize> = vec![];
+    for (pi, &p) in prims.iter().enumerate() {
+        let part = parts.of.get(pi).copied().unwrap_or(0);
         let (mut g, pos, idx, inst) = read_geo(glb, p, world)?;
         let nt = idx.len() / 3;
         let tri_inst: Vec<u32> = (0..nt).map(|t| inst[idx[t * 3] as usize]).collect();
@@ -88,6 +101,7 @@ pub(super) fn bake_material(
             };
             if l == next {
                 acc.push(([0.0; 3], 0.0));
+                inst_part.push(part);
             }
             let a = &mut acc[(l - base) as usize];
             for c in t * 3..t * 3 + 3 {
@@ -112,12 +126,20 @@ pub(super) fn bake_material(
         .unwrap_or(opts.yup);
     let yup = |c: &[f32; 3]| if is_yup { *c } else { [c[0], c[2], -c[1]] };
     let centers: Vec<[f32; 3]> = centers.iter().map(yup).collect();
-    let free: Vec<usize> = (0..n_inst).filter(|&i| fixed[i].is_none()).collect();
-    let free_centers: Vec<[f32; 3]> = free.iter().map(|&i| centers[i]).collect();
-    let (free_idx, _) = instance_indices(&free_centers, &order, 0.0);
     let mut inst_idx: Vec<usize> = fixed.iter().map(|f| f.unwrap_or(0)).collect();
-    for (&i, &k) in free.iter().zip(&free_idx) {
-        inst_idx[i] = k;
+    let n_parts = parts.texs.len().max(1);
+    for q in 0..n_parts {
+        let free: Vec<usize> = (0..n_inst)
+            .filter(|&i| fixed[i].is_none() && inst_part[i] == q)
+            .collect();
+        let free_centers: Vec<[f32; 3]> = free.iter().map(|&i| centers[i]).collect();
+        let (free_idx, _) = instance_indices(&free_centers, &order, 0.0);
+        for (&i, &k) in free.iter().zip(&free_idx) {
+            inst_idx[i] = k;
+        }
+    }
+    if parts.texs.len() > 1 {
+        per = merge_parts(&parts.texs, &tex.set, &inst_part, &mut inst_idx);
     }
     let n_seed = (tex.variants.max(1) as usize).clamp(1, n_inst.max(1));
     let seed_var = uvgen::assign_variants(&centers, n_seed, seed, 6);
@@ -125,8 +147,7 @@ pub(super) fn bake_material(
     let n_var = variants.len();
 
     // Inputs `face` / `aspect` the .ftex reads and the material does not set itself.
-    let free_input =
-        |n: &str| !tex.set.iter().any(|x| x.0 == n) && !tex.per.iter().any(|x| x.0 == n);
+    let free_input = |n: &str| !tex.set.iter().any(|x| x.0 == n) && !per.iter().any(|x| x.0 == n);
     let by_face = c0.uses_face && free_input("face");
     let by_aspect = c0.uses_aspect && !c0.tile && free_input("aspect");
     // Faces that show the image of a non-tile texture; the others get the edge colour.
@@ -750,7 +771,15 @@ pub(super) fn bake_material(
             MAT_BYTES_WARN / 1024
         ));
     }
-    let s = glb.add_sampler_filtered(wrap, c0.look.nearest);
+    // `tile x` / `tile y`: the other axis clamps (no seam where the image does not repeat)
+    let ax = |w: bool| {
+        if wrap == REPEAT && !w {
+            CLAMP_TO_EDGE
+        } else {
+            wrap
+        }
+    };
+    let s = glb.add_sampler_st(ax(c0.wrap[0]), ax(c0.wrap[1]), c0.look.nearest);
     let base_mime = if maps.alpha.is_some() || c0.look.lossless {
         "image/png"
     } else {
@@ -784,7 +813,8 @@ pub(super) fn bake_material(
     } else if rough_only {
         glb.set_pbr_factors(mi, 1.0, 0.0);
     }
-    if maps.alpha.is_some() {
+    // with fur shells the skin stays opaque: its alpha is the hair height of the layers
+    if maps.alpha.is_some() && c0.look.shells.is_none() {
         glb.set_alpha_blend(mi);
     }
     if c0.look.unlit {
@@ -799,6 +829,40 @@ pub(super) fn bake_material(
         }
     }
     let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
+    let mut fur = String::new();
+    if c0.comb.is_some() && c0.look.shells.is_none() {
+        warn.push(format!(
+            "comb of '{name}' ignored: it leans fur shells (header `shells N LEN`)"
+        ));
+    }
+    if let Some([n, um, pct]) = c0.look.shells {
+        let sh = crate::glb::Shells {
+            n,
+            len: um as f32 * 1e-6,
+            droop: pct as f32 / 100.0,
+        };
+        // `comb`: read at each vertex's uv (wrapped into the tile)
+        let comb = c0.comb.map(|slot| {
+            let c0 = &c0;
+            move |uvs: &[[f32; 2]]| -> Vec<[f32; 2]> {
+                let w: Vec<[f32; 2]> = uvs.iter().map(|u| u.map(|x| x.rem_euclid(1.0))).collect();
+                crate::sample(c0, slot, &w, 256)
+                    .into_iter()
+                    .map(|v| {
+                        [v[0], v[1]].map(|x| {
+                            if x.is_finite() {
+                                x.clamp(-2.0, 2.0)
+                            } else {
+                                0.0
+                            }
+                        })
+                    })
+                    .collect()
+            }
+        });
+        let k = glb.add_shells(mi, sh, world, comb.as_ref().map(|f| f as crate::glb::Comb))?;
+        fur = format!(", {n} fur shells ({k} draws)");
+    }
     *image_bytes += xb;
     warn.extend(xw);
     let text = text_px
@@ -806,7 +870,7 @@ pub(super) fn bake_material(
         .unwrap_or_default();
     Ok((
         format!(
-            "{name}: {info}{text}{}{relief}, verts {nv0}->{nv1}, {} KB",
+            "{name}: {info}{text}{}{relief}{fur}, verts {nv0}->{nv1}, {} KB",
             detail
                 .as_ref()
                 .map(|(_, ds, dt)| format!(", detail {ds}px = {dt} m"))
@@ -818,6 +882,82 @@ pub(super) fn bake_material(
             warn
         },
     ))
+}
+
+/// Materials baked as one (same name, settings and `.ftex`, see `share_groups`): the
+/// `TexRef` of each and the part each primitive comes from. Empty = a single material.
+#[derive(Default)]
+pub(super) struct Parts {
+    pub texs: Vec<TexRef>,
+    pub of: Vec<usize>,
+}
+
+/// The first part with only the params every part sets to the same value.
+fn common_part(texs: &[TexRef]) -> TexRef {
+    let mut t = texs[0].clone();
+    t.per.clear();
+    t.set.retain(|(k, v)| {
+        texs.iter()
+            .all(|o| o.set.iter().any(|(k2, v2)| k2 == k && v2 == v))
+    });
+    t
+}
+
+/// Numbers the instances of all parts one after the other (`inst_idx` becomes global) and
+/// returns, for every param the parts do not share, the list of its value per global instance:
+/// a part's constant, or element `j % len` of its own list.
+fn merge_parts(
+    texs: &[TexRef],
+    common: &[(String, sculta_core::TexVal)],
+    inst_part: &[usize],
+    inst_idx: &mut [usize],
+) -> Vec<(String, Vec<Value>)> {
+    let mut count = vec![0usize; texs.len()];
+    for (&q, &k) in inst_part.iter().zip(inst_idx.iter()) {
+        count[q] = count[q].max(k + 1);
+    }
+    let base: Vec<usize> = count
+        .iter()
+        .scan(0, |b, &n| {
+            let o = *b;
+            *b += n;
+            Some(o)
+        })
+        .collect();
+    for (k, &q) in inst_idx.iter_mut().zip(inst_part) {
+        *k += base[q];
+    }
+    let mut keys: Vec<&String> = texs[0]
+        .set
+        .iter()
+        .map(|x| &x.0)
+        .chain(texs[0].per.iter().map(|x| &x.0))
+        .filter(|k| !common.iter().any(|c| &c.0 == *k))
+        .collect();
+    keys.dedup();
+    keys.iter()
+        .map(|&key| {
+            let vals = texs
+                .iter()
+                .zip(&count)
+                .flat_map(|(t, &n)| {
+                    let one = t.set.iter().find(|x| &x.0 == key).map(|x| tex_value(&x.1));
+                    let list: Vec<Value> = t
+                        .per
+                        .iter()
+                        .find(|x| &x.0 == key)
+                        .map(|x| x.1.iter().map(tex_value).collect())
+                        .unwrap_or_default();
+                    (0..n).map(move |j| match &one {
+                        Some(v) => v.clone(),
+                        None if !list.is_empty() => list[j % list.len()].clone(),
+                        None => Value::Num(0.0),
+                    })
+                })
+                .collect();
+            (key.clone(), vals)
+        })
+        .collect()
 }
 
 /// Assigns instances to variants. Without `per_instance`: one variant per seed. With it: one

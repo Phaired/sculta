@@ -16,18 +16,21 @@ pub struct Buf {
 }
 
 impl Buf {
-    pub(super) fn sample(&self, uv: [f32; 2], tile: bool) -> V {
+    pub(super) fn sample(&self, uv: [f32; 2], tile: [bool; 2]) -> V {
         let r = self.res as f32;
         let (fx, fy) = (uv[0] * r - 0.5, uv[1] * r - 0.5);
         let (x0, y0) = (fx.floor(), fy.floor());
         let (tx, ty) = (fx - x0, fy - y0);
         let n = self.res as i32;
         let idx = |x: i32, y: i32| -> usize {
-            let (x, y) = if tile {
-                (x.rem_euclid(n), y.rem_euclid(n))
-            } else {
-                (x.clamp(0, n - 1), y.clamp(0, n - 1))
+            let w = |v: i32, t: bool| {
+                if t {
+                    v.rem_euclid(n)
+                } else {
+                    v.clamp(0, n - 1)
+                }
             };
+            let (x, y) = (w(x, tile[0]), w(y, tile[1]));
             (y as usize * self.res + x as usize) * self.ch
         };
         let (x0, y0) = (x0 as i32, y0 as i32);
@@ -53,7 +56,8 @@ pub struct Ctx<'a> {
     pub slots: &'a [Cell<V>],
     pub blurs: &'a [Buf],
     pub res: u32,
-    pub tile: bool,
+    /// Axes that wrap (u, v).
+    pub tile: [bool; 2],
     /// Mesh inputs of the sample (zeros outside a surface bake).
     pub mesh: &'a [f32; super::MESH_W],
     /// Smallest cap height (fraction of the image side) of the text whose ink the expression
