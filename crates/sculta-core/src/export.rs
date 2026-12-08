@@ -85,13 +85,16 @@ fn build_gltf_material(
             srgb_to_linear(mat.emissive[2]),
         ];
         obj["emissiveFactor"] = serde_json::json!(em);
-        if (mat.emissive_strength - 1.0).abs() > 1e-4 {
-            used_extensions.insert("KHR_materials_emissive_strength");
-            mat_exts.insert(
-                "KHR_materials_emissive_strength".into(),
-                serde_json::json!({ "emissiveStrength": mat.emissive_strength.max(0.0) }),
-            );
-        }
+    }
+    // a procedural texture may emit (`emit`) without `emissive=`: keep its strength for the bake
+    if (mat.has_emissive() || (mat.tex.is_some() && mat.emissive_strength > 1e-4))
+        && (mat.emissive_strength - 1.0).abs() > 1e-4
+    {
+        used_extensions.insert("KHR_materials_emissive_strength");
+        mat_exts.insert(
+            "KHR_materials_emissive_strength".into(),
+            serde_json::json!({ "emissiveStrength": mat.emissive_strength.max(0.0) }),
+        );
     }
     let trans = mat.transmission.clamp(0.0, 1.0);
     if trans > 1e-4 {

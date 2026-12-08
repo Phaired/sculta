@@ -888,6 +888,18 @@ fn bake_emit_gives_an_emissive_texture() {
     let k = &g.json["materials"][0]["extensions"]["KHR_materials_emissive_strength"];
     let k = k["emissiveStrength"].as_f64().unwrap();
     assert!(k > 3.5 && k <= 4.0, "{k}");
+    // `mat(emissive_strength=)` without `emissive=` multiplies it
+    let mut m = textured(
+        bevelled_slab(),
+        tex("size 32\nbase = rgb(0.1)\nemit = rgb(1,0.5,0)*2"),
+    );
+    m.materials[0].emissive_strength = 3.0;
+    let (g, _) = bake(&m);
+    let k = &g.json["materials"][0]["extensions"]["KHR_materials_emissive_strength"];
+    assert!(
+        (k["emissiveStrength"].as_f64().unwrap() - 6.0).abs() < 1e-4,
+        "{k}"
+    );
     // `emit` must be a colour or a grey level
     let e = crate::build("base = rgb(1)\nemit = vec(1,2)", 1)
         .err()
