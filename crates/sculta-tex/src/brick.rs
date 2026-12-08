@@ -4,7 +4,7 @@
 //! Adding a pattern = one [`Brick`] entry in [`BRICKS`]: the compiler, the field access,
 //! the evaluator, the error messages and the function lists all read this table.
 
-use crate::eval::{Coord, Lin, V};
+use crate::eval::{Coord, Lin};
 use crate::natural::{self, WeaveP, WoodP};
 use crate::noise::{self, BrkP};
 
@@ -89,7 +89,7 @@ pub struct Brick {
     /// Reserved name (a `def` cannot replace it) or overridable like the shapes.
     pub reserved: bool,
     pub prep: Option<PrepFn>,
-    pub eval: fn(&At, &[f32], &mut V),
+    pub eval: fn(&At, &[f32], &mut [f32]),
 }
 
 impl Brick {
@@ -100,7 +100,7 @@ impl Brick {
 }
 
 /// All pattern builtins. Index = `Ty::Rec` / `N::Brick` id.
-pub static BRICKS: &[Brick] = &[
+pub const BRICKS: &[Brick] = &[
     Brick {
         name: "voronoi",
         params: &[r("jitter", 1.0, 0.0, 1.0)],
@@ -116,16 +116,7 @@ pub static BRICKS: &[Brick] = &[
         prep: None,
         eval: |a, k, o| {
             let v = noise::voronoi(a.x, a.y, a.c.per, a.seed, k[0]);
-            *o = [
-                v.f1,
-                v.f2,
-                v.edge,
-                v.id,
-                v.cx / a.c.sc[0],
-                v.cy / a.c.sc[1],
-                0.0,
-                0.0,
-            ];
+            o[..6].copy_from_slice(&[v.f1, v.f2, v.edge, v.id, v.cx / a.c.sc[0], v.cy / a.c.sc[1]]);
         },
     },
     Brick {
@@ -182,7 +173,7 @@ pub static BRICKS: &[Brick] = &[
                 knots: k[7],
             };
             let w = natural::wood(a.x, a.y, a.c.per, a.seed, &wp);
-            *o = [w.t, w.ring, w.pore, w.ray, w.board, w.edge, w.knot, 0.0];
+            o[..7].copy_from_slice(&[w.t, w.ring, w.pore, w.ray, w.board, w.edge, w.knot]);
         },
     },
     Brick {
@@ -220,7 +211,7 @@ pub static BRICKS: &[Brick] = &[
         }),
         eval: |a, k, o| {
             let w = natural::weave(a.x, a.y, a.c.per, a.seed, &weave_p(k));
-            *o = [w.h, w.warp, w.id, w.fiber, w.gap, 0.0, 0.0, 0.0];
+            o[..5].copy_from_slice(&[w.h, w.warp, w.id, w.fiber, w.gap]);
         },
     },
 ];
@@ -290,7 +281,7 @@ fn bond_prep(x: &mut Prep) -> Result<(), String> {
     Ok(())
 }
 
-fn bond(a: &At, k: &[f32], o: &mut V) {
+fn bond(a: &At, k: &[f32], o: &mut [f32]) {
     let bp = BrkP {
         w: k[0],
         h: k[1],
@@ -302,8 +293,27 @@ fn bond(a: &At, k: &[f32], o: &mut V) {
         seed: a.seed,
     };
     let b = noise::bricks(a.x, a.y, &bp);
-    *o = [b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row, 0.0];
+    o[..7].copy_from_slice(&[b.mask, b.id, b.edge, b.lx, b.ly, b.col, b.row]);
 }
+
+/// Lanes of an evaluated value: wide enough for every record (and the 8 of `grid`).
+pub const LANES: usize = {
+    let mut w = 8;
+    let mut i = 0;
+    while i < BRICKS.len() {
+        let f = BRICKS[i].fields;
+        let mut j = 0;
+        while j < f.len() {
+            let e = (f[j].1 + f[j].2) as usize;
+            if e > w {
+                w = e;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    w
+};
 
 /// Registry id of a pattern name.
 pub fn find(name: &str) -> Option<u8> {
@@ -318,11 +328,7 @@ mod tests {
     fn registry_is_consistent() {
         for (n, b) in BRICKS.iter().enumerate() {
             assert_eq!(find(b.name), Some(n as u8));
-            assert!(
-                b.width() as usize <= std::mem::size_of::<V>() / 4,
-                "{}",
-                b.name
-            );
+            assert!(b.width() as usize <= LANES, "{}", b.name);
             for (j, f) in b.fields.iter().enumerate() {
                 assert!(f.2 >= 1 && f.2 <= 3, "{}.{}", b.name, f.0);
                 assert!(

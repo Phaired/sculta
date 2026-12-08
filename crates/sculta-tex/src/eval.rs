@@ -9,8 +9,16 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-pub type V = [f32; 8];
-const Z: V = [0.0; 8];
+/// Value lanes; sized by the widest record of the registry (see [`brick::LANES`]).
+pub type V = [f32; brick::LANES];
+pub const Z: V = [0.0; brick::LANES];
+
+/// A vec3 constant.
+fn v3(c: [f32; 3]) -> V {
+    let mut v = Z;
+    v[..3].copy_from_slice(&c);
+    v
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Ty {
@@ -933,11 +941,7 @@ impl Cx {
                 c[0] = *v;
                 Ok((N::Const(c), Ty::F, LZ))
             }
-            Expr::Col(c) => Ok((
-                N::Const([c[0], c[1], c[2], 0.0, 0.0, 0.0, 0.0, 0.0]),
-                Ty::V3,
-                LZ,
-            )),
+            Expr::Col(c) => Ok((N::Const(v3([c[0], c[1], c[2]])), Ty::V3, LZ)),
             Expr::Str(_) => self.e("a string is only valid as the 1st argument of text()"),
             Expr::Range(..) => {
                 self.e("a..b is only valid in sum/prod/min/max(i, a..b, expression)")
@@ -960,11 +964,7 @@ impl Cx {
                     None if n == "color" => {
                         self.used[2] = true;
                         let c = self.color;
-                        Ok((
-                            N::Const([c[0], c[1], c[2], 0.0, 0.0, 0.0, 0.0, 0.0]),
-                            Ty::V3,
-                            LZ,
-                        ))
+                        Ok((N::Const(v3([c[0], c[1], c[2]])), Ty::V3, LZ))
                     }
                     None if INPUTS.contains(&n.as_str()) => {
                         let i = (n == "aspect") as usize;
@@ -975,11 +975,7 @@ impl Cx {
                     }
                     None if named_color(n).is_some() => {
                         let c = named_color(n).unwrap();
-                        Ok((
-                            N::Const([c[0], c[1], c[2], 0.0, 0.0, 0.0, 0.0, 0.0]),
-                            Ty::V3,
-                            LZ,
-                        ))
+                        Ok((N::Const(v3([c[0], c[1], c[2]])), Ty::V3, LZ))
                     }
                     None => {
                         let mut names: Vec<&str> = self.vars.keys().map(|s| s.as_str()).collect();

@@ -73,7 +73,7 @@ struct Slots {
 impl Slots {
     fn new(n: usize) -> Self {
         Slots {
-            v: vec![Cell::new([0.0f32; 8]); n],
+            v: vec![Cell::new(eval::Z); n],
             text: vec![Cell::new(f32::INFINITY); n],
             ink: Cell::new(f32::INFINITY),
             done: vec![Cell::new(0); n],
