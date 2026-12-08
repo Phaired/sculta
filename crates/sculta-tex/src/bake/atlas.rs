@@ -99,8 +99,10 @@ pub(super) fn pot_size(size: u32, max: u32) -> u32 {
 /// Atlas cell `(variant, face kind, aspect)` of each chart, given `(variant, face kind, aspect)`
 /// per chart. Plain `.ftex`: one cell per variant. With `by_face` the charts of a variant are
 /// split by face kind; with `by_aspect`, by aspect too: clusters of aspects within 15 % take
-/// their median (so the front, side and top of a box each get theirs); more than 4 clusters
-/// share the median of all. Only cells that occur are listed. Returns (cell per chart, cells).
+/// their median (so the front, side and top of a box each get theirs); past [`MAX_ASPECTS`]
+/// clusters the tolerance widens until they fit, so every format keeps a close aspect. Only cells that occur are listed. Returns (cell per chart, cells).
+/// Most aspect clusters per (variant, face kind).
+pub(super) const MAX_ASPECTS: usize = 16;
 pub(super) type CellPlan = (Vec<usize>, Vec<(usize, u8, f32)>);
 pub(super) fn plan_cells(
     charts: &[(usize, u8, f32)],
@@ -127,13 +129,19 @@ pub(super) fn plan_cells(
         g.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut starts = vec![0];
         if by_aspect {
-            for i in 1..g.len() {
-                if g[i].0 > g[starts[starts.len() - 1]].0 * 1.15 {
-                    starts.push(i);
+            // widen the clusters until there are at most MAX_ASPECTS of them
+            let mut tol = 1.15f32;
+            loop {
+                starts = vec![0];
+                for i in 1..g.len() {
+                    if g[i].0 > g[starts[starts.len() - 1]].0 * tol {
+                        starts.push(i);
+                    }
                 }
-            }
-            if starts.len() > 4 {
-                starts.truncate(1);
+                if starts.len() <= MAX_ASPECTS {
+                    break;
+                }
+                tol *= 1.15;
             }
         }
         for (k, &lo) in starts.iter().enumerate() {

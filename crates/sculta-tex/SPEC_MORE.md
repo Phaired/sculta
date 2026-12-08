@@ -12,7 +12,7 @@
 Shapes → signed distance (p units, < 0 in, up = -y): `circle(p, r)`, `rect(p, size, r=0)`, `ellipse(p, size)` (centred, full size), `star(p, r, n=5, inner=0.5)` (point up), `poly(p, v1, …)` (3..64 const vec2), `seg(p, a, b)`, `bez(p, a, b, c)` (control b, unsigned), `textd(…)` (text args, to ink); n inner k soft constant. `min`/`max` union/inter., `smin(a, b, k=0.05)`, `rot(p, deg)` (CCW), `radial(p, n)` (repeats a shape drawn up n×). Masks: `fill(d, soft=auto)`, `stroke(d, w)` (band w wide), `bevel(d, w)` (0 edge → 1 at w), `glow(d, r)` (1 inside → 0 at r); auto = 1 px when p, d scale by constants.
 
 ## Text
-`text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask; `s` string, param or int; `at` centre (may vary per pixel); `size` cap height; `rot` deg CCW; `align` -1/1; `aspect` face (or cell) w/h; `weight` stroke/size; `fit=vec(w,h)` shrinks into the box (fills it without `size`); `fit_ref="00"` scales as that string. `text(sel(g.i,"A","B"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, French accents, `° € « » …`, `\"` quote.
+`text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, aspect=1, weight=0.12, p=uv)` → mask; `s` string, param or int; `at` centre (may vary per pixel); `size` cap height; `rot` deg CCW; `align` -1/1; `aspect` face (or cell) w/h; `weight` stroke/size; `fit=vec(w,h)` shrinks into the box (fills it without `size`); `fit_ref="00"` scales as that string. `text(sel(g.i,"A","B"), at=g.center, fit=g.cell*0.8)`. Glyphs: ASCII, French accents, `€ ©`, arrows, `⇧ ⌘`…; `\"`.
 Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
 
 ## In Sculta
