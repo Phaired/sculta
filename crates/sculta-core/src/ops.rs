@@ -310,8 +310,8 @@ pub fn bevel_edges(
     bevel_edges_with_warning(mesh, sel, width, segments, op_id).map(|(m, _)| m)
 }
 
-/// Bevel selected edges, optionally returning a non-fatal warning (e.g. when `segments > 1`
-/// is requested on the general 1-segment chamfer fallback).
+/// Bevel selected edges, optionally returning a non-fatal warning (e.g. when `segments` or the
+/// width had to be clamped).
 pub fn bevel_edges_with_warning(
     mesh: &PolyMesh,
     sel: &EdgeSelector,
@@ -430,13 +430,29 @@ fn bevel_edges_unchecked(
         }
     }
 
-    // General path: chamfer/bevel arbitrary selected edges via vertex-split & corner bridging
-    if segments > 1 {
-        warnings.push(format!(
-            "bevel: segs={segments} is only supported on prism/rim edges; fell back to 1-segment chamfer"
-        ));
-    }
-    let (out, clamped_w) = bevel_general_polyhedron(mesh, &edges, width, op_id)?;
+    // General path: chamfer/bevel arbitrary selected edges via vertex-split & corner bridging,
+    // rounded with `segments` arc steps per edge when `segments > 1`. A rounded profile on a
+    // flat edge (e.g. a diagonal of a triangulated cap matched by "all") would only bend a
+    // plane, so those edges are left out of a rounded bevel.
+    let edges = if segments > 1 {
+        let adj = mesh.build_adjacency();
+        let kept: Vec<(usize, usize)> = edges
+            .iter()
+            .copied()
+            .filter(|&(u, v)| {
+                adj.edge_faces
+                    .get(&edge_key(u, v))
+                    .is_none_or(|fs| fs.len() != 2 || mesh.dihedral_angle(fs[0], fs[1]) > 1e-3)
+            })
+            .collect();
+        if kept.is_empty() {
+            return Err("bevel: edge selector matched only flat edges (nothing to round)".into());
+        }
+        kept
+    } else {
+        edges
+    };
+    let (out, clamped_w) = bevel_general_polyhedron(mesh, &edges, width, segments, op_id)?;
     if let Some(w_used) = clamped_w {
         warnings.push(format!(
             "bevel: width={width} clamped to {w_used:.4} to fit edge geometry"
@@ -1695,10 +1711,17 @@ fn try_bevel_z_rims_footprint(
 /// edge stay welded on the same offset vertex (so triangulated flat caps never crack or self-intersect),
 /// while each selected edge receives a clean bevel strip and `>= 3`-selected-edge corners receive
 /// a topologically ordered corner polygon.
+///
+/// With `segments > 1` every strip end becomes an arc of `segments` steps (a rational quadratic
+/// tangent to both faces, apex on the original edge: an exact circle for equal setbacks), shared
+/// by everything meeting it (strip, cap face, other strip, corner patch) so the result stays
+/// watertight. Three-edge corners get a triangular patch (on the common sphere when the three
+/// fillets share a centre, as on a box), other corners a fan around their centre.
 fn bevel_general_polyhedron(
     mesh: &PolyMesh,
     selected_edges: &[(usize, usize)],
     width: f64,
+    segments: usize,
     op_id: u32,
 ) -> Result<(PolyMesh, Option<f64>), String> {
     let sel_set: HashSet<(usize, usize)> = selected_edges.iter().copied().collect();
@@ -1737,6 +1760,9 @@ fn bevel_general_polyhedron(
     let mut out_orig_pos: Vec<Vec3> = Vec::new();
     let mut out_disp: Vec<Vec3> = Vec::new();
     let mut corner_polys: Vec<SmallVec<[usize; 4]>> = Vec::new();
+    // `true` for a corner bounded only by strip ends (3+ selected edges), `false` for the corner
+    // left where an isolated selected edge ends on a cap.
+    let mut sector_corner: Vec<bool> = Vec::new();
     let mut min_clamped_w: Option<f64> = None;
 
     let mut add_out_vert = |orig: Vec3, disp: Vec3| -> usize {
@@ -1879,6 +1905,7 @@ fn bevel_general_polyhedron(
                     k = (k + 1) % d;
                 }
                 corner_polys.push(smallvec![vl, vm, vr]);
+                sector_corner.push(false);
             }
             continue;
         }
@@ -2007,6 +2034,7 @@ fn bevel_general_polyhedron(
             // Reverse fan sector order so every corner polygon edge opposes its incident bevel quad.
             let poly: SmallVec<[usize; 4]> = sector_verts.into_iter().rev().collect();
             corner_polys.push(poly);
+            sector_corner.push(true);
         }
     }
 
@@ -2071,6 +2099,93 @@ fn bevel_general_polyhedron(
         }
     }
 
+    // 0. Rounded profiles: one arc per strip end, keyed by its two end vertices and created in
+    // sorted selected-edge order (deterministic vertex numbering).
+    let adj = mesh.build_adjacency();
+    let mut sorted_sel: Vec<(usize, usize)> = sel_set.iter().copied().collect();
+    sorted_sel.sort_unstable();
+    let segments = segments.max(1);
+    let mut arcs: HashMap<(usize, usize), BevelArc> = HashMap::new();
+    if segments > 1 {
+        let mut sel_degree: HashMap<usize, usize> = HashMap::new();
+        for &(u, v) in &sorted_sel {
+            *sel_degree.entry(u).or_insert(0) += 1;
+            *sel_degree.entry(v).or_insert(0) += 1;
+        }
+        for &(u, v) in &sorted_sel {
+            let Some(inc_faces) = adj.edge_faces.get(&(u, v)) else {
+                continue;
+            };
+            if inc_faces.len() != 2 {
+                continue;
+            }
+            let (f0, f1) = (inc_faces[0], inc_faces[1]);
+            // Fillet sweep = angle between the face normals; w = cos(sweep / 2) makes the arc circular.
+            let sweep = face_normals[f0].dot(face_normals[f1]).clamp(-1.0, 1.0).acos().min(PI - 0.05);
+            let weight = (0.5 * sweep).cos();
+            let (pu, pv) = (mesh.verts[u], mesh.verts[v]);
+            let Some((a, b, a0, a1, b0, b1)) = strip_end_verts(mesh, &face_corner_map, u, v, f0, f1) else {
+                continue;
+            };
+            for (end, x, y) in [(a, a0, a1), (b, b0, b1)] {
+                if x == y || arcs.contains_key(&edge_key(x, y)) {
+                    continue;
+                }
+                let (px, py) = (out.verts[x], out.verts[y]);
+                // Apex on the edge line: across the strip at a 3+-edge corner, or the vertex itself
+                // where the strip ends on a cap (1 edge) or meets one other strip on a miter (2 edges).
+                let apex = if sel_degree.get(&end).copied().unwrap_or(0) >= 3 {
+                    let dir = (pv - pu).normalized();
+                    let mid = (px + py) * 0.5;
+                    pu + dir * dir.dot(mid - pu)
+                } else {
+                    mesh.verts[end]
+                };
+                let (lo, hi) = if x < y { (x, y) } else { (y, x) };
+                let (plo, phi) = (out.verts[lo], out.verts[hi]);
+                let mut inner = Vec::with_capacity(segments - 1);
+                for k in 1..segments {
+                    let t = k as f64 / segments as f64;
+                    let (w0, w1, w2) = ((1.0 - t) * (1.0 - t), 2.0 * weight * t * (1.0 - t), t * t);
+                    let p = (plo * w0 + apex * w1 + phi * w2) / (w0 + w1 + w2);
+                    inner.push(out.add_vert(p));
+                }
+                arcs.insert((lo, hi), BevelArc { inner, apex });
+            }
+        }
+    }
+    // Full vertex run from `x` to `y` (both included): the arc between them, or just the two.
+    let arc_run = |x: usize, y: usize| -> Vec<usize> {
+        let mut run = vec![x];
+        if let Some(arc) = arcs.get(&edge_key(x, y)) {
+            if x < y {
+                run.extend(arc.inner.iter().copied());
+            } else {
+                run.extend(arc.inner.iter().rev().copied());
+            }
+        }
+        if y != x {
+            run.push(y);
+        }
+        run
+    };
+    // A polygon boundary with every arc it crosses spliced in.
+    let with_arcs = |poly: &[usize]| -> SmallVec<[usize; 4]> {
+        let mut outp: SmallVec<[usize; 4]> = SmallVec::new();
+        for i in 0..poly.len() {
+            let run = arc_run(poly[i], poly[(i + 1) % poly.len()]);
+            outp.extend(run[..run.len() - 1].iter().copied());
+            if run.len() == 1 {
+                outp.push(run[0]);
+            }
+        }
+        outp.dedup();
+        if outp.len() > 1 && outp.first() == outp.last() {
+            outp.pop();
+        }
+        outp
+    };
+
     // 1. Emit original faces with their sector-mapped vertices
     for (fi, f) in mesh.faces.iter().enumerate() {
         let mut new_fv: SmallVec<[usize; 4]> = SmallVec::with_capacity(f.verts.len());
@@ -2086,6 +2201,9 @@ fn bevel_general_polyhedron(
         if new_fv.len() > 1 && new_fv.first() == new_fv.last() {
             new_fv.pop();
         }
+        if !arcs.is_empty() {
+            new_fv = with_arcs(&new_fv);
+        }
         if new_fv.len() >= 3 {
             let out_fi = out.add_face_with_tags(new_fv, op_id, Some(f.lineage), &f.tags);
             out.faces[out_fi].mat_id = f.mat_id;
@@ -2095,9 +2213,6 @@ fn bevel_general_polyhedron(
     }
 
     // 2. Emit bevel strips ONLY across selected edges (deterministic sorted order)
-    let adj = mesh.build_adjacency();
-    let mut sorted_sel: Vec<(usize, usize)> = sel_set.iter().copied().collect();
-    sorted_sel.sort_unstable();
     let mut strips_emitted = 0usize;
     for (u, v) in sorted_sel {
         let Some(inc_faces) = adj.edge_faces.get(&(u, v)) else {
@@ -2106,37 +2221,51 @@ fn bevel_general_polyhedron(
         if inc_faces.len() != 2 {
             continue;
         }
-        let f0 = inc_faces[0];
-        let f1 = inc_faces[1];
-        let fv0 = &mesh.faces[f0].verts;
-        let mut forward = false;
-        for i in 0..fv0.len() {
-            if fv0[i] == u && fv0[(i + 1) % fv0.len()] == v {
-                forward = true;
-                break;
+        let Some((_, _, a0, a1, b0, b1)) = strip_end_verts(mesh, &face_corner_map, u, v, inc_faces[0], inc_faces[1]) else {
+            continue;
+        };
+        if segments > 1 {
+            // One quad per arc step between the two end profiles (`a0 -> a1`, `b0 -> b1`).
+            let ra = arc_run(a0, a1);
+            let rb = arc_run(b0, b1);
+            let at = |r: &[usize], k: usize| -> usize {
+                if r.len() == 1 {
+                    r[0]
+                } else {
+                    r[(k * (r.len() - 1)) / segments]
+                }
+            };
+            if (ra.len() == 1 || ra.len() == segments + 1) && (rb.len() == 1 || rb.len() == segments + 1) {
+                for k in 0..segments {
+                    let mut quad: SmallVec<[usize; 4]> = SmallVec::new();
+                    for x in [at(&ra, k), at(&ra, k + 1), at(&rb, k + 1), at(&rb, k)] {
+                        if quad.last().copied() != Some(x) {
+                            quad.push(x);
+                        }
+                    }
+                    if quad.len() > 1 && quad.first() == quad.last() {
+                        quad.pop();
+                    }
+                    if quad.len() >= 3 {
+                        emit_bevel_poly(&mut out, &quad, op_id, "bevel");
+                    }
+                }
+                strips_emitted += 1;
+                continue;
             }
         }
-        let (a, b) = if forward { (u, v) } else { (v, u) };
-        // `f0` traverses `a -> b`: its corner at `a` leaves along `(a, b)` (last mapped vert),
-        // and its corner at `b` enters along `(a, b)` (first mapped vert). Opposite for `f1`.
-        let a0 = face_corner_map.get(&(f0, a)).and_then(|v| v.last().copied());
-        let b0 = face_corner_map.get(&(f0, b)).and_then(|v| v.first().copied());
-        let b1 = face_corner_map.get(&(f1, b)).and_then(|v| v.last().copied());
-        let a1 = face_corner_map.get(&(f1, a)).and_then(|v| v.first().copied());
-        if let (Some(a0), Some(b0), Some(b1), Some(a1)) = (a0, b0, b1, a1) {
-            let mut quad: SmallVec<[usize; 4]> = SmallVec::new();
-            for x in [a0, a1, b1, b0] {
-                if quad.last().copied() != Some(x) {
-                    quad.push(x);
-                }
+        let mut quad: SmallVec<[usize; 4]> = SmallVec::new();
+        for x in [a0, a1, b1, b0] {
+            if quad.last().copied() != Some(x) {
+                quad.push(x);
             }
-            if quad.len() > 1 && quad.first() == quad.last() {
-                quad.pop();
-            }
-            if quad.len() >= 3 {
-                out.add_face(quad, op_id, Some("bevel"));
-                strips_emitted += 1;
-            }
+        }
+        if quad.len() > 1 && quad.first() == quad.last() {
+            quad.pop();
+        }
+        if quad.len() >= 3 {
+            out.add_face(quad, op_id, Some("bevel"));
+            strips_emitted += 1;
         }
     }
 
@@ -2145,9 +2274,23 @@ fn bevel_general_polyhedron(
     }
 
     // 3. Emit vertex corner polygons at >= 3-selected-edge junctions
-    for poly in corner_polys {
-        if poly.len() >= 3 {
+    for (poly, is_sector) in corner_polys.into_iter().zip(sector_corner) {
+        if poly.len() < 3 {
+            continue;
+        }
+        if arcs.is_empty() {
             out.add_face(poly, op_id, Some("bevel_corner"));
+        } else if !is_sector {
+            let p = with_arcs(&poly);
+            if p.len() >= 3 {
+                emit_bevel_poly(&mut out, &p, op_id, "bevel_corner");
+            }
+        } else {
+            let runs: Vec<Vec<usize>> = (0..poly.len()).map(|i| arc_run(poly[i], poly[(i + 1) % poly.len()])).collect();
+            let apexes: Vec<Option<Vec3>> = (0..poly.len())
+                .map(|i| arcs.get(&edge_key(poly[i], poly[(i + 1) % poly.len()])).map(|a| a.apex))
+                .collect();
+            emit_rounded_corner(&mut out, &runs, &apexes, segments, op_id);
         }
     }
 
@@ -2177,6 +2320,155 @@ fn bevel_general_polyhedron(
         }
     }
     Ok((out, min_clamped_w))
+}
+
+/// One rounded strip-end profile of a multi-segment bevel: the inner arc vertices (from the lower
+/// to the higher end vertex index) and the arc apex on the original edge line.
+struct BevelArc {
+    inner: Vec<usize>,
+    apex: Vec3,
+}
+
+/// The ends `(a, b)` of selected edge `(u, v)`, ordered so that `f0` traverses `a -> b`, and the
+/// four corner vertices its bevel strip joins: `(a0, a1)` at `a` and `(b0, b1)` at `b`. `f0`'s corner at `a` leaves
+/// along `(a, b)` (last mapped vert) and its corner at `b` enters along it (first mapped vert);
+/// opposite for `f1`.
+fn strip_end_verts(
+    mesh: &PolyMesh,
+    face_corner_map: &HashMap<(usize, usize), SmallVec<[usize; 2]>>,
+    u: usize,
+    v: usize,
+    f0: usize,
+    f1: usize,
+) -> Option<(usize, usize, usize, usize, usize, usize)> {
+    let fv0 = &mesh.faces[f0].verts;
+    let forward = (0..fv0.len()).any(|i| fv0[i] == u && fv0[(i + 1) % fv0.len()] == v);
+    let (a, b) = if forward { (u, v) } else { (v, u) };
+    let a0 = face_corner_map.get(&(f0, a)).and_then(|c| c.last().copied())?;
+    let b0 = face_corner_map.get(&(f0, b)).and_then(|c| c.first().copied())?;
+    let b1 = face_corner_map.get(&(f1, b)).and_then(|c| c.last().copied())?;
+    let a1 = face_corner_map.get(&(f1, a)).and_then(|c| c.first().copied())?;
+    Some((a, b, a0, a1, b0, b1))
+}
+
+/// Emit a bevel polygon, split into triangles when its vertices are not coplanar.
+fn emit_bevel_poly(out: &mut PolyMesh, poly: &[usize], op_id: u32, tag: &str) {
+    if poly.len() > 3 {
+        let p0 = out.verts[poly[0]];
+        let mut n = Vec3::ZERO;
+        for i in 1..poly.len() - 1 {
+            n += (out.verts[poly[i]] - p0).cross(out.verts[poly[i + 1]] - p0);
+        }
+        let span = poly.iter().map(|&i| (out.verts[i] - p0).len()).fold(0.0, f64::max);
+        if n.len_sq() > 1e-30 {
+            let n = n.normalized();
+            if poly.iter().any(|&i| (out.verts[i] - p0).dot(n).abs() > 1e-6 * span.max(1e-12)) {
+                for i in 1..poly.len() - 1 {
+                    out.add_face(smallvec![poly[0], poly[i], poly[i + 1]], op_id, Some(tag));
+                }
+                return;
+            }
+        }
+    }
+    out.add_face(SmallVec::from_slice(poly), op_id, Some(tag));
+}
+
+/// Fill a rounded bevel corner bounded by strip-end arcs (`runs[i]` goes from corner vertex `i`
+/// to corner vertex `i + 1`, ends included). Three arcs of `segments` steps get a triangular grid
+/// patch, projected on the common sphere when the three fillets share a centre (box-like convex
+/// or concave corners); any other corner gets a fan around its centre.
+fn emit_rounded_corner(
+    out: &mut PolyMesh,
+    runs: &[Vec<usize>],
+    apexes: &[Option<Vec3>],
+    segments: usize,
+    op_id: u32,
+) {
+    // Circle centre of each arc (tangent at both ends to the lines through its apex).
+    let mut centres: Vec<(Vec3, f64)> = Vec::new();
+    for (run, apex) in runs.iter().zip(apexes) {
+        let Some(c) = *apex else { continue };
+        let (x, y) = (out.verts[run[0]], out.verts[run[run.len() - 1]]);
+        let m = (x + y) * 0.5;
+        let cm = (m - c).len();
+        if cm < 1e-12 {
+            continue;
+        }
+        let cx = 0.5 * ((x - c).len() + (y - c).len());
+        let o = c + (m - c) * (cx * cx / (cm * cm));
+        centres.push((o, 0.5 * ((x - o).len() + (y - o).len())));
+    }
+    let sphere = if centres.len() == runs.len() && !centres.is_empty() {
+        let o = centres.iter().fold(Vec3::ZERO, |acc, &(c, _)| acc + c) / centres.len() as f64;
+        let r = centres.iter().map(|&(_, r)| r).sum::<f64>() / centres.len() as f64;
+        let spread = centres.iter().map(|&(c, r2)| (c - o).len() + (r2 - r).abs()).fold(0.0, f64::max);
+        (r > 1e-12 && spread <= 0.02 * r).then_some((o, r))
+    } else {
+        None
+    };
+    let project = |p: Vec3| -> Vec3 {
+        match sphere {
+            Some((o, r)) if (p - o).len() > 1e-12 => o + (p - o).normalized() * r,
+            _ => p,
+        }
+    };
+
+    let n = segments;
+    if runs.len() == 3 && runs.iter().all(|r| r.len() == n + 1) {
+        // Grid G(i, j): weight n - i - j on corner 0, i on corner 1, j on corner 2.
+        let (r01, r12, r20) = (&runs[0], &runs[1], &runs[2]);
+        let mut grid: HashMap<(usize, usize), usize> = HashMap::new();
+        for s in 0..=n {
+            grid.insert((s, 0), r01[s]);
+            grid.insert((n - s, s), r12[s]);
+            grid.insert((0, n - s), r20[s]);
+        }
+        for j in 1..n {
+            for i in 1..n - j {
+                let a = n - i - j;
+                let p = |k: usize| out.verts[k];
+                // Mean of the three straight blends across the patch through this grid point.
+                let along_j = p(r20[n - j]).lerp(p(r12[j]), i as f64 / (n - j) as f64);
+                let along_i = p(r01[i]).lerp(p(r12[n - i]), j as f64 / (n - i) as f64);
+                let along_a = p(r20[a]).lerp(p(r01[n - a]), i as f64 / (n - a) as f64);
+                let q = project((along_j + along_i + along_a) / 3.0);
+                let id = out.add_vert(q);
+                grid.insert((i, j), id);
+            }
+        }
+        for j in 0..n {
+            for i in 0..n - j {
+                out.add_face(smallvec![grid[&(i, j)], grid[&(i + 1, j)], grid[&(i, j + 1)]], op_id, Some("bevel_corner"));
+                if i + j + 2 <= n {
+                    out.add_face(
+                        smallvec![grid[&(i + 1, j)], grid[&(i + 1, j + 1)], grid[&(i, j + 1)]],
+                        op_id,
+                        Some("bevel_corner"),
+                    );
+                }
+            }
+        }
+        return;
+    }
+    let mut ring: Vec<usize> = Vec::new();
+    for run in runs {
+        ring.extend(run[..run.len() - 1].iter().copied());
+    }
+    ring.dedup();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return;
+    }
+    let c = ring.iter().fold(Vec3::ZERO, |acc, &k| acc + out.verts[k]) / ring.len() as f64;
+    let ci = out.add_vert(project(c));
+    for i in 0..ring.len() {
+        let (x, y) = (ring[i], ring[(i + 1) % ring.len()]);
+        if x != y {
+            out.add_face(smallvec![x, y, ci], op_id, Some("bevel_corner"));
+        }
+    }
 }
 
 /// Exact Catmull-Clark subdivision (`levels` iterations) on closed manifold polyhedral meshes.
