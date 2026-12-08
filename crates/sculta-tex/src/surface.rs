@@ -236,13 +236,62 @@ fn shading_groups(tris: &[SurfTri]) -> (Vec<u32>, usize) {
     (g, n as usize)
 }
 
+/// `u` turned by the angle `a` (radians).
+fn rot(a: f32, u: [f32; 2]) -> [f32; 2] {
+    let (s, c) = a.sin_cos();
+    [c * u[0] - s * u[1], s * u[0] + c * u[1]]
+}
+
+/// Per chart: the turn (1 degree steps) whose bounding rectangle is smallest, if it saves at
+/// least 10 % (upright charts stay upright).
+fn chart_turns(tris: &[SurfTri], nc: usize) -> Vec<f32> {
+    let mut pts: Vec<Vec<[f32; 2]>> = vec![vec![]; nc];
+    for t in tris {
+        pts[t.chart as usize].extend(t.uv);
+    }
+    pts.iter()
+        .map(|p| {
+            let size = |a: f32| -> (f32, f32) {
+                let mut b = [
+                    f32::INFINITY,
+                    f32::INFINITY,
+                    f32::NEG_INFINITY,
+                    f32::NEG_INFINITY,
+                ];
+                for &u in p {
+                    let r = rot(a, u);
+                    b = [
+                        b[0].min(r[0]),
+                        b[1].min(r[1]),
+                        b[2].max(r[0]),
+                        b[3].max(r[1]),
+                    ];
+                }
+                ((b[2] - b[0]).max(0.0), (b[3] - b[1]).max(0.0))
+            };
+            let area = |a: f32| {
+                let (w, h) = size(a);
+                w * h
+            };
+            let a0 = area(0.0);
+            let (best, ab) = (1..90)
+                .map(|k| (k as f32).to_radians())
+                .map(|a| (a, area(a)))
+                .fold((0.0, a0), |m, x| if x.1 < m.1 { x } else { m });
+            if ab < 0.9 * a0 {
+                best
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 /// Charts that fill less than this share of their rectangle are cut by facing direction.
 const MIN_CHART_FILL: f32 = 0.5;
 
-/// Cuts each chart that fills little of its bounding rectangle (a box unfolded into a cross)
-/// into one chart per facing direction (±x, ±y, ±z), which pack far tighter; charts are
-/// renumbered from 0.
-fn split_sparse_charts(tris: Vec<SurfTri>) -> Vec<SurfTri> {
+/// Per chart: UV bounding box, UV area and triangle count.
+fn chart_stats(tris: &[SurfTri]) -> (Vec<[f32; 4]>, Vec<f32>, Vec<u32>) {
     let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
     let mut bb = vec![
         [
@@ -253,10 +302,11 @@ fn split_sparse_charts(tris: Vec<SurfTri>) -> Vec<SurfTri> {
         ];
         nc
     ];
-    let mut area = vec![0.0f32; nc];
-    for t in &tris {
-        let b = &mut bb[t.chart as usize];
+    let (mut area, mut n) = (vec![0.0f32; nc], vec![0u32; nc]);
+    for t in tris {
+        let c = t.chart as usize;
         for uv in t.uv {
+            let b = &mut bb[c];
             *b = [
                 b[0].min(uv[0]),
                 b[1].min(uv[1]),
@@ -264,42 +314,69 @@ fn split_sparse_charts(tris: Vec<SurfTri>) -> Vec<SurfTri> {
                 b[3].max(uv[1]),
             ];
         }
-        let (u, v) = (t.uv[1], t.uv[2]);
-        let (du, dv) = (
-            [u[0] - t.uv[0][0], u[1] - t.uv[0][1]],
-            [v[0] - t.uv[0][0], v[1] - t.uv[0][1]],
-        );
-        area[t.chart as usize] += 0.5 * (du[0] * dv[1] - du[1] * dv[0]).abs();
+        let (u, v, o) = (t.uv[1], t.uv[2], t.uv[0]);
+        area[c] += 0.5 * ((u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0])).abs();
+        n[c] += 1;
     }
-    let sparse: Vec<bool> = (0..nc)
-        .map(|c| {
-            let b = bb[c];
-            let box_area = (b[2] - b[0]) * (b[3] - b[1]);
-            box_area > 0.0 && area[c] < MIN_CHART_FILL * box_area
-        })
-        .collect();
-    let mut ids: HashMap<(u32, u8), u32> = HashMap::new();
+    (bb, area, n)
+}
+
+/// Charts renumbered from 0 by (old chart, part) key.
+fn relabel(tris: Vec<SurfTri>, part: impl Fn(&SurfTri) -> u32) -> Vec<SurfTri> {
+    let mut ids: HashMap<(u32, u32), u32> = HashMap::new();
     tris.into_iter()
         .map(|t| {
-            let side = if sparse[t.chart as usize] {
-                let n = face_normal(&t);
-                let k = (0..3)
-                    .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
-                    .unwrap_or(2);
-                1 + 2 * k as u8 + (n[k] < 0.0) as u8
-            } else {
-                0
-            };
             let next = ids.len() as u32;
-            SurfTri {
-                chart: *ids.entry((t.chart, side)).or_insert(next),
-                ..t
-            }
+            let chart = *ids.entry((t.chart, part(&t))).or_insert(next);
+            SurfTri { chart, ..t }
         })
         .collect()
 }
 
-/// Shelf packing of `sizes` (w, h in pixels) into a `res` square: origins, or None.
+/// Cuts the charts that fill little of their bounding rectangle, which waste the atlas: first
+/// by facing direction (±x, ±y, ±z: a box unfolded into a cross), then in halves across their
+/// longer side (a curved strip) until each fills half its rectangle or has few triangles.
+fn split_sparse_charts(tris: Vec<SurfTri>) -> Vec<SurfTri> {
+    let sparse = |tris: &[SurfTri], min_tris: u32| -> Vec<Option<[f32; 4]>> {
+        let (bb, area, n) = chart_stats(tris);
+        (0..bb.len())
+            .map(|c| {
+                let b = bb[c];
+                let box_area = (b[2] - b[0]) * (b[3] - b[1]);
+                (n[c] >= min_tris && box_area > 0.0 && area[c] < MIN_CHART_FILL * box_area)
+                    .then_some(b)
+            })
+            .collect()
+    };
+    let sp = sparse(&tris, 1);
+    let mut tris = relabel(tris, |t| match sp[t.chart as usize] {
+        None => 0,
+        Some(_) => {
+            let n = face_normal(t);
+            let k = (0..3)
+                .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
+                .unwrap_or(2);
+            1 + 2 * k as u32 + (n[k] < 0.0) as u32
+        }
+    });
+    for _ in 0..8 {
+        let sp = sparse(&tris, 8);
+        if sp.iter().all(Option::is_none) {
+            break;
+        }
+        tris = relabel(tris, |t| match sp[t.chart as usize] {
+            None => 0,
+            Some(b) => {
+                let k = if b[2] - b[0] >= b[3] - b[1] { 0 } else { 1 };
+                let c = (t.uv[0][k] + t.uv[1][k] + t.uv[2][k]) / 3.0;
+                1 + (c > 0.5 * (b[k] + b[k + 2])) as u32
+            }
+        });
+    }
+    tris
+}
+
+/// Packs `sizes` (w, h in pixels) into a `res` square, tallest first: origins, or None.
 fn pack(sizes: &[(u32, u32)], res: u32) -> Option<Vec<(u32, u32)>> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     order.sort_by_key(|&i| {
@@ -309,24 +386,35 @@ fn pack(sizes: &[(u32, u32)], res: u32) -> Option<Vec<(u32, u32)>> {
             i,
         )
     });
+    // skyline in columns of Q pixels: each chart goes where its bottom lands lowest
+    const Q: u32 = 4;
+    let cols = res.div_ceil(Q) as usize;
+    let mut sky = vec![0u32; cols];
     let mut at = vec![(0, 0); sizes.len()];
-    let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
     for i in order {
         let (w, h) = sizes[i];
-        if w > res {
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let wc = w.div_ceil(Q) as usize;
+        if wc > cols {
             return None;
         }
-        if x + w > res {
-            y += row;
-            x = 0;
-            row = 0;
+        let mut best: Option<(u32, usize)> = None;
+        for x in 0..=cols - wc {
+            let y = sky[x..x + wc].iter().copied().max().unwrap_or(0);
+            if best.is_none_or(|b| y < b.0) {
+                best = Some((y, x));
+            }
         }
+        let (y, x) = best?;
         if y + h > res {
             return None;
         }
-        at[i] = (x, y);
-        x += w;
-        row = row.max(h);
+        at[i] = (x as u32 * Q, y);
+        for c in &mut sky[x..x + wc] {
+            *c = y + h;
+        }
     }
     Some(at)
 }
@@ -360,6 +448,13 @@ impl Surface {
         let tris = split_sparse_charts(tris);
         let tris = &tris[..];
         let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
+        // each chart turned to its tightest rectangle (a diagonal strip packs flat); the
+        // samples keep the chart's own UVs, only the layout turns
+        let turn = chart_turns(tris, nc);
+        let lay: Vec<[[f32; 2]; 3]> = tris
+            .iter()
+            .map(|t| t.uv.map(|u| rot(turn[t.chart as usize], u)))
+            .collect();
         let mut bb = vec![
             [
                 f32::INFINITY,
@@ -369,9 +464,9 @@ impl Surface {
             ];
             nc
         ];
-        for t in tris {
+        for (t, l) in tris.iter().zip(&lay) {
             let b = &mut bb[t.chart as usize];
-            for uv in t.uv {
+            for uv in l {
                 *b = [
                     b[0].min(uv[0]),
                     b[1].min(uv[1]),
@@ -430,12 +525,12 @@ impl Surface {
             .collect();
         let fseed = hash_u32(seed ^ 0x51ED_F1D5);
         let iseed = hash_u32(seed ^ 0x1D5E_ED77);
-        let px_of = |t: &SurfTri, k: usize| -> [f32; 2] {
-            let b = bb[t.chart as usize];
-            let o = origins[t.chart as usize];
+        let px_of = |ti: usize, k: usize| -> [f32; 2] {
+            let c = tris[ti].chart as usize;
+            let (b, o, u) = (bb[c], origins[c], lay[ti][k]);
             [
-                o.0 as f32 + PAD as f32 + (t.uv[k][0] - b[0]) * d,
-                o.1 as f32 + PAD as f32 + (t.uv[k][1] - b[1]) * d,
+                o.0 as f32 + PAD as f32 + (u[0] - b[0]) * d,
+                o.1 as f32 + PAD as f32 + (u[1] - b[1]) * d,
             ]
         };
         let mut texel = vec![u32::MAX; (res * res) as usize];
@@ -443,7 +538,7 @@ impl Surface {
         let mut corner_uv = Vec::with_capacity(tris.len());
         let mut overlap = 0usize;
         for (ti, t) in tris.iter().enumerate() {
-            let q = [px_of(t, 0), px_of(t, 1), px_of(t, 2)];
+            let q = [px_of(ti, 0), px_of(ti, 1), px_of(ti, 2)];
             corner_uv.push(q.map(|p| [p[0] / res as f32, p[1] / res as f32]));
             // barycentric: solve [q1-q0, q2-q0] (b1, b2) = x - q0
             let (e1, e2) = (
@@ -753,5 +848,31 @@ mod tests {
             smooth.density,
             flat.density
         );
+    }
+
+    /// Diagonal strips (bevels unfolded at an angle) turn flat and pack in rows.
+    #[test]
+    fn diagonal_strips_pack_flat() {
+        let mut tris = vec![];
+        for c in 0..8u32 {
+            let z = c as f32;
+            // a 3 x 0.1 m strip running at 45 degrees in UV, flat in 3D
+            let (d, w) = ([2.12f32, 2.12], [-0.0707f32, 0.0707]);
+            let uv = [[0.0, 0.0], d, [d[0] + w[0], d[1] + w[1]], w];
+            let p = [[0.0, 0.0, z], [3.0, 0.0, z], [3.0, 0.1, z], [0.0, 0.1, z]];
+            for k in [[0, 1, 2], [0, 2, 3]] {
+                tris.push(SurfTri {
+                    p: k.map(|i| p[i]),
+                    n: [[0.0, 0.0, 1.0]; 3],
+                    uv: k.map(|i| uv[i]),
+                    inst: 0,
+                    chart: c,
+                });
+            }
+        }
+        let s = Surface::build(&tris, 256, 1.0, 1).unwrap();
+        assert_eq!(s.overlap, 0);
+        // upright, their 2.1 m boxes would hold the density under 40 px/m
+        assert!(s.density > 60.0, "{}", s.density);
     }
 }
