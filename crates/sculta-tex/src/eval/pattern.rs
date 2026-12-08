@@ -1,5 +1,5 @@
 //! Pattern builtins from the registry ([`BRICKS`]).
-use super::{konst, Cx, Expr, Prep, Ty, BRICKS, N, R};
+use super::{konst, Cx, Expr, Prep, Ty, BRICKS, LZ, N, R};
 
 impl Cx {
     /// Pattern builtin ([`BRICKS`]): coordinate, then constant parameters (positional or
@@ -50,6 +50,22 @@ impl Cx {
             }
         }
         let (p, t, l) = self.expr(&pos[0])?;
+        // rosettes of a vec3 (mesh position): drawn on the surface, no tile
+        if t == Ty::V3 && b.name == "rosettes" {
+            if self.tile {
+                return self.e("rosettes(vec3) draws on the mesh surface: remove `tile`");
+            }
+            self.mesh = true;
+            let s = self.next_seed(*pr.last().unwrap() as u32);
+            let c = super::Coord {
+                p,
+                pw: 3,
+                sc: [1.0, 1.0],
+                per: [0, 0],
+                d: [[0.0; 2]; 2],
+            };
+            return Ok((N::Brick(Box::new(c), id, k.into(), s), Ty::Rec(id, 0), LZ));
+        }
         if b.vec2 && t != Ty::V2 {
             return self.e(format!(
                 "{name} expects a vec2 coordinate, got {}",

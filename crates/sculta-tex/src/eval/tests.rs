@@ -1785,6 +1785,24 @@ fn mesh_inputs_compile() {
     );
 }
 
+/// `rosettes(vec3)` draws on the surface: mesh mode, never with `tile`.
+#[test]
+fn rosettes_on_the_surface() {
+    let c = build(
+        "r = rosettes(wpos*14, flecks=0.3)\nbase = rgb(max(r.ring, r.spot) + r.inner + r.d*0.1)",
+        1,
+    )
+    .unwrap();
+    assert!(c.uses_mesh);
+    assert!(fails("size 64 tile\nbase = rgb(rosettes(wpos*4).ring)").contains("remove `tile`"));
+    // the 2D form still tiles
+    assert!(
+        !build("base = rgb(rosettes(pos*5).ring)", 1)
+            .unwrap()
+            .uses_mesh
+    );
+}
+
 #[test]
 fn strands_panels_and_dense_scatter_cover() {
     // mean of a field over a 64 px tile
@@ -1957,9 +1975,12 @@ fn rosettes_tile_and_draw_each_animal() {
     let (ring, inner) = (mean("rosettes(pos*5).ring"), mean("rosettes(pos*5).inner"));
     assert!(ring > 0.04 && ring < 0.3 && inner > ring, "{ring} {inner}");
     assert!(mean("rosettes(pos*5, open=0).ring") > ring);
-    // jaguar dots only with dots=
-    assert_eq!(mean("rosettes(pos*5).spot"), 0.0);
-    let dots = mean("rosettes(pos*5, dots=2).spot");
+    // solid spots and flecks by default; jaguar dots only with dots=
+    let plain = "rosettes(pos*5, solo=0, flecks=0";
+    assert_eq!(mean(&format!("{plain}).spot")), 0.0);
+    let spot = mean("rosettes(pos*5).spot");
+    assert!(spot > 0.005 && spot < ring, "{spot}");
+    let dots = mean(&format!("{plain}, dots=2).spot"));
     assert!(dots > 0.005 && dots < ring, "{dots}");
     // giraffe: patches with thin borders
     let patch = mean("rosettes(pos*5, gap=0.08).patch");

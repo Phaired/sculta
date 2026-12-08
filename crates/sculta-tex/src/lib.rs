@@ -31,12 +31,12 @@ pub mod parse;
 )]
 pub mod preview;
 pub mod surface;
+mod util;
 #[expect(
     clippy::unwrap_used,
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod uvgen;
-mod util;
 
 use eval::{ev, ev_text, BlurPass, Buf, Compiled, Ctx, Lazy, Ty, N, V};
 use output::Images;
