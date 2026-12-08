@@ -35,3 +35,22 @@ fn unnamed_instance_sets_keep_apart() {
     .unwrap_err();
     assert!(e.contains("line 2") && e.contains("name="), "{e}");
 }
+
+/// Each prototype's instances get a world bounding box in the summary.
+#[test]
+fn instance_sets_report_their_bbox() {
+    let mut s = Scene::new();
+    let src = "_p = box(1,1,1)\npieds = inst(_p | move(0,0,1), at=[(0,0,0),(3,0,0)])";
+    let obs = eval_script(&mut s, Dialect::Pipe, src).unwrap();
+    let line = obs
+        .text
+        .lines()
+        .find(|l| l.trim_start().starts_with("inst pieds x2:"))
+        .unwrap_or_else(|| panic!("{}", obs.text));
+    assert!(
+        line.ends_with("bbox=[-0.50,-0.50,0.50]..[3.50,0.50,1.50] size=[4.00,1.00,1.00]"),
+        "{line}"
+    );
+    // the summary line the other tools parse is unchanged
+    assert!(obs.text.contains("instances: 2 (1 proto: pieds x2)"), "{}", obs.text);
+}
