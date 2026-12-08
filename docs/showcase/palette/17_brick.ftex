@@ -1,0 +1,9 @@
+# Red brick wall: running bond, chipped edges, varied bricks
+size 512 tile
+scale 4
+b = bricks(pos*vec(1, 2), w=2, h=1, mortar=0.08, jitter=0.1)
+n = fbm(pos*8)
+c = mix(#7c2f1f, #b5543a, b.id)*(0.8 + 0.4*n)
+base = mix(#b8b0a2*(0.8 + 0.3*n), c, b.mask)
+rough = 0.85
+height = 0.25 + 0.6*smoothstep(0, 0.08, b.edge + 0.05*(n - 0.5))

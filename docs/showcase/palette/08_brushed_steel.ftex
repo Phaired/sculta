@@ -1,0 +1,8 @@
+# Brushed stainless steel: fine streaks along x
+size 512 tile
+scale 2
+s = noise(pos*vec(2, 400))*0.6 + noise(pos*vec(6, 1400))*0.4
+base = #c9ccd0*(0.85 + 0.25*s)
+metal = 1
+rough = 0.28 + 0.12*s
+height = 0.5 + 0.03*s

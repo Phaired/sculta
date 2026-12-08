@@ -1,0 +1,8 @@
+# Maple: pale, diffuse-porous, faint curly figure
+size 512 tile
+scale 3
+w = wood(pos, rings=14, depth=0.6, irr=0.4, pores=150, diffuse=1)
+fig = 0.5 + 0.5*sin(pos.x*90 + 6*fbm(pos*vec(2, 8)))
+base = #e2c89c*(0.92 + 0.08*w.ring)*(0.95 + 0.06*fig)*(1 - 0.12*w.pore)
+rough = 0.42 - 0.05*fig
+height = 0.5 - 0.02*w.pore

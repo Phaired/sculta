@@ -1,0 +1,9 @@
+# Pine bark: deep fissures between plates, warped vertically
+size 512 tile
+scale 4
+v = voronoi(warp(pos*vec(3, 1), amount=0.4))
+plate = smoothstep(0.02, 0.12, v.edge)
+n = fbm(pos*vec(12, 4))
+base = mix(#2a1d14, #7a5638*(0.8 + 0.4*v.id), plate)*(0.85 + 0.3*n)
+rough = 0.9
+height = 0.2 + 0.6*plate + 0.15*(n - 0.5)

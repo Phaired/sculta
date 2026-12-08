@@ -1,0 +1,8 @@
+# Painted plaster: trowel marks, soft paint, a few hairline cracks
+size 512 tile
+scale 3
+t = fbm(warp(pos*vec(1.5, 3), amount=0.4), oct=4)
+cr = 1 - smoothstep(0, 0.012, voronoi(warp(pos*1.5, amount=0.6)).edge)
+base = #e4ddcf*(0.94 + 0.08*t)*(1 - 0.25*cr*step(0.6, fbm(pos)))
+rough = 0.75
+height = 0.5 + 0.12*(t - 0.5) - 0.1*cr

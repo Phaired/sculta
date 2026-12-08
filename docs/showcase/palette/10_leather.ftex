@@ -1,0 +1,9 @@
+# Tan leather: pebbled grain from warped Voronoi cells, creases
+size 512 tile
+scale 6
+v = voronoi(warp(pos*3, amount=0.25))
+g = smoothstep(0, 0.25, v.edge)
+cr = ridged(pos*vec(1.5, 0.6), oct=3)
+base = #8a4b26*(0.8 + 0.25*g)*(1 - 0.2*smoothstep(0.85, 1, cr))
+rough = 0.55 - 0.1*g
+height = 0.4 + 0.2*g - 0.1*smoothstep(0.85, 1, cr)

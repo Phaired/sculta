@@ -1,0 +1,9 @@
+# Cracked dry mud: Voronoi polygons, curled edges, dust
+size 512 tile
+scale 5
+v = voronoi(warp(pos*2, amount=0.2))
+crack = 1 - smoothstep(0.0, 0.04, v.edge)
+curl = smoothstep(0.2, 0.0, v.edge)
+base = mix(#a88d6a, #5c4630, crack)*(0.9 + 0.2*fbm(pos*20))*(1 - 0.15*curl)
+rough = 0.95
+height = 0.6 - 0.5*crack + 0.08*curl

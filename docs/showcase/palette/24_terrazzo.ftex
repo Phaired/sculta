@@ -1,0 +1,9 @@
+# Terrazzo: angular marble chips of several colours in a cement binder
+size 512 tile
+scale 8
+a = voronoi(warp(pos*2.5, amount=0.15))
+chip = step(0.45, hash(a.id*7.7))*smoothstep(0.03, 0.06, a.edge)
+col = sel(hash(a.id*3.1)*4, #b5523b, #3a3f58, #d9c49a, #6b8f71)
+base = mix(#e9e4da*(0.95 + 0.05*noise(pos*20)), col*(0.85 + 0.3*hash(a.id)), chip)
+rough = 0.2
+height = 0.5

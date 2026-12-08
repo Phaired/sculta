@@ -1,0 +1,7 @@
+# Natural linen: plain weave with slubbed yarns
+size 512 tile
+scale 60
+t = weave(pos, pat=0, w=0.85, irr=0.8)
+base = mix(#cfc3ad, #b8aa90, t.id)*(0.7 + 0.35*t.h)*(0.92 + 0.12*t.fiber)
+rough = 0.9
+height = t.h

@@ -1,0 +1,8 @@
+# Slate: layered dark stone, cleavage steps, satin sheen
+size 512 tile
+scale 3
+l = irregular(pos.y*6 + 0.6*fbm(pos*vec(1, 3)), amount=0.7)
+step_ = fract(l)
+base = mix(#2e3338, #4a525a, hash(floor(l)))*(0.9 + 0.15*fbm(pos*vec(4, 20)))
+rough = 0.55
+height = 0.5 + 0.2*step_

@@ -1,0 +1,9 @@
+# Carrara marble: grey veins from warped ridged noise, polished
+size 512 tile
+scale 2
+q = warp(pos*2, amount=0.7, oct=4)
+v = ridged(q*vec(1, 2.5), oct=5)
+fine = ridged(q*6, oct=3)
+base = mix(#f2f0ec, #6f747b, smoothstep(0.62, 0.95, v))*(1 - 0.18*smoothstep(0.7, 0.95, fine))
+rough = 0.1
+height = 0.5

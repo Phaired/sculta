@@ -1,0 +1,10 @@
+# Granite: speckled feldspar, quartz and mica grains, polished
+size 512 tile
+scale 6
+a = voronoi(pos*8)
+b = voronoi(pos*19)
+c = mix(#b9aea4, #e8e1d8, smoothstep(0.4, 0.6, a.id))
+c = mix(c, #2b2626, step(0.82, b.id))
+base = mix(c, #a0675a, step(0.9, a.id)*0.7)*(0.9 + 0.2*noise(pos*40))
+rough = 0.18 + 0.2*step(0.82, b.id)
+height = 0.5

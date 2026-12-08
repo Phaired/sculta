@@ -1,0 +1,9 @@
+# Sand: wind ripples bending across, fine grains
+size 512 tile
+scale 6
+q = warp(pos, amount=0.3)
+rip = 0.5 + 0.5*sin(6.2832*(q.y*3 + 0.3*fbm(pos)))
+g = gauss()
+base = #d9bd8c*(0.88 + 0.12*rip)*(0.94 + 0.08*g)
+rough = 0.95
+height = 0.3 + 0.4*rip + 0.03*g

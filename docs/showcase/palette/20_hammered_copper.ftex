@@ -1,0 +1,11 @@
+# Hammered copper: overlapping round dents, warm polished metal
+size 512 tile
+scale 6
+v = voronoi(pos*2, jitter=0.8)
+dent = 1 - smoothstep(0, 0.6, v.f1)
+c = mix(#b8643a, #e0956a, dent)*(0.92 + 0.1*fbm(pos*10))
+pat = smoothstep(0.72, 0.85, fbm(pos*1.5))*(1 - smoothstep(0.2, 0.5, v.edge))
+base = mix(c, #5d8c78, 0.5*pat)
+metal = 1 - pat
+rough = 0.22 + 0.4*pat
+height = 0.6 - 0.3*dent

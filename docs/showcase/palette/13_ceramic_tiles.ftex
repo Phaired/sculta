@@ -1,0 +1,8 @@
+# Glazed ceramic tiles: square tiles, grout, slight colour variation
+size 512 tile
+scale 4
+t = tiles(pos, w=1, h=1, mortar=0.05)
+c = mix(#2f6f8f, #3f86a6, t.id)*(0.95 + 0.08*fbm(pos*3))
+base = mix(#d8d4cc, c, t.mask)
+rough = mix(0.8, 0.08, t.mask)
+height = 0.3 + 0.6*smoothstep(0, 0.04, t.edge)

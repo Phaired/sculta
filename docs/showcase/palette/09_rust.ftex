@@ -1,0 +1,11 @@
+# Rusted steel: orange scale spreading over grey steel, pitting
+size 512 tile
+scale 3
+r = fbm(warp(pos*2, amount=0.5), oct=6)
+mask = smoothstep(0.38, 0.55, r)
+pit = 1 - smoothstep(0.05, 0.15, voronoi(pos*30).f1)
+rc = mix(#6e2a12, #b5602e, fbm(pos*18))*(0.8 + 0.3*fbm(pos*60))
+base = mix(#7d7f84*(0.85 + 0.2*fbm(pos*8)), rc, mask)*(1 - 0.35*pit*mask)
+metal = 1 - mask
+rough = mix(0.4, 0.95, mask)
+height = 0.5 + 0.15*mask - 0.1*pit*mask

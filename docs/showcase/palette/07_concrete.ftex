@@ -1,0 +1,9 @@
+# Cast concrete: mottled grey, air holes, faint formwork joints
+size 512 tile
+scale 4
+m = fbm(pos*2, oct=6)
+holes = scatter(pos*12, density=0.15, size=0.25)
+j = stripes(pos.y*1, width=0.02, soft=0.01)
+base = #9a9893*(0.8 + 0.4*m)*(1 - 0.5*holes.mask)*(1 - 0.08*j)
+rough = 0.85
+height = 0.5 + 0.1*(m - 0.5) - 0.3*holes.mask

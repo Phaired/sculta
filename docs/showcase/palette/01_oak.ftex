@@ -1,0 +1,10 @@
+# Oak: flat-sawn boards, cathedral arches, ring-porous pores, rays
+size 512 tile
+scale 3
+w = wood(pos, rings=22, depth=0.3, irr=0.6, pores=120, rays=40, knots=0.05)
+e = 1 - smoothstep(0, 0.3, w.ring)
+c = #b88d60*(0.9 + 0.15*hash(w.board*5.3))
+base = mix(c, c*vec(0.72, 0.62, 0.52), 0.7*e)*(1 - 0.3*w.pore)*(1 + 0.06*w.ray)
+base = mix(base, c*0.45, w.knot)
+rough = 0.5 + 0.1*w.pore
+height = 0.5 - 0.04*w.pore - 0.02*e

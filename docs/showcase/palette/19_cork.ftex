@@ -1,0 +1,8 @@
+# Cork board: agglomerated granules
+size 512 tile
+scale 10
+v = voronoi(pos*3, jitter=1)
+g = smoothstep(0.0, 0.15, v.edge)
+base = mix(#6e4424, #c08850, v.id)*(0.6 + 0.4*g)*(0.9 + 0.2*noise(pos*20))
+rough = 0.9
+height = 0.3 + 0.5*g
