@@ -2954,7 +2954,16 @@ impl<'a> Parser<'a> {
                 if explicit.is_some() && !name_only {
                     let mname = mat.name.clone();
                     if let Some(prev) = self.named_mats.get(&mname) {
-                        if prev != &mat && self.mat_warned.insert(mname.clone()) {
+                        // same .ftex with other params: the bake shares one atlas, no warning
+                        let bare = |m: &sculta_core::Material| {
+                            let mut m = m.clone();
+                            if let Some(t) = m.tex.as_mut() {
+                                t.set.clear();
+                                t.per.clear();
+                            }
+                            m
+                        };
+                        if prev != &mat && bare(prev) != bare(&mat) && self.mat_warned.insert(mname.clone()) {
                             self.scene.push_warning(format!("{ctx}: mat '{mname}' redefined with different parameters; parts keep the definition they were given, a later mat(\"{mname}\") alone uses the newest (give each variant its own name)"));
                         }
                     }

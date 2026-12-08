@@ -141,3 +141,15 @@ fn along_is_checked() {
     };
     assert!(msg.contains("along=") && msg.contains("long"), "{msg}");
 }
+
+#[test]
+fn same_texture_with_other_params_does_not_warn() {
+    // keycaps: one mat name, one .ftex, a label per group -> one shared atlas at bake time
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"key\", tex=\"key.ftex\", label=\"Esc\")\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(\"key\", tex=\"key.ftex\", label=[\"F1\", \"F2\"])",
+    );
+    assert!(!w.iter().any(|w| w.contains("redefined")), "{w:?}");
+}

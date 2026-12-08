@@ -569,14 +569,22 @@ fn tint_at(g: &Glb, x: f32) -> [f32; 3] {
 
 /// Mean base colour (0..1) seen by the vertices whose (position, normal) pass `keep`.
 fn tint_where(g: &Glb, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f32; 3] {
-    let at = &g.json["meshes"][0]["primitives"][0]["attributes"];
+    tint_prim(g, 0, keep)
+}
+
+/// [`tint_where`] on primitive `prim` of the first mesh.
+fn tint_prim(g: &Glb, prim: usize, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f32; 3] {
+    let at = &g.json["meshes"][0]["primitives"][prim]["attributes"];
     let (p, _) = g
         .accessor_f32(at["POSITION"].as_u64().unwrap() as usize)
         .unwrap();
     let (nrm, _) = g
         .accessor_f32(at["NORMAL"].as_u64().unwrap() as usize)
         .unwrap();
-    let uv = uvs(g);
+    let (uv, _) = g
+        .accessor_f32(at["TEXCOORD_0"].as_u64().unwrap() as usize)
+        .unwrap();
+    let uv: Vec<[f32; 2]> = uv.chunks_exact(2).map(|c| [c[0], c[1]]).collect();
     let img = &g.json["images"][0];
     let bytes = g
         .blob(img["bufferView"].as_u64().unwrap() as usize)
@@ -1914,4 +1922,55 @@ fn bake_look_headers_and_vertex_colours() {
         "{:?}",
         rep.warnings
     );
+}
+
+#[test]
+fn bake_same_material_with_other_params_shares_one_atlas() {
+    // two mat("touche") with the same .ftex: one sets teinte (box at x=0, no id), the other
+    // lists it per instance (ids 1, 2 at x=1, 2) -> one material, one atlas, 3 cells
+    let src = "size 64\nparam teinte = #ffffff\nbase = teinte";
+    let one = TexRef {
+        set: vec![("teinte".into(), TexVal::Str("#ff0000".into()))],
+        ..tex(src)
+    };
+    let two = TexRef {
+        per: vec![(
+            "teinte".into(),
+            vec![TexVal::Str("#00ff00".into()), TexVal::Str("#0000ff".into())],
+        )],
+        ..tex(src)
+    };
+    let mut m = three_boxes(false);
+    m.materials = [one, two]
+        .into_iter()
+        .map(|t| Material {
+            name: "touche".into(),
+            tex: Some(Box::new(t)),
+            ..Material::default()
+        })
+        .collect();
+    let per_box = m.faces.len() / 3;
+    for (i, f) in m.faces.iter_mut().enumerate() {
+        let k = (i / per_box) as u32;
+        f.mat_id = u16::from(k > 0);
+        f.inst = k;
+    }
+    let (g, rep) = bake(&m);
+    assert_clean(&g, 1);
+    assert_eq!(g.json["materials"].as_array().unwrap().len(), 1);
+    assert!(
+        rep.lines[0].contains("3 instances, 3 variants"),
+        "{}",
+        rep.lines[0]
+    );
+    assert!(rep.lines[0].contains("2 materials 'touche' share one atlas"));
+    let near = |x: f32| move |p: &[f32], _: &[f32]| (p[0] - x).abs() < 0.2;
+    let (a, b, c) = (
+        tint_prim(&g, 0, near(0.0)),
+        tint_prim(&g, 1, near(1.0)),
+        tint_prim(&g, 1, near(2.0)),
+    );
+    assert!(a[0] > 0.8 && a[1] < 0.2, "x=0 red: {a:?}");
+    assert!(b[1] > 0.8 && b[0] < 0.2, "x=1 green: {b:?}");
+    assert!(c[2] > 0.8 && c[0] < 0.2, "x=2 blue: {c:?}");
 }
