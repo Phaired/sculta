@@ -1,7 +1,7 @@
 //! Baking one material: variants, atlas cells, images, glTF wiring.
 use super::cache;
-use super::palette;
 use super::extras::{self, constant};
+use super::palette;
 use super::{
     atlas_grid, auto_size, bake_detail, chart_info, charts, fit_cells, grid_of, instance_indices,
     jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes, pot_size, q8,

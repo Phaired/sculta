@@ -460,6 +460,14 @@ pub struct RosP {
     pub wobble: f32,
     /// Width of the border between `.patch`es, in cells.
     pub gap: f32,
+    /// Size variation: per rosette, and over regions a few cells wide (0: all alike).
+    pub vary: f32,
+    /// Bend of the whole pattern, in cells (0: centres on a jittered grid).
+    pub warp: f32,
+    /// Share of cells that hold one solid spot instead of a rosette.
+    pub solo: f32,
+    /// Small solid spots between the rosettes, per cell (0..1, denser where rosettes are small).
+    pub flecks: f32,
 }
 
 /// Value of [`rosettes`] at a point.
@@ -469,7 +477,7 @@ pub struct Ros {
     pub ring: f32,
     /// Inside the ring (0..1): the paler or darker heart of a rosette, or a solid spot.
     pub inner: f32,
-    /// The solid dots inside the ring (0..1).
+    /// Solid dark spots (0..1): dots inside rosettes, solo spots, flecks between them.
     pub spot: f32,
     /// Random value of the rosette (0..1).
     pub id: f32,
@@ -482,11 +490,28 @@ pub struct Ros {
     pub patch: f32,
 }
 
+/// Signed periodic noise at `freq` cycles per unit (rounded so that `per` stays a period).
+#[inline(always)]
+fn pnoise(x: f32, y: f32, per: [i32; 2], seed: u32, freq: f32) -> f32 {
+    let (p, sx, sy) = octave(per, freq);
+    perlin_s(x * sx, y * sy, p, seed)
+}
+
 /// Rosettes on jittered cells (leopard, jaguar, ocelot); `.inner` alone makes cheetah spots and
 /// `.patch` giraffe patches. Each rosette is a ring of `n` crescents of its own size, turn and
-/// squash; with a period (`per`) the pattern repeats exactly.
+/// squash; `warp` bends the rows, `vary` changes sizes by rosette and by region, `solo` and
+/// `flecks` add solid spots. With a period (`per`) the pattern repeats exactly.
 pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
     use std::f32::consts::TAU;
+    // the whole pattern bends: rows of rosettes are never straight
+    let (x, y) = if k.warp > 0.0 {
+        (
+            x + k.warp * pnoise(x, y, per, seed ^ 0x51ED_270B, 0.35),
+            y + k.warp * pnoise(x, y, per, seed ^ 0x2C1B_3C6D, 0.35),
+        )
+    } else {
+        (x, y)
+    };
     let v = voronoi(x, y, per, seed, k.jitter);
     // the soft border of the masks, in ring radii
     const SOFT: f32 = 0.05;
@@ -504,19 +529,51 @@ pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
     let (ix, iy) = (x0 as i32, y0 as i32);
     let jit = k.jitter.clamp(0.0, 1.0);
     let n = k.n.round().clamp(1.0, 12.0) as u32;
+    let w = k.wobble.clamp(0.0, 1.0);
+    let vary = k.vary.clamp(0.0, 1.0);
+    // ragged blob edges: fine noise on the edge distance, in ring radii
+    let rag = if w > 0.0 {
+        w * 0.4 * pnoise(x, y, per, seed ^ 0x7F4A_7C15, 2.5)
+    } else {
+        0.0
+    };
+    let mut fleck = 0.0f32;
     // the rings can spill out of their cell: every neighbour draws its own
     for j in -1i32..=1 {
         let rh = row_hash(fold(iy.wrapping_add(j), per[1]), seed);
         for i in -1i32..=1 {
             let h = col_hash(fold(ix.wrapping_add(i), per[0]), rh);
-            let dx = fx - (i as f32 + 0.5 + jit * (u01(h) - 0.5));
-            let dy = fy - (j as f32 + 0.5 + jit * (u01(hash_u32(h)) - 0.5));
-            let mut r = [h; 8];
-            for q in 1..8 {
+            let ox = i as f32 + 0.5 + jit * (u01(h) - 0.5);
+            let oy = j as f32 + 0.5 + jit * (u01(hash_u32(h)) - 0.5);
+            let (dx, dy) = (fx - ox, fy - oy);
+            let mut r = [h; 12];
+            for q in 1..12 {
                 r[q] = hash_u32(r[q - 1] ^ 0x5bd1_e995);
             }
-            let w = k.wobble.clamp(0.0, 1.0);
-            let rad = k.size * (1.0 + w * 0.35 * (u01(r[1]) - 0.5));
+            // regional size: a field a few cells wide, read at the centre (same for the whole rosette)
+            let region = if vary > 0.0 {
+                pnoise(x0 + ox, y0 + oy, per, seed ^ 0x1B87_3593, 0.25)
+            } else {
+                0.0
+            };
+            let rad = k.size
+                * (1.0 + w * 0.35 * (u01(r[1]) - 0.5))
+                * (1.0 + vary * (0.7 * (u01(r[8]) - 0.5) + 0.9 * region)).max(0.35);
+            // small rosettes leave room: flecks are denser there
+            let room = (1.0 - 1.5 * vary * region).clamp(0.3, 2.0);
+            // flecks: small solid spots around the rosette, outside it
+            let nf = (k.flecks.clamp(0.0, 1.0) * 4.0 * room + u01(r[9])) as u32;
+            let mut hf = r[10];
+            for _ in 0..nf.min(6) {
+                hf = hash_u32(hf ^ 0x9e37_79b9);
+                let (fa, fr) = (TAU * u01(hf), rad * (1.45 + 0.6 * u01(hash_u32(hf))));
+                let sz = k.size * (0.11 + 0.1 * u01(hash_u32(hf ^ 3)));
+                let (ex, ey) = (dx - fr * fa.cos(), dy - fr * fa.sin());
+                // a little elongated, any direction
+                let (sa, ca) = (TAU * u01(hash_u32(hf ^ 5))).sin_cos();
+                let (a, b) = (ca * ex + sa * ey, (ca * ey - sa * ex) * 1.4);
+                fleck = fleck.max(smooth((a.hypot(b) - sz) / sz.max(1e-4) * 0.5 + rag * 0.5));
+            }
             // squash along a random direction, up to 1.3:1
             let (sa, ca) = (TAU * u01(r[2])).sin_cos();
             let sq = 1.0 + w * 0.3 * u01(r[3]);
@@ -528,6 +585,12 @@ pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
             }
             if d < out.d {
                 out.d = d;
+            }
+            // a solo cell: one solid, irregular spot
+            if u01(r[11]) < k.solo {
+                let e = d - 0.55 - 0.15 * (3.0 * qb.atan2(qa) + TAU * u01(r[4])).sin() * w + rag;
+                out.spot = out.spot.max(smooth(e));
+                continue;
             }
             let th = qb.atan2(qa).rem_euclid(TAU);
             // the ring's radius wanders with the angle
@@ -550,7 +613,7 @@ pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
             };
             let half = 0.5 * k.width * (1.0 + w * 0.4 * (u01(hash_u32(hs)) - 0.5)) * prof;
             let ring = if half > 0.0 {
-                smooth((d - rc).abs() - half)
+                smooth((d - rc).abs() - half + rag * half)
             } else {
                 0.0
             };
@@ -572,6 +635,143 @@ pub fn rosettes(x: f32, y: f32, per: [i32; 2], seed: u32, k: RosP) -> Ros {
     if out.d == f32::MAX {
         out.d = 9.0;
     }
+    // flecks stay off the rosettes
+    out.spot = out.spot.max(fleck * smoothstep(1.25, 1.4, out.d));
+    out
+}
+
+/// [`rosettes`] on a surface, from its 3D position `p` (in cells) and unit normal `nrm`: no
+/// tile, no seam between faces. Centres sit on a jittered 3D lattice; the surface cuts each
+/// rosette like a plane cuts a ball, so rosettes whose centre lies off the surface come out
+/// smaller, and those it barely grazes become solid spots. The ring breaks into blobs where
+/// a solid noise runs low (no angle, so no frame to seam). `.patch` is 0.
+pub fn rosettes3(p: [f32; 3], nrm: [f32; 3], seed: u32, k: RosP) -> Ros {
+    const SOFT: f32 = 0.05;
+    let smooth = |e: f32| smoothstep(0.0, 1.0, 0.5 - e / SOFT);
+    let sn = |q: [f32; 3], f: f32, s: u32| 2.0 * perlin3(q.map(|v| v * f), seed ^ s) - 1.0;
+    let p = if k.warp > 0.0 {
+        [0x51ED_270Bu32, 0x2C1B_3C6D, 0x6A09_E667]
+            .map(|s| k.warp * sn(p, 0.35, s))
+            .iter()
+            .zip(p)
+            .map(|(d, v)| v + d)
+            .collect::<Vec<_>>()
+    } else {
+        p.to_vec()
+    };
+    let p = [p[0], p[1], p[2]];
+    let w = k.wobble.clamp(0.0, 1.0);
+    let vary = k.vary.clamp(0.0, 1.0);
+    let jit = k.jitter.clamp(0.0, 1.0);
+    let rag = w * 0.25 * sn(p, 2.5, 0x7F4A_7C15);
+    let base = p.map(f32::floor);
+    let ib = base.map(|v| v as i32);
+    let mut out = Ros {
+        d: f32::MAX,
+        ..Ros::default()
+    };
+    let mut fleck = 0.0f32;
+    let mut best = f32::MAX;
+    for dz in -1i32..=1 {
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                let h = h3(ib[0] + dx, ib[1] + dy, ib[2] + dz, seed);
+                let mut r = [h; 14];
+                for q in 1..14 {
+                    r[q] = hash_u32(r[q - 1] ^ 0x5bd1_e995);
+                }
+                let c = [
+                    base[0] + dx as f32 + 0.5 + jit * (u01(r[12]) - 0.5),
+                    base[1] + dy as f32 + 0.5 + jit * (u01(r[13]) - 0.5),
+                    base[2] + dz as f32 + 0.5 + jit * (u01(r[0]) - 0.5),
+                ];
+                let v = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+                let region = if vary > 0.0 {
+                    sn(c, 0.25, 0x1B87_3593)
+                } else {
+                    0.0
+                };
+                let rad = k.size
+                    * (1.0 + w * 0.35 * (u01(r[1]) - 0.5))
+                    * (1.0 + vary * (0.7 * (u01(r[8]) - 0.5) + 0.9 * region)).max(0.35);
+                // flecks: small balls around the rosette, cut by the surface
+                let room = (1.0 - 1.5 * vary * region).clamp(0.3, 2.0);
+                let nf = (k.flecks.clamp(0.0, 1.0) * 6.0 * room + u01(r[9])) as u32;
+                let mut hf = r[10];
+                for _ in 0..nf.min(8) {
+                    hf = hash_u32(hf ^ 0x9e37_79b9);
+                    let dir = [hf, hash_u32(hf ^ 1), hash_u32(hf ^ 2)].map(|x| u01(x) - 0.5);
+                    let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
+                        .sqrt()
+                        .max(1e-3);
+                    let fr = rad * (1.45 + 0.6 * u01(hash_u32(hf ^ 4))) / l;
+                    let sz = k.size * (0.11 + 0.1 * u01(hash_u32(hf ^ 3)));
+                    let e = [0, 1, 2].map(|i| v[i] - dir[i] * fr);
+                    let dd = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+                    fleck = fleck.max(smooth((dd - sz) / sz.max(1e-4) * 0.5 + rag * 0.5));
+                }
+                // the cut: depth of the centre under the tangent plane, in radii
+                let z = dot(v, nrm) / rad.max(1e-4);
+                if z.abs() >= 0.95 {
+                    continue;
+                }
+                let vt = [0, 1, 2].map(|i| v[i] - z * rad * nrm[i]);
+                let rho = (1.0 - z * z).sqrt();
+                let d = dot(vt, vt).sqrt() / rad / rho;
+                if d > 2.0 {
+                    continue;
+                }
+                if d < best {
+                    best = d;
+                    out.d = d;
+                    out.id = u01(h);
+                    out.cx = c[0];
+                    out.cy = c[1];
+                }
+                // grazed (or a solo cell): one solid, irregular spot
+                if z.abs() > 0.7 || u01(r[11]) < k.solo {
+                    out.spot = out.spot.max(smooth(d - 0.55 + rag));
+                    continue;
+                }
+                let rc = 1.0 + w * 0.12 * sn(p, 1.0 / rad, 0x3C6E_F372);
+                let inner = smooth(d - rc);
+                // blobs: the ring stays where a solid noise is high; n blobs around
+                let f = k.n.clamp(1.0, 12.0) / (std::f32::consts::TAU * rad * rho);
+                // spread to about 0..1 (the noise's deviation is ~0.35)
+                let b = 0.5 + 1.4 * sn([p[0] + 17.0 * u01(r[5]), p[1], p[2]], f, 0x510E_527F);
+                let g = k.open.clamp(0.0, 0.95);
+                let prof = if g <= 0.0 {
+                    1.0
+                } else {
+                    ((b - g) / (1.0 - g)).clamp(0.0, 1.0).sqrt()
+                };
+                let half = 0.5 * k.width * (1.0 + w * 0.4 * (u01(r[6]) - 0.5)) * prof;
+                let ring = if half > 0.0 {
+                    smooth((d - rc).abs() - half + rag * half)
+                } else {
+                    0.0
+                };
+                // dots inside: small balls near the centre
+                let mut spot = 0.0f32;
+                let mut hd = r[7];
+                for _ in 0..k.dots.round().clamp(0.0, 3.0) as u32 {
+                    hd = hash_u32(hd ^ 0x9e37_79b9);
+                    let o = [hd, hash_u32(hd ^ 1), hash_u32(hd ^ 2)]
+                        .map(|x| (u01(x) - 0.5) * 0.8 * rad);
+                    let e = [0, 1, 2].map(|i| v[i] - o[i]);
+                    let sz = rad * (0.12 + 0.08 * u01(hash_u32(hd ^ 3)));
+                    spot = spot.max(smooth((dot(e, e).sqrt() - sz) / rad));
+                }
+                out.ring = out.ring.max(ring);
+                out.inner = out.inner.max(inner);
+                out.spot = out.spot.max(spot);
+            }
+        }
+    }
+    if out.d == f32::MAX {
+        out.d = 9.0;
+    }
+    out.spot = out.spot.max(fleck * smoothstep(1.25, 1.4, out.d));
     out
 }
 
@@ -989,7 +1189,7 @@ fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
-use crate::util::smoothstep;
+use crate::util::{dot, smoothstep};
 
 #[inline(always)]
 fn grad_dot(h: u32, dx: f32, dy: f32) -> f32 {
@@ -1695,5 +1895,54 @@ mod tests {
         let d3 = sd(&|x, y, z| perlin3_s([x, y, z], 3));
         eprintln!("perlin sd 2D {d2:.4} 3D {d3:.4} ratio {:.4}", d2 / d3);
         assert!((d3 / d2 - 1.0).abs() < 0.03, "{d2} {d3}");
+    }
+
+    /// 3D rosettes: deterministic, spread over every plane, continuous across a fold.
+    #[test]
+    fn rosettes3_cover_every_plane() {
+        let k = RosP {
+            n: 5.0,
+            size: 0.4,
+            width: 1.0,
+            open: 0.35,
+            jitter: 0.6,
+            dots: 0.0,
+            wobble: 0.5,
+            gap: 0.08,
+            vary: 0.4,
+            warp: 0.3,
+            solo: 0.1,
+            flecks: 0.35,
+        };
+        for nrm in [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.6, 0.8]] {
+            let (mut dark, mut n) = (0.0, 0);
+            for i in 0..4000 {
+                let (a, b) = ((i % 63) as f32 * 0.11, (i / 63) as f32 * 0.11);
+                // a point of the plane through 1.3 with normal nrm
+                let t = if nrm[2] > 0.5 {
+                    [a, b, 1.3]
+                } else if nrm[0] > 0.5 {
+                    [1.3, a, b]
+                } else {
+                    [a, 1.3 + 0.8 * b, -0.6 * b]
+                };
+                let r = rosettes3(t, nrm, 3, k);
+                assert_eq!(r.ring, rosettes3(t, nrm, 3, k).ring);
+                assert!((0.0..=1.0).contains(&r.ring) && (0.0..=1.0).contains(&r.spot));
+                dark += r.ring.max(r.spot);
+                n += 1;
+            }
+            let m = dark / n as f32;
+            assert!(m > 0.03 && m < 0.5, "{nrm:?}: {m}");
+        }
+        // two faces meeting at an edge see the same pattern there
+        let (p, mut diff) = ([0.5, 0.5, 0.5], 0.0f32);
+        for i in 0..200 {
+            let q = [p[0] + i as f32 * 0.037, p[1], p[2]];
+            let a = rosettes3(q, [0.0, 0.0, 1.0], 3, k);
+            let b = rosettes3(q, [0.0, 1.0, 0.0], 3, k);
+            diff += (a.ring.max(a.spot) - b.ring.max(b.spot)).abs();
+        }
+        assert!(diff / 200.0 < 0.25, "{}", diff / 200.0);
     }
 }

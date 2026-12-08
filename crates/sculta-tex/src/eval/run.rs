@@ -380,6 +380,20 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             };
             o
         }
+        N::Brick(c, b, k, s) if c.pw == 3 => {
+            let p = ev(&c.p, x);
+            let nm = ev(&N::Mesh(3, 3), x);
+            let mut o = Z;
+            crate::brick::rosettes3(
+                &BRICKS[*b as usize],
+                [p[0], p[1], p[2]],
+                [nm[0], nm[1], nm[2]],
+                k,
+                *s,
+                &mut o,
+            );
+            o
+        }
         N::Brick(c, b, k, s) => {
             let (px, py) = coord(c, x);
             let mut o = Z;

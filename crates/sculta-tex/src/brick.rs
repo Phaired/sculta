@@ -571,6 +571,10 @@ pub const BRICKS: &[Brick] = &[
             r("open", 0.4, 0.0, 0.9),
             i("dots", 0.0, 0.0, 3.0),
             r("gap", 0.08, 0.0, 0.5),
+            r("vary", 0.4, 0.0, 1.0),
+            r("warp", 0.3, 0.0, 1.0),
+            r("solo", 0.1, 0.0, 1.0),
+            r("flecks", 0.5, 0.0, 1.0),
         ],
         fields: &[
             ("ring", 0, 1),
@@ -589,22 +593,7 @@ pub const BRICKS: &[Brick] = &[
         prep: None,
         fold: None,
         eval: |a, k, o| {
-            let v = noise::rosettes(
-                a.x,
-                a.y,
-                a.c.per,
-                a.seed,
-                noise::RosP {
-                    n: k[0],
-                    size: k[1],
-                    width: k[2],
-                    open: k[3],
-                    jitter: 0.6,
-                    dots: k[4],
-                    wobble: 0.5,
-                    gap: k[5],
-                },
-            );
+            let v = noise::rosettes(a.x, a.y, a.c.per, a.seed, ros_params(k));
             o[..8].copy_from_slice(&[
                 v.ring,
                 v.inner,
@@ -618,6 +607,37 @@ pub const BRICKS: &[Brick] = &[
         },
     },
 ];
+
+fn ros_params(k: &[f32]) -> noise::RosP {
+    noise::RosP {
+        n: k[0],
+        size: k[1],
+        width: k[2],
+        open: k[3],
+        jitter: 0.6,
+        dots: k[4],
+        wobble: 0.5,
+        gap: k[5],
+        vary: k[6],
+        warp: k[7],
+        solo: k[8],
+        flecks: k[9],
+    }
+}
+
+/// `rosettes(vec3)`: [`noise::rosettes3`] at mesh position `p` with surface normal `nrm`, written
+/// in the record lanes of `rosettes` (`b`).
+pub fn rosettes3(b: &Brick, p: [f32; 3], nrm: [f32; 3], k: &[f32], seed: u32, o: &mut [f32]) {
+    debug_assert_eq!(b.name, "rosettes");
+    let l = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt();
+    let nrm = if l > 1e-6 {
+        nrm.map(|x| x / l)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let v = noise::rosettes3(p, nrm, seed, ros_params(k));
+    o[..8].copy_from_slice(&[v.ring, v.inner, v.spot, v.id, v.d, v.cx, v.cy, v.patch]);
+}
 
 /// Recursive cuts of each unit cell (hull plating): each level halves the panel across its
 /// longer side at 1/4, 1/3, 1/2, 2/3 or 3/4, never below `min`; deeper levels stop more often.
