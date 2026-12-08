@@ -1,6 +1,6 @@
 //! GLB (binary glTF 2.0) reading / writing. Port of texturage/texlib/glb.py.
 //!
-//! CONTRACT (frozen, used by apply.rs):
+//! Contract (relied on by bake.rs):
 //! - load: decodes each accessor into an f32 array (N x ncomp, normalization applied if
 //!   `normalized`, integer indices converted to exact f32 <= 2^24 — indices go through
 //!   `indices()` as u32); keeps bufferViews not referenced by an accessor (images...)
