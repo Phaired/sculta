@@ -1471,14 +1471,17 @@ impl Cx {
             "length" | "lum" => {
                 simple(self)?;
                 self.argc(name, pos, 1, 1)?;
-                let (a, t, _) = self.num(&pos[0], name)?;
+                let (a, t, l) = self.num(&pos[0], name)?;
                 if name == "lum" {
                     if t != Ty::V3 {
                         return self.e("lum expects an rgb colour");
                     }
                     return self.fold(N::Lum(Box::new(a)), Ty::F, LZ);
                 }
-                self.fold(N::Length(Box::new(a), t.w()), Ty::F, LZ)
+                // `length(p - c) - r`: a distance with the scale of p, for fill()/stroke()
+                let sc = sc_row(&l, t.w());
+                let nl = lin_sc([sc[0].max(sc[1]), 0.0]);
+                self.fold(N::Length(Box::new(a), t.w()), Ty::F, nl)
             }
             "dot" => {
                 simple(self)?;
@@ -4267,6 +4270,8 @@ mod tests {
                 "p = (uv - 0.5)*4\nd = min(circle(p - vec(9, 9), 1), smin(circle(p, 1.2), 5 + p.x))",
             ),
             ("abs", "p = abs((uv - 0.5)*4)\nd = circle(p - vec(0, 0), 1.2)"),
+            ("length", "p = uv*8\nd = length(p - 4) - 2.4"),
+            ("def", "def sd(p, r) = length(p) - r\nd = sd((uv - 0.5)*8, 2.4)"),
             ("sel", "p = (uv - 0.5)*4\nd = sel(floor(uv.x*0.5), circle(p, 1.2), rect(p, 1))"),
         ] {
             let c = compile_with(&parse(&format!("{src}\nbase = fill(d)")).unwrap(), 1, &set).unwrap();
