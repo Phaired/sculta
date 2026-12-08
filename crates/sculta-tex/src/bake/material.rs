@@ -466,9 +466,12 @@ pub(super) fn bake_material(
             let mut want = auto_size(size, text, extent, auto_limit);
             // legible text may raise this atlas above `max_image` (never above MAX_IMAGE)
             let need = (cols * want).next_power_of_two().min(MAX_IMAGE);
-            // ... only when its text would stay under TEXT_PX_MIN within the cap
-            let capped = (max_image / cols.max(1)) as f32;
-            if text.is_some_and(|f| f * capped < TEXT_PX_MIN) && want > size && need > max_image {
+            // ... only when its text would stay under TEXT_PX_MIN within the cap and is legible
+            // at the wanted cell size (many cells of a fixed size shrink to fit the cap too)
+            let capped = atlas_grid(cols, rows, want, pad, max_image).map_or(0.0, |g| g.0 as f32);
+            if text.is_some_and(|f| f * capped < TEXT_PX_MIN && f * want as f32 >= TEXT_PX_MIN)
+                && need > max_image
+            {
                 warn.push(format!(
                     "'{name}': atlas raised to {need}px (> {max_image}) to keep its text legible"
                 ));
@@ -694,7 +697,8 @@ pub(super) fn bake_material(
     // --- images + material
     let q = opts.jpeg_quality.clamp(1, 100);
     // base colour JPEG (RGBA PNG with `alpha`: JPEG has no alpha, blended material); ORM and
-    // normals PNG: JPEG bends the normals and leaks metalness into dielectrics
+    // normals PNG: JPEG bends the normals and leaks metalness into dielectrics (both go JPEG
+    // only past a size budget, see below)
     let (b, (o, n)) = rayon::join(
         || match &maps.alpha {
             None if c0.look.lossless => png_bytes(maps.w, maps.h, 3, &maps.base),
@@ -729,7 +733,7 @@ pub(super) fn bake_material(
             )
         },
     );
-    let (b, o, mut n) = (b?, o?, n?);
+    let (b, mut o, mut n) = (b?, o?, n?);
     let mut relief = String::new();
     // weight: a lossless normal map over the budget falls back to a fine JPEG (4:4:4, q >= 95),
     // which keeps the relief closer than a half-size PNG would (fabric weaves vanish at half size)
@@ -740,6 +744,21 @@ pub(super) fn bake_material(
         relief = format!(", normal JPEG ({png_kb} KB as PNG)");
         n = Some(j);
         n_mime = "image/jpeg";
+    }
+    // a large roughness-only map (grey, metallicFactor 0: nothing to leak into) goes JPEG too
+    let mut o_mime = "image/png";
+    if rough_only && !c0.look.lossless {
+        if let Some(png) = o
+            .as_ref()
+            .filter(|o| o.len() > super::extras::EXT_PNG_BUDGET)
+        {
+            let g: Vec<u8> = maps.orm.chunks_exact(3).flat_map(|p| [p[1]; 3]).collect();
+            let j = jpeg_bytes(maps.w, maps.h, &g, q.max(NORMAL_JPEG_Q))?;
+            if j.len() < png.len() {
+                o = Some(j);
+                o_mime = "image/jpeg";
+            }
+        }
     }
     // `emit`: emissive colour, encoded like the opaque base colour; values above 1 scale the
     // map down and become the emissive strength
@@ -788,7 +807,7 @@ pub(super) fn bake_material(
     let ib = glb.add_image(b, base_mime, &format!("{name}_base"));
     let tb = glb.add_texture(ib, s, &format!("{name}_base"));
     let to = o.map(|o| {
-        let io = glb.add_image(o, "image/png", &format!("{name}_orm"));
+        let io = glb.add_image(o, o_mime, &format!("{name}_orm"));
         glb.add_texture(io, s, &format!("{name}_orm"))
     });
     let tn = n.map(|n| {
