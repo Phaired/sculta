@@ -14,7 +14,7 @@ One .ftex = one material: base (sRGB), ORM (R=AO, G=rough, B=metal), normal map 
 `base` (rgb or grey, required), `rough` (0.5), `metal` (0), `height` (0..1, 0.5), `alpha`, `emit` (rgb glow).
 
 ## Functions
-`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i). Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
+`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i). Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
 
 Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()` per pixel, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
@@ -34,7 +34,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size,
 `text(s, at=vec(0.5,0.5), size=0.2, rot=0, align=0, p=uv)` → mask (`fit=vec(w,h)` fits a box).
 
 ## Style
-Colour = tint × variations (`c * (0.8 + 0.3*n)`), `mix` to a 2nd tint by a `smoothstep` mask. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
+Colour = tint × variations (`c * (0.8 + 0.3*n)`), `mix` to a 2nd tint by a `smoothstep` mask. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt. `wood`/`weave` from primitives: examples/textures/recipes.
 
 ## Example
 ```

@@ -68,6 +68,7 @@ impl Ty {
 pub enum F1 {
     Fract,
     Floor,
+    Round,
     Abs,
     Sin,
     Cos,
@@ -387,6 +388,7 @@ pub const FUNCS: &[&str] = &[
     "step",
     "fract",
     "floor",
+    "round",
     "abs",
     "sin",
     "cos",
@@ -1406,20 +1408,21 @@ impl Cx {
                 }
                 self.fold(N::Gather(parts), Ty::from_w(w), nl)
             }
-            "fract" | "floor" | "abs" | "sin" | "cos" | "sqrt" => {
+            "fract" | "floor" | "round" | "abs" | "sin" | "cos" | "sqrt" => {
                 simple(self)?;
                 self.argc(name, pos, 1, 1)?;
                 let (a, t, l) = self.num(&pos[0], name)?;
                 let f = match name {
                     "fract" => F1::Fract,
                     "floor" => F1::Floor,
+                    "round" => F1::Round,
                     "abs" => F1::Abs,
                     "sin" => F1::Sin,
                     "cos" => F1::Cos,
                     _ => F1::Sqrt,
                 };
                 let nl = match name {
-                    "floor" => l,
+                    "floor" | "round" => l,
                     // a folded or repeated coordinate (distance) keeps its scale
                     "abs" | "fract" if t.w() <= 2 => lin_sc(sc_row(&l, t.w())),
                     _ => LZ,
@@ -2816,6 +2819,7 @@ fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                 o[i] = match f {
                     F1::Fract => v - v.floor(),
                     F1::Floor => v.floor(),
+                    F1::Round => (v + 0.5).floor(),
                     F1::Abs => v.abs(),
                     F1::Sin => v.sin(),
                     F1::Cos => v.cos(),
@@ -3705,6 +3709,27 @@ mod tests {
         }
         let e = fails("size 64 tile\nbase = rgb(fbm(vec(pos.x + 0.37*pos.y, pos.y)))");
         assert!(e.contains("cannot repeat seamlessly"), "{e}");
+    }
+
+    /// The wood and weave recipes (written with primitives only) tile seamlessly.
+    #[test]
+    fn recipes_rebuild_wood_and_weave_seamlessly() {
+        for (name, src) in [
+            (
+                "wood",
+                include_str!("../../../examples/textures/recipes/wood.ftex"),
+            ),
+            (
+                "weave",
+                include_str!("../../../examples/textures/recipes/weave.ftex"),
+            ),
+        ] {
+            let r = seam_ratio(src);
+            assert!(r < 2.5, "{name}: seam {r}");
+        }
+        near(val("round(2.5)"), 3.0, 1e-6, "round half up");
+        near(val("round(-0.5)"), 0.0, 1e-6, "round -0.5");
+        near(val("round(-1.6)"), -2.0, 1e-6, "round negative");
     }
 
     #[test]
