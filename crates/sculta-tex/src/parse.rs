@@ -1055,6 +1055,10 @@ fn param_line(line: usize, rest: &str) -> Result<Param, Error> {
     if let Some(c) = parse_color(val) {
         return Ok(other(Value::Color(c)));
     }
+    // a range bounds numbers only: a colour keeps its value, the range is ignored
+    if let Some(c) = val.split_once('[').and_then(|(v, _)| parse_color(v.trim())) {
+        return Ok(other(Value::Color(c)));
+    }
     if val.starts_with('#') {
         return err(
             line,
@@ -1113,7 +1117,7 @@ mod tests {
     #[test]
     fn parse_typed_params() {
         let p = parse(
-            "param t = #c0392b  # tint\nparam n = rouge\nparam l = \"1-18 ; #\"\nparam u = 0.3 [0..1]\nbase = mix(#fff, t, u) # end",
+            "param t = #c0392b  # tint\nparam n = rouge [0..1]\nparam l = \"1-18 ; #\"\nparam u = 0.3 [0..1]\nbase = mix(#fff, t, u) # end",
         )
         .unwrap();
         assert_eq!(p.params.len(), 4);

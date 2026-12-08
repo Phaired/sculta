@@ -1772,6 +1772,15 @@ fn mesh_inputs_compile() {
     )
     .unwrap();
     assert!(c.uses_mesh);
+    // the ball and glaze recipes of the mesh topic compile
+    build(
+        "seam = 1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))\n\
+         g = sel(fract(atan2(n.y, n.x)/6.283)*6, #e33, #fff, #36c, #fff, #fc3, #fff)\n\
+         glaze = smoothstep(0.1, 0.11, wpos.z + 0.005*fbm(wpos*40))\n\
+         base = mix(mix(#b08a68, #2f5d7c, glaze), g, 0.5)*(1 - seam)\nrough = 0.1\ncoat = 1",
+        1,
+    )
+    .unwrap();
     // a variable named like an input shadows it
     assert!(
         !build("n = 2\nedge = 0.5\nbase = rgb(n*edge)", 1)

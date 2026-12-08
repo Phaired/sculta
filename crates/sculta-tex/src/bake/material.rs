@@ -60,7 +60,9 @@ pub(super) fn bake_material(
     let header = size;
     let grown = |size: u32| {
         if size != header {
-            format!(" (auto size {header}->{size})")
+            format!(
+                " (auto size {header}->{size} for small text or 1 px/mm; `mat(size={header})` keeps it)"
+            )
         } else {
             String::new()
         }
@@ -796,7 +798,7 @@ pub(super) fn bake_material(
     *image_bytes += bytes;
     if bytes > MAT_BYTES_WARN {
         warn.push(format!(
-            "textures of '{name}' are {} KB (> {} KB) — lower size= or share one mat() across parts",
+            "textures of '{name}' are {} KB (> {} KB) — lower `size` in the .ftex or `mat(size=512)`, cap all with SCULTA_TEX_MAX=1024, or share one mat() across parts",
             bytes / 1024,
             MAT_BYTES_WARN / 1024
         ));

@@ -392,7 +392,7 @@ fn bake_auto_size_makes_small_text_legible() {
     // cap height 0.02 x 256 = 5 px: the header size is raised until it reaches 16 px
     let rep = bake_auto(&textured(make_box(0.1, 0.1, 0.1, 1), tex(SMALL_TEXT)));
     assert!(
-        rep.lines[0].contains("(auto size 256->1024)") && rep.lines[0].contains("text 20 px"),
+        rep.lines[0].contains("(auto size 256->1024 ") && rep.lines[0].contains("text 20 px"),
         "{}",
         rep.lines[0]
     );
@@ -401,7 +401,7 @@ fn bake_auto_size_makes_small_text_legible() {
     let fit = "size 64\ng = grid(uv, 2, 2)\nbase = rgb(text(g.id + 1, at=g.center, fit=g.cell*vec(0.4, 0.05)))";
     let rep = bake_auto(&textured(make_box(0.1, 0.1, 0.1, 1), tex(fit)));
     assert!(
-        rep.lines[0].contains("(auto size 64->1024)") && rep.lines[0].contains("text 22 px"),
+        rep.lines[0].contains("(auto size 64->1024 ") && rep.lines[0].contains("text 22 px"),
         "{}",
         rep.lines[0]
     );
@@ -458,7 +458,7 @@ fn bake_warns_when_text_stays_too_small() {
         tex(&SMALL_TEXT.replace("0.02", "0.004")),
     ));
     assert!(
-        rep.lines[0].contains("(auto size 256->2048)"),
+        rep.lines[0].contains("(auto size 256->2048 "),
         "{}",
         rep.lines[0]
     );
@@ -520,12 +520,12 @@ fn bake_auto_size_follows_the_physical_size() {
         bake_auto(&textured(make_box(w, 0.1, 0.1, 1), tex(src))).lines[0].clone()
     };
     assert!(
-        line(0.07, LABEL).contains("(auto size 64->256)"),
+        line(0.07, LABEL).contains("(auto size 64->256 "),
         "{}",
         line(0.07, LABEL)
     );
     assert!(
-        line(0.5, LABEL).contains("(auto size 64->512)"),
+        line(0.5, LABEL).contains("(auto size 64->512 "),
         "{}",
         line(0.5, LABEL)
     );
