@@ -105,3 +105,39 @@ fn identical_redefinition_and_unnamed_mats_do_not_warn() {
     );
     assert!(w.iter().all(|w| !w.contains("mat '")), "{w:?}");
 }
+
+#[test]
+fn standalone_mat_declares_without_a_part() {
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "mat(\"oak\", color=(0.5, 0.3, 0.1), roughness=0.6, tex=\"oak.ftex\", tile=0.6, along=\"long\")\n\
+         walnut = mat(\"walnut\", color=(0.3, 0.2, 0.1))\n\
+         a = box(1, 1, 1) | mat(\"oak\")\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(walnut)",
+    );
+    assert!(w.iter().all(|w| !w.contains("no definition")), "{w:?}");
+    // declarations add no part
+    assert!(s.get_part("walnut").is_err());
+    let a = mat_of(&s, "a");
+    assert_eq!(a.name, "oak");
+    assert_eq!(a.roughness, 0.6);
+    let t = a.tex.expect("tex kept");
+    assert_eq!((t.src.as_str(), t.along.as_str()), ("oak.ftex", "long"));
+    assert_eq!(mat_of(&s, "b").name, "walnut");
+}
+
+#[test]
+fn along_is_checked() {
+    let mut s = Scene::new();
+    let e = eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "a = box(1, 1, 1) | mat(\"o\", tex=\"o.ftex\", along=\"w\")",
+    );
+    let msg = match e {
+        Ok(o) => o.text,
+        Err(e) => e.to_string(),
+    };
+    assert!(msg.contains("along=") && msg.contains("long"), "{msg}");
+}

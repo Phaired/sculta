@@ -235,6 +235,11 @@ fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Lowest JPEG quality of normal maps (blocks in a normal map show as facets under light).
+const NORMAL_JPEG_Q: u8 = 92;
+/// Above this many image bytes per material the bake warns (mobile/web budgets).
+const MAT_BYTES_WARN: usize = 2 << 20;
+
 fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut enc = jpeg_encoder::Encoder::new(&mut out, q);
@@ -1596,10 +1601,12 @@ fn bake_material(
                 png_bytes(maps.w, maps.h, 4, &rgba)
             }
         },
+        // ORM and normals as JPEG too (4:4:4): a noisy normal map barely compresses as PNG
+        // (3-4x the size); normals keep a higher quality floor
         || {
             rayon::join(
-                || png_bytes(maps.w, maps.h, 3, &maps.orm),
-                || png_bytes(maps.w, maps.h, 3, &maps.nrm),
+                || jpeg_bytes(maps.w, maps.h, &maps.orm, q),
+                || jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q)),
             )
         },
     );
@@ -1611,6 +1618,13 @@ fn bake_material(
     };
     let bytes = b.len() + o.len() + n.len() + e.as_ref().map_or(0, Vec::len);
     *image_bytes += bytes;
+    if bytes > MAT_BYTES_WARN {
+        warn.push(format!(
+            "textures of '{name}' are {} KB (> {} KB) — lower size= or share one mat() across parts",
+            bytes / 1024,
+            MAT_BYTES_WARN / 1024
+        ));
+    }
     let s = glb.add_sampler(wrap);
     let base_mime = if maps.alpha.is_some() {
         "image/png"
@@ -1618,8 +1632,8 @@ fn bake_material(
         "image/jpeg"
     };
     let ib = glb.add_image(b, base_mime, &format!("{name}_base"));
-    let io = glb.add_image(o, "image/png", &format!("{name}_orm"));
-    let inn = glb.add_image(n, "image/png", &format!("{name}_normal"));
+    let io = glb.add_image(o, "image/jpeg", &format!("{name}_orm"));
+    let inn = glb.add_image(n, "image/jpeg", &format!("{name}_normal"));
     let tb = glb.add_texture(ib, s, &format!("{name}_base"));
     let to = glb.add_texture(io, s, &format!("{name}_orm"));
     let tn = glb.add_texture(inn, s, &format!("{name}_normal"));

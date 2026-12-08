@@ -481,6 +481,13 @@ fn parse_tex_ref(
         }
         t.layout = l.trim().to_string();
     }
+    if let Some(v) = kw.get("along") {
+        let g = v.as_str(ctx).map_err(|_| format!("{ctx}: along= expects \"x\", \"y\", \"z\" or \"long\""))?;
+        if !matches!(g.trim(), "x" | "y" | "z" | "long") {
+            return Err(format!("{ctx}: along=\"{g}\": use \"x\", \"y\", \"z\" or \"long\" (the texture's x follows that axis, or the part's longest side)"));
+        }
+        t.along = g.trim().to_string();
+    }
     if let Some(v) = kw.get("edge") {
         // "#rrggbb", a colour name or (r,g,b); the colour itself is checked by the bake
         t.edge = match tex_val(v, true, "edge", ctx) {
@@ -492,7 +499,7 @@ fn parse_tex_ref(
         .keys()
         .filter(|k| {
             !regular.contains(&k.as_str())
-                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge")
+                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along")
         })
         .collect();
     keys.sort_unstable();
@@ -1975,6 +1982,13 @@ impl<'a> Parser<'a> {
             | "mat" | "material" | "color"
             | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
             | "unwrap" | "uv" | "remesh" | "bisect" => {
+                // `mat("name", ...)` on its own declares the material (reused later by
+                // `| mat("name")`) and yields its name.
+                if matches!(name, "mat" | "material") && !matches!(pos.first(), Some(Val::Mesh(_))) {
+                    let out = self.apply_pipe_op(PolyMesh::default(), name, pos, kw, line)?;
+                    let mname = out.materials.last().map_or_else(|| "mat".to_string(), |m| m.name.clone());
+                    return Ok(Val::Str(mname));
+                }
                 if pos.is_empty() {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
                 }

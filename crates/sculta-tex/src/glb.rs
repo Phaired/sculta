@@ -636,8 +636,20 @@ impl Glb {
         prim.remove("targets");
     }
 
-    /// Adds an embedded image (mime "image/png" or "image/jpeg") -> image index.
+    /// Adds an embedded image (mime "image/png" or "image/jpeg") -> image index. An image with
+    /// the same bytes already added (same texture on two materials) is reused.
     pub fn add_image(&mut self, data: Vec<u8>, mime: &str, name: &str) -> usize {
+        if let Some(i) = self.json["images"].as_array().and_then(|imgs| {
+            imgs.iter().position(|im| {
+                im["mimeType"] == mime
+                    && im["bufferView"]
+                        .as_u64()
+                        .and_then(|bv| self.blobs.get(&(bv as usize)))
+                        .is_some_and(|b| *b == data)
+            })
+        }) {
+            return i;
+        }
         let views = arr_mut(&mut self.json, "bufferViews");
         views.push(json!({"buffer": 0, "byteLength": data.len()}));
         let bv = views.len() - 1;

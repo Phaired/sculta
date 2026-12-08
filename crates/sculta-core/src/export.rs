@@ -215,6 +215,25 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
     }
     let group_tex: Vec<bool> = (0..num_groups).map(|g| mesh.materials.get(g).is_some_and(|m| m.tex.is_some())).collect();
     let explicit_uv_scale = if group_tex.contains(&true) { crate::texuv::explicit_uv_scale(mesh) } else { 1.0 };
+    // `along=`: per group, its value; "long" needs each part's (instance's) bounding box.
+    let group_grain: Vec<&str> = (0..num_groups)
+        .map(|g| {
+            mesh.materials
+                .get(g)
+                .and_then(|m| m.tex.as_ref())
+                .map_or("", |t| t.along.as_str())
+        })
+        .collect();
+    let mut inst_box: HashMap<u32, (Vec3, Vec3)> = HashMap::new();
+    if group_grain.contains(&"long") {
+        for f in &mesh.faces {
+            for &vi in &f.verts {
+                let p = mesh.verts[vi];
+                let e = inst_box.entry(f.inst).or_insert((p, p));
+                *e = (e.0.min(p), e.1.max(p));
+            }
+        }
+    }
     let corner_normals = mesh.compute_corner_normals();
 
     type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u32);
@@ -246,7 +265,13 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, uv_scale: f64, co
         let raw_n = mesh.face_normal(fi);
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
-        let tex_uvs = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale));
+        let mut tex_uvs = group_tex[gid].then(|| crate::texuv::metric_uvs_scaled(mesh, fi, uv_scale, explicit_uv_scale));
+        if let Some(uv) = tex_uvs.as_mut() {
+            let ext = inst_box.get(&f.inst).map_or(Vec3::ZERO, |b| b.1 - b.0);
+            if let Some(g) = crate::texuv::grain_dir(group_grain[gid], ext) {
+                crate::texuv::orient_uvs(mesh, fi, g, uv);
+            }
+        }
         let inst_key = match (tex_uvs.is_some(), copy) {
             (false, _) => 0,
             (true, None) => f.inst,

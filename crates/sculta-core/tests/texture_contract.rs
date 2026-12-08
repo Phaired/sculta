@@ -617,3 +617,73 @@ fn non_uniform_inst_scale_gives_metric_uvs() {
     let (su, sv) = (spanf(&|i| uv[2 * i]), spanf(&|i| uv[2 * i + 1]));
     assert!((su.min(sv) - 1.0).abs() < 1e-5 && (su.max(sv) - 4.0).abs() < 1e-5, "side UVs {su} x {sv}");
 }
+
+/// 3D direction (unit) in which `u` grows on triangle face `fi` with UVs `uv`.
+fn u_dir(m: &PolyMesh, fi: usize, uv: &[[f32; 2]]) -> Vec3 {
+    let p: Vec<Vec3> = m.faces[fi].verts.iter().map(|&vi| m.verts[vi]).collect();
+    let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
+    let (a, b) = (
+        [uv[1][0] - uv[0][0], uv[1][1] - uv[0][1]],
+        [uv[2][0] - uv[0][0], uv[2][1] - uv[0][1]],
+    );
+    let det = (a[0] * b[1] - b[0] * a[1]) as f64;
+    ((e1 * b[1] as f64 - e2 * a[1] as f64) * (1.0 / det)).normalized()
+}
+
+/// `along=`: on every side face the texture's u follows the grain (long side of the part or a
+/// given axis), never mirrored; end faces and unset grain keep the surface frame.
+#[test]
+fn grain_turns_u_along_the_part() {
+    use sculta_core::texuv::{grain_dir, orient_uvs};
+    let leg = make_cylinder(0.03, 0.8, 24, 1);
+    let parts: Vec<(&str, PolyMesh, &str, Vec3)> = vec![
+        (
+            "rail along x",
+            make_box(2.0, 0.05, 0.17, 1),
+            "long",
+            Vec3::X,
+        ),
+        (
+            "post along z",
+            make_box(0.07, 0.07, 1.1, 1),
+            "long",
+            Vec3::Z,
+        ),
+        ("board, grain y", make_box(0.6, 0.4, 0.02, 1), "y", Vec3::Y),
+        ("cylinder leg", leg, "long", Vec3::Z),
+    ];
+    for (name, m, grain, g) in &parts {
+        let m = m.triangulated();
+        let (lo, hi) = m
+            .verts
+            .iter()
+            .fold((m.verts[0], m.verts[0]), |(a, b), &p| (a.min(p), b.max(p)));
+        let dir = grain_dir(grain, hi - lo).expect("grain");
+        assert!((dir - *g).len() < 1e-9, "{name}: grain direction");
+        for fi in 0..m.faces.len() {
+            if m.face_area(fi) < 1e-9 {
+                continue;
+            }
+            let n = m.face_normal(fi);
+            let before = metric_uvs(&m, fi, 1.0);
+            let mut uv = before.clone();
+            orient_uvs(&m, fi, dir, &mut uv);
+            let d = |a: usize, b: usize, k: usize| (uv[b][k] - uv[a][k]) as f64;
+            assert!(
+                d(0, 1, 0) * d(0, 2, 1) - d(0, 2, 0) * d(0, 1, 1) > 0.0,
+                "{name}: face {fi} mirrored"
+            );
+            if n.dot(dir).abs() > 0.9 {
+                assert_eq!(uv, before, "{name}: end face {fi} must keep its frame");
+                continue;
+            }
+            let u = u_dir(&m, fi, &uv);
+            let tangent = (dir - n * n.dot(dir)).normalized();
+            assert!(
+                u.dot(tangent).abs() > 0.7,
+                "{name}: face {fi} u {u:?} vs grain {tangent:?}"
+            );
+        }
+    }
+    assert!(grain_dir("", Vec3::X).is_none() && grain_dir("w", Vec3::X).is_none());
+}

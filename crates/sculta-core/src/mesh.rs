@@ -83,6 +83,11 @@ pub struct TexRef {
     /// average of the texture's border.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub edge: String,
+    /// Direction the texture's `u` (image x) follows on each face (`along=`): "" (surface frame),
+    /// "x" | "y" | "z" (script axes) or "long" (longest side of the part's bounding box). Faces
+    /// whose `v` is closer to it get their (u, v) turned a quarter; end faces keep theirs.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub along: String,
 }
 
 impl Default for TexRef {
@@ -98,6 +103,7 @@ impl Default for TexRef {
             per: Vec::new(),
             layout: String::new(),
             edge: String::new(),
+            along: String::new(),
         }
     }
 }

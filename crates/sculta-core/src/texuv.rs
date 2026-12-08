@@ -193,3 +193,64 @@ fn analytic_uvs(surf: &AnalyticSurface, same_sense: bool, pts: &[Vec3], n_out: V
     };
     Some(uv)
 }
+
+/// Unit 3D directions in which `u` and `v` grow on face `face_idx` with corner UVs `uv`
+/// (solved on its largest fan triangle), or `None` for a degenerate face.
+fn uv_axes(mesh: &PolyMesh, face_idx: usize, uv: &[[f32; 2]]) -> Option<(Vec3, Vec3)> {
+    let f = &mesh.faces[face_idx];
+    if f.verts.len() < 3 || uv.len() != f.verts.len() {
+        return None;
+    }
+    let p = |i: usize| mesh.verts[f.verts[i]];
+    let best = (1..f.verts.len() - 1).max_by(|&a, &b| {
+        let ar = |i: usize| (p(i) - p(0)).cross(p(i + 1) - p(0)).len();
+        ar(a).total_cmp(&ar(b))
+    })?;
+    let (e1, e2) = (p(best) - p(0), p(best + 1) - p(0));
+    let (du1, dv1) = (
+        (uv[best][0] - uv[0][0]) as f64,
+        (uv[best][1] - uv[0][1]) as f64,
+    );
+    let (du2, dv2) = (
+        (uv[best + 1][0] - uv[0][0]) as f64,
+        (uv[best + 1][1] - uv[0][1]) as f64,
+    );
+    let det = du1 * dv2 - du2 * dv1;
+    if det.abs() < 1e-18 {
+        return None;
+    }
+    let t = (e1 * dv2 - e2 * dv1) * (1.0 / det);
+    let b = (e2 * du1 - e1 * du2) * (1.0 / det);
+    (t.len() > 0.0 && b.len() > 0.0).then(|| (t.normalized(), b.normalized()))
+}
+
+/// Direction `along=` ("x" | "y" | "z", or "long" with the part's bounding-box size `ext`)
+/// as a unit vector; `None` for "" or an unknown value.
+pub fn grain_dir(grain: &str, ext: Vec3) -> Option<Vec3> {
+    Some(match grain {
+        "x" => Vec3::X,
+        "y" => Vec3::Y,
+        "z" => Vec3::Z,
+        "long" if ext.x >= ext.y && ext.x >= ext.z => Vec3::X,
+        "long" if ext.y >= ext.z => Vec3::Y,
+        "long" => Vec3::Z,
+        _ => return None,
+    })
+}
+
+/// Turns the corner UVs of face `face_idx` a quarter, `(u, v) → (v, -u)` (a rotation: never
+/// mirrored), when `g` runs closer to `v` than to `u` on that face, so the texture's `u` follows
+/// `g`. End faces (`g` within ~25° of the normal) keep their frame.
+pub fn orient_uvs(mesh: &PolyMesh, face_idx: usize, g: Vec3, uv: &mut [[f32; 2]]) {
+    let n = mesh.face_normal(face_idx);
+    if n.dot(g).abs() > 0.9 {
+        return;
+    }
+    if let Some((tu, tv)) = uv_axes(mesh, face_idx, uv) {
+        if tv.dot(g).abs() > tu.dot(g).abs() + 1e-6 {
+            for c in uv.iter_mut() {
+                *c = [c[1], -c[0]];
+            }
+        }
+    }
+}
