@@ -236,6 +236,69 @@ fn shading_groups(tris: &[SurfTri]) -> (Vec<u32>, usize) {
     (g, n as usize)
 }
 
+/// Charts that fill less than this share of their rectangle are cut by facing direction.
+const MIN_CHART_FILL: f32 = 0.5;
+
+/// Cuts each chart that fills little of its bounding rectangle (a box unfolded into a cross)
+/// into one chart per facing direction (±x, ±y, ±z), which pack far tighter; charts are
+/// renumbered from 0.
+fn split_sparse_charts(tris: Vec<SurfTri>) -> Vec<SurfTri> {
+    let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
+    let mut bb = vec![
+        [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY
+        ];
+        nc
+    ];
+    let mut area = vec![0.0f32; nc];
+    for t in &tris {
+        let b = &mut bb[t.chart as usize];
+        for uv in t.uv {
+            *b = [
+                b[0].min(uv[0]),
+                b[1].min(uv[1]),
+                b[2].max(uv[0]),
+                b[3].max(uv[1]),
+            ];
+        }
+        let (u, v) = (t.uv[1], t.uv[2]);
+        let (du, dv) = (
+            [u[0] - t.uv[0][0], u[1] - t.uv[0][1]],
+            [v[0] - t.uv[0][0], v[1] - t.uv[0][1]],
+        );
+        area[t.chart as usize] += 0.5 * (du[0] * dv[1] - du[1] * dv[0]).abs();
+    }
+    let sparse: Vec<bool> = (0..nc)
+        .map(|c| {
+            let b = bb[c];
+            let box_area = (b[2] - b[0]) * (b[3] - b[1]);
+            box_area > 0.0 && area[c] < MIN_CHART_FILL * box_area
+        })
+        .collect();
+    let mut ids: HashMap<(u32, u8), u32> = HashMap::new();
+    tris.into_iter()
+        .map(|t| {
+            let side = if sparse[t.chart as usize] {
+                let n = face_normal(&t);
+                let k = (0..3)
+                    .max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
+                    .unwrap_or(2);
+                1 + 2 * k as u8 + (n[k] < 0.0) as u8
+            } else {
+                0
+            };
+            let next = ids.len() as u32;
+            SurfTri {
+                chart: *ids.entry((t.chart, side)).or_insert(next),
+                ..t
+            }
+        })
+        .collect()
+}
+
 /// Shelf packing of `sizes` (w, h in pixels) into a `res` square: origins, or None.
 fn pack(sizes: &[(u32, u32)], res: u32) -> Option<Vec<(u32, u32)>> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
@@ -294,6 +357,7 @@ impl Surface {
         } else {
             tris.to_vec()
         };
+        let tris = split_sparse_charts(tris);
         let tris = &tris[..];
         let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
         let mut bb = vec![
