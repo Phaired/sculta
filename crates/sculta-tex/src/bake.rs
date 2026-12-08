@@ -1531,14 +1531,26 @@ fn bake_material(
         let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE)
             .ok_or_else(|| format!("'{name}': {n_cells} cells do not fit a {MAX_IMAGE}px atlas"))?;
         size = content;
-        let imgs: Vec<(Images, Vec<[f32; 3]>)> = compiled
+        // cells whose programs fold to the same tree (an input or parameter they do not read)
+        // are rendered once
+        let mut first: HashMap<String, usize> = HashMap::new();
+        let src: Vec<usize> = compiled
+            .iter()
+            .enumerate()
+            .map(|(i, c)| *first.entry(c.render_key()).or_insert(i))
+            .collect();
+        let uniq: Vec<usize> = (0..compiled.len()).filter(|&i| src[i] == i).collect();
+        let done: Vec<(Images, Vec<[f32; 3]>)> = uniq
             .par_iter()
-            .map(|c| {
+            .map(|&i| {
+                let c = &compiled[i];
                 let img = crate::render(c, size, c.aa);
                 let n = output::normals(&img);
                 (img, n)
             })
             .collect();
+        let at: HashMap<usize, usize> = uniq.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+        let imgs: Vec<&(Images, Vec<[f32; 3]>)> = src.iter().map(|i| &done[at[i]]).collect();
         let text_px = compiled
             .iter()
             .filter_map(|c| c.text_px(size))
@@ -1569,7 +1581,7 @@ fn bake_material(
         m.fill(0, 0, aw, ah, mean);
         for (v, (img, n)) in imgs.into_iter().enumerate() {
             let (cx, cy) = (v as u32 % cols, v as u32 / cols);
-            m.paste(&img, &n, cx * cell_px + pad, cy * cell_px + pad, pad);
+            m.paste(img, n, cx * cell_px + pad, cy * cell_px + pad, pad);
             if n_edge > 0 {
                 m.fill(cx * cell_px, cy * cell_px, pad, pad, swatch[v]);
             }

@@ -75,7 +75,7 @@ pub enum F1 {
     Neg,
     Sign,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum F2 {
     Add,
     Sub,
@@ -220,6 +220,7 @@ pub struct TextN {
 pub type Lin = [[f32; 2]; 3];
 const LZ: Lin = [[0.0; 2]; 3];
 
+#[derive(Debug)]
 pub struct BlurPass {
     pub stmt: usize,
     pub node: N,
@@ -268,6 +269,31 @@ pub struct Compiled {
 }
 
 impl Compiled {
+    /// Everything a render depends on, as text: two programs with the same key draw the same
+    /// images (inputs and parameters are folded into the tree), so one render serves both.
+    pub fn render_key(&self) -> String {
+        format!(
+            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+            self.stmts,
+            self.blurs,
+            self.nslots,
+            self.base,
+            self.rough,
+            self.metal,
+            self.height,
+            self.alpha,
+            self.emit,
+            self.size,
+            self.tile,
+            self.aa,
+            self.bump,
+            self.stmt_text,
+            self.blur_text,
+            self.lazy,
+            self.slot_stmt,
+        )
+    }
+
     /// Cap height in pixels of the smallest text drawn by the renders done so far, for an image
     /// `res` pixels wide; `None` when no text left ink.
     pub fn text_px(&self, res: u32) -> Option<f32> {
@@ -1136,6 +1162,13 @@ impl Cx {
         let w = wa.max(wb);
         let mut nl = LZ;
         let (ka, kb) = (konst(&a), konst(&b));
+        // x * 0 = 0: a branch masked out by a constant (e.g. `text(…)*step(0.5, face)` on a
+        // side face) disappears from the tree, so cells that differ only there render alike
+        let zero =
+            |k: &Option<V>, wk: u8| k.is_some_and(|k| k[..wk as usize].iter().all(|&x| x == 0.0));
+        if f == F2::Mul && (zero(&ka, wa) || zero(&kb, wb)) {
+            return Ok((N::Const(Z), Ty::from_w(w), LZ));
+        }
         for i in 0..w as usize {
             let (ra, rb) = (row(&la, wa, i), row(&lb, wb, i));
             let ca = |k: &V| k[if wa == 1 { 0 } else { i }];
@@ -3688,6 +3721,23 @@ mod tests {
         near(val("cells(vec(2.25, 3.5)).local.x"), 0.25, 1e-5, "local");
         near(val("cells(vec(2.25, 3.5)).edge"), 0.25, 1e-5, "edge");
         near(val("cells(7.75).cell.x"), 7.0, 1e-5, "1D cell");
+    }
+
+    #[test]
+    fn masked_branches_fold_away() {
+        // a text masked out by a constant leaves no trace: both programs draw the same thing
+        let key = |label: &str| {
+            let src = format!(
+                "param face = 0\nt = text(\"{label}\")*step(0.5, face)\nbase = rgb(0.2 + t)"
+            );
+            build(&src, 1).unwrap().render_key()
+        };
+        assert_eq!(key("7"), key("36"));
+        let on = |label: &str| {
+            let src = format!("t = text(\"{label}\")*step(0.5, face)\nbase = rgb(0.2 + t)");
+            build(&src, 1).unwrap().render_key()
+        };
+        assert_ne!(on("7"), on("36"));
     }
 
     #[test]
