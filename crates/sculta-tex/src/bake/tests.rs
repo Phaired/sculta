@@ -1672,6 +1672,20 @@ fn bake_extension_outputs() {
         cc["clearcoatTexture"]["index"].is_u64() && cc.get("clearcoatRoughnessTexture").is_none()
     );
     assert_eq!(g.json["images"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        g.json["images"][1]["mimeType"], "image/png",
+        "small maps stay lossless"
+    );
+    // a large noisy coat map goes JPEG
+    let src =
+        "size 1024 tile\nbase = rgb(0.5)\ncoat = 1\ncoat_rough = 0.1 + 0.5*hash(floor(uv*1024))";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let ims = g.json["images"].as_array().unwrap();
+    assert!(
+        ims.iter().any(|i| i["mimeType"] == "image/jpeg"
+            && i["name"].as_str().is_some_and(|n| n.ends_with("_coat"))),
+        "{ims:?}"
+    );
     // default values write nothing
     let (g, _) = bake(&textured(
         bevelled_slab(),
