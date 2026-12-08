@@ -1,4 +1,4 @@
-//! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`): 8-bit planes, constants
+//! Extension outputs (`coat`, `specular`, `ior`, `sheen`, `aniso`, `transmission`): 8-bit planes, constants
 //! detected across the programs of a material, and their glTF `KHR_materials_*` wiring (a
 //! constant becomes a factor, a varying output a lossless map).
 use super::encode::{png_bytes, q8, Maps};
@@ -228,5 +228,55 @@ pub(super) fn wire(
         };
         glb.set_material_extension(mi, "KHR_materials_anisotropy", e);
     }
+    // transmission: light through a thin surface (glass), R channel
+    let it = extra("transmission");
+    let tr = val(it);
+    if set(it) && !matches!(tr, Val::Fixed(x) if x[0] == 0.0) {
+        let t = match tr {
+            Val::Map(_) => {
+                let data = (0..n).flat_map(|k| [byte(&tr, it, k), 0, 0]).collect();
+                Some(image(glb, 3, data, "transmission")?)
+            }
+            Val::Fixed(_) => None,
+        };
+        let mut e = Map::new();
+        put(&mut e, &tr, "transmissionFactor", "transmissionTexture", t);
+        glb.set_material_extension(mi, "KHR_materials_transmission", Value::Object(e));
+    }
     Ok((bytes, warn))
+}
+
+/// Core output over the programs of a material: `Some(None)` unset, `Some(Some(v))` one
+/// constant `v` everywhere, `None` varying (a map).
+pub(super) fn core_const(
+    cs: &[&Compiled],
+    slot: impl Fn(&Compiled) -> Option<u16>,
+) -> Option<Option<f32>> {
+    let mut out: Option<Option<f32>> = None;
+    for c in cs {
+        let v = match slot(c) {
+            None => None,
+            Some(s) => Some(c.const_slot(s)?[0]),
+        };
+        if out.is_some_and(|o| o != v) {
+            return None;
+        }
+        out = Some(v);
+    }
+    out
+}
+
+/// What the maps of a material need: (roughness, metalness, height) as [`core_const`] gives them.
+pub(super) type Flat = (
+    Option<Option<f32>>,
+    Option<Option<f32>>,
+    Option<Option<f32>>,
+);
+
+pub(super) fn flat(cs: &[&Compiled]) -> Flat {
+    (
+        core_const(cs, |c| c.rough),
+        core_const(cs, |c| c.metal),
+        core_const(cs, |c| c.height),
+    )
 }

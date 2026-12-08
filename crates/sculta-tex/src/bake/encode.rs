@@ -40,8 +40,6 @@ pub(super) fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, 
     Ok(out)
 }
 
-/// Lowest JPEG quality of normal maps (blocks in a normal map show as facets under light).
-pub(super) const NORMAL_JPEG_Q: u8 = 92;
 /// Above this many image bytes per material the bake warns (mobile/web budgets).
 pub(super) const MAT_BYTES_WARN: usize = 2 << 20;
 
@@ -55,6 +53,11 @@ pub(super) fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, S
     Ok(out)
 }
 
+/// A PNG normal map above this many bytes is written as a JPEG of quality [`NORMAL_JPEG_Q`].
+pub(super) const NORMAL_PNG_BUDGET: usize = 1 << 20;
+/// Lowest JPEG quality of a normal map over the budget (blocks show as facets under light).
+pub(super) const NORMAL_JPEG_Q: u8 = 95;
+
 /// 8-bit maps of a material (atlas or single tile).
 pub(super) struct Maps {
     pub(super) w: u32,
@@ -64,8 +67,8 @@ pub(super) struct Maps {
     pub(super) nrm: Vec<u8>,
     /// Opacity (8 bits per pixel) when the `.ftex` sets `alpha`.
     pub(super) alpha: Option<Vec<u8>>,
-    /// Emitted colour (sRGB, 3 bytes per pixel) when the `.ftex` sets `emit`.
-    pub(super) emit: Option<Vec<u8>>,
+    /// Emitted colour (sRGB, 3 floats per pixel, may exceed 1) when the `.ftex` sets `emit`.
+    pub(super) emit: Option<Vec<f32>>,
     /// Extension outputs the `.ftex` sets: (index in `EXTRAS`, 3 bytes per pixel, see
     /// [`super::extras::q_extra`]).
     pub(super) extra: Vec<(usize, Vec<u8>)>,
@@ -85,7 +88,7 @@ impl Maps {
             orm: vec![255; n],
             nrm,
             alpha: alpha.then(|| vec![255; n / 3]),
-            emit: emit.then(|| vec![0; n]),
+            emit: emit.then(|| vec![0.0; n]),
             extra: extra.iter().map(|&i| (i, vec![0; n])).collect(),
         }
     }
@@ -102,7 +105,7 @@ impl Maps {
                     a[d / 3] = 255;
                 }
                 if let Some(e) = &mut self.emit {
-                    e[d..d + 3].fill(0);
+                    e[d..d + 3].fill(0.0);
                 }
                 for (i, p) in &mut self.extra {
                     let x = crate::EXTRAS[*i].default;
@@ -136,7 +139,7 @@ impl Maps {
                 }
                 if let Some(e) = &mut self.emit {
                     let c = img.emit.as_ref().map_or([0.0; 3], |p| p[s]);
-                    e[d..d + 3].copy_from_slice(&[q8(c[0]), q8(c[1]), q8(c[2])]);
+                    e[d..d + 3].copy_from_slice(&c);
                 }
                 for (i, p) in &mut self.extra {
                     let v = img

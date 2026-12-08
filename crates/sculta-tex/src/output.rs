@@ -8,7 +8,8 @@ pub struct Images {
     pub res: u32,
     pub base: Vec<[f32; 3]>, // sRGB colour 0..1
     pub alpha: Option<Vec<f32>>,
-    /// Emitted colour (sRGB 0..1) when the `.ftex` sets `emit`.
+    /// Emitted colour (sRGB, 0..[`crate::MAX_EMIT`]: above 1 is a brighter glow) when the
+    /// `.ftex` sets `emit`.
     pub emit: Option<Vec<[f32; 3]>>,
     /// Extension outputs the `.ftex` sets: (index in [`crate::EXTRAS`], plane; a float output
     /// repeats its value in the 3 components), clamped to their range.

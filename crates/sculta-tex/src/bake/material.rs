@@ -6,7 +6,7 @@ use super::{
     pot_size, q8, read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen,
     BakeOpts, ChartStat, Geo, Glb, HashMap, Images, IntoParallelRefIterator, Layout, Maps, Path,
     PrimRef, TexRef, Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q,
-    REPEAT,
+    NORMAL_PNG_BUDGET, REPEAT,
 };
 use crate::surface::{SurfTri, Surface};
 use rayon::prelude::*;
@@ -38,7 +38,8 @@ pub(super) fn bake_material(
     let c0 = build_set(seed, &set)?;
     // extension outputs (`coat`, `sheen`...): a plane each in the maps
     let xs: Vec<usize> = c0.extras.iter().map(|e| e.0).collect();
-    let max_size = opts.max_size.clamp(16, 4096);
+    let max_size = opts.max_size.clamp(16, MAX_IMAGE);
+    let mut max_image = opts.max_image.clamp(16, MAX_IMAGE);
     let mut size = (if tex.size > 0 { tex.size } else { c0.size }).clamp(16, max_size);
     // `mat(size=)` is a forced choice; the `.ftex` header is a minimum.
     let auto = opts.auto_size && tex.size == 0;
@@ -140,6 +141,12 @@ pub(super) fn bake_material(
         })?)
     };
     let mut warn: Vec<String> = c0.warnings.iter().map(|w| format!("{name}: {w}")).collect();
+    if tex.size > max_size {
+        warn.push(format!(
+            "'{name}': size={} capped at {max_size}px (SCULTA_TEX_MAX=4096 raises the cap)",
+            tex.size
+        ));
+    }
     if tex.size > 0 && !tex.size.is_power_of_two() {
         warn.push(format!(
             "size={} of '{name}' rounds up to {} (images are powers of two)",
@@ -176,8 +183,9 @@ pub(super) fn bake_material(
         String,
         Option<f32>,
         Vec<Option<[f32; 3]>>,
+        extras::Flat,
     );
-    let (mut maps, uvs, wrap, info, text_px, consts): Baked = if c0.uses_mesh {
+    let (mut maps, uvs, wrap, info, text_px, consts, flat): Baked = if c0.uses_mesh {
         if n_var > 1 {
             return Err(
                 "a .ftex reading mesh inputs (wpos, n, fid, iid, edge, curv) has one \
@@ -252,6 +260,7 @@ pub(super) fn bake_material(
             ),
             c0.text_px(res),
             xs.iter().map(|&i| constant(&[&c0], i)).collect(),
+            extras::flat(&[&c0]),
         )
     } else if one_tile {
         if auto {
@@ -302,6 +311,7 @@ pub(super) fn bake_material(
             format!("tile {size}px = {tile_m} m{}", grown(size)),
             c0.text_px(size),
             xs.iter().map(|&i| constant(&[&c0], i)).collect(),
+            extras::flat(&[&c0]),
         )
     } else {
         // charts of every primitive: (chart per triangle, metric UV box per chart, first chart index)
@@ -419,16 +429,36 @@ pub(super) fn bake_material(
                     .map(|(_, b)| (b[2] - b[0]).max(b[3] - b[1]))
                     .fold(0.0, f32::max)
             };
-            let mut want = auto_size(size, text_fraction(&compiled), extent, auto_limit);
+            let text = text_fraction(&compiled);
+            let mut want = auto_size(size, text, extent, auto_limit);
+            // legible text may raise this atlas above `max_image` (never above MAX_IMAGE)
+            let need = (cols * want).next_power_of_two().min(MAX_IMAGE);
+            if text.is_some() && want > size && need > max_image {
+                warn.push(format!(
+                    "'{name}': atlas raised to {need}px (> {max_image}) to keep its text legible"
+                ));
+                max_image = need;
+            }
             // the automatic increase never makes the atlas exceed its limit
-            while want > size && cols * want > MAX_IMAGE {
+            while want > size && cols * want > max_image {
                 want /= 2;
             }
             size = want;
         }
         let size0 = size;
-        let (content, cell_px, aw, ah) = atlas_grid(cols, rows, size, pad, MAX_IMAGE)
-            .ok_or_else(|| format!("'{name}': {n_cells} cells do not fit a {MAX_IMAGE}px atlas"))?;
+        let (content, cell_px, aw, ah) = match atlas_grid(cols, rows, size, pad, max_image) {
+            Some(g) => g,
+            None => {
+                let g = atlas_grid(cols, rows, size, pad, MAX_IMAGE).ok_or_else(|| {
+                    format!("'{name}': {n_cells} cells do not fit a {MAX_IMAGE}px atlas")
+                })?;
+                warn.push(format!(
+                    "'{name}': {n_cells} cells need a {}px atlas (> {max_image})",
+                    g.2.max(g.3)
+                ));
+                g
+            }
+        };
         size = content;
         // cells whose programs fold to the same tree (an input or parameter they do not read)
         // are rendered once
@@ -566,10 +596,13 @@ pub(super) fn bake_material(
         );
         let all: Vec<&crate::Compiled> = compiled.iter().collect();
         let consts = xs.iter().map(|&i| constant(&all, i)).collect();
-        (m, uvs, CLAMP_TO_EDGE, info, text_px, consts)
+        let flat = extras::flat(&all);
+        (m, uvs, CLAMP_TO_EDGE, info, text_px, consts, flat)
     };
 
-    // --- detail: its normal map replaces the texture's own, on metric TEXCOORD_1
+    // --- detail: its normal map replaces the texture's own. A tile texture repeats it on
+    // TEXCOORD_0 (KHR_texture_transform scale: TEXCOORD_1 is the lightmap in engines); an
+    // atlas reads it on metric TEXCOORD_1
     let detail = if tex.detail.is_empty() {
         None
     } else {
@@ -581,50 +614,52 @@ pub(super) fn bake_material(
         Some(bake_detail(tex, base_dir, opts, &set, max_size)?)
     };
     // --- geometry: weld + tangents (drops `_INST`); tangents follow the normal map's UVs
+    let detail_uv1 = detail.is_some() && (c0.uses_mesh || !one_tile);
     let mut nv1 = 0;
     for (g, uv) in geo.iter().zip(&uvs) {
         let uv1: Vec<[f32; 2]> = match &detail {
-            Some((_, _, dt)) => g.uvc.iter().map(|u| [u[0] / dt, u[1] / dt]).collect(),
-            None => vec![],
+            Some((_, _, dt)) if detail_uv1 => {
+                g.uvc.iter().map(|u| [u[0] / dt, u[1] / dt]).collect()
+            }
+            _ => vec![],
         };
         let (pos, nrm, uv, uv1, idx) = uvgen::compact2(&g.pc, &g.nc, uv, &uv1);
-        let tan = uvgen::tangents(&pos, &nrm, if detail.is_some() { &uv1 } else { &uv }, &idx);
+        let tan = uvgen::tangents(&pos, &nrm, if detail_uv1 { &uv1 } else { &uv }, &idx);
         nv1 += pos.len();
         glb.set_geometry(g.p, &pos, &nrm, &idx, Some(&uv), Some(&tan));
-        if detail.is_some() {
+        if detail_uv1 {
             glb.set_uv1(g.p, &uv1);
         }
     }
     // roughness / metalness the .ftex leaves unset: the script's `mat(roughness=, metallic=)`
-    // when it sets one (the ORM map replaces the factors, which become 1); else the .ftex
-    // defaults (0.5, 0)
+    // when it sets one, else the .ftex defaults (0.5, 0)
     let pbr = &glb.json["materials"][mi]["pbrMetallicRoughness"];
     let dflt = sculta_core::Material::default();
     let factor = |k: &str, core: f32, ftex: f32| match pbr[k].as_f64() {
         Some(v) if (v as f32 - core).abs() > 1e-6 => v as f32,
         _ => ftex,
     };
-    let keep = [
-        (
-            c0.rough.is_none(),
-            1,
-            factor("roughnessFactor", dflt.roughness, 0.5),
-        ),
-        (
-            c0.metal.is_none(),
-            2,
-            factor("metallicFactor", dflt.metallic, 0.0),
-        ),
-    ];
-    for (unset, ch, v) in keep {
-        if unset {
+    let rough_k = flat
+        .0
+        .map(|v| v.unwrap_or_else(|| factor("roughnessFactor", dflt.roughness, 0.5)));
+    let metal_k = flat
+        .1
+        .map(|v| v.unwrap_or_else(|| factor("metallicFactor", dflt.metallic, 0.0)));
+    for (k, ch) in [(rough_k, 1), (metal_k, 2)] {
+        if let Some(v) = k {
             let b = q8(v);
             maps.orm.chunks_exact_mut(3).for_each(|p| p[ch] = b);
         }
     }
+    // constant maps are not written: factors instead (rough/metal), no normal map (flat height)
+    let orm_map = rough_k.is_none() || metal_k.is_none();
+    // a dielectric with varying roughness: one grey channel (roughness), metallicFactor 0
+    let rough_only = orm_map && metal_k == Some(0.0);
+    let normal_map = detail.is_some() || flat.2.is_none();
     // --- images + material
     let q = opts.jpeg_quality.clamp(1, 100);
-    // with `alpha`: RGBA PNG base colour (JPEG has no alpha), blended material
+    // base colour JPEG (RGBA PNG with `alpha`: JPEG has no alpha, blended material); ORM and
+    // normals PNG: JPEG bends the normals and leaks metalness into dielectrics
     let (b, (o, n)) = rayon::join(
         || match &maps.alpha {
             None => jpeg_bytes(maps.w, maps.h, &maps.base, q),
@@ -638,25 +673,60 @@ pub(super) fn bake_material(
                 png_bytes(maps.w, maps.h, 4, &rgba)
             }
         },
-        // ORM and normals as JPEG too (4:4:4): a noisy normal map barely compresses as PNG
-        // (3-4x the size); normals keep a higher quality floor
         || {
             rayon::join(
-                || jpeg_bytes(maps.w, maps.h, &maps.orm, q),
+                || {
+                    if rough_only {
+                        let g: Vec<u8> = maps.orm.chunks_exact(3).map(|p| p[1]).collect();
+                        png_bytes(maps.w, maps.h, 1, &g).map(Some)
+                    } else {
+                        orm_map
+                            .then(|| png_bytes(maps.w, maps.h, 3, &maps.orm))
+                            .transpose()
+                    }
+                },
                 || match &detail {
-                    Some((rgb, ds, _)) => jpeg_bytes(*ds, *ds, rgb, q.max(NORMAL_JPEG_Q)),
-                    None => jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q)),
+                    Some((rgb, ds, _)) => png_bytes(*ds, *ds, 3, rgb).map(Some),
+                    None if normal_map => png_bytes(maps.w, maps.h, 3, &maps.nrm).map(Some),
+                    None => Ok(None),
                 },
             )
         },
     );
-    let (b, o, n) = (b?, o?, n?);
-    // `emit`: emissive colour, encoded like the opaque base colour
-    let e = match &maps.emit {
-        Some(e) => Some(jpeg_bytes(maps.w, maps.h, e, q)?),
-        None => None,
+    let (b, o, mut n) = (b?, o?, n?);
+    let mut relief = String::new();
+    // weight: a lossless normal map over the budget falls back to a fine JPEG (4:4:4, q >= 95),
+    // which keeps the relief closer than a half-size PNG would (fabric weaves vanish at half size)
+    let mut n_mime = "image/png";
+    if detail.is_none() && n.as_ref().is_some_and(|n| n.len() > NORMAL_PNG_BUDGET) {
+        let png_kb = n.as_ref().map_or(0, Vec::len) / 1024;
+        let j = jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q))?;
+        relief = format!(", normal JPEG ({png_kb} KB as PNG)");
+        n = Some(j);
+        n_mime = "image/jpeg";
+    }
+    // `emit`: emissive colour, encoded like the opaque base colour; values above 1 scale the
+    // map down and become the emissive strength
+    let (e, glow) = match &maps.emit {
+        Some(e) => {
+            // the strength follows the 99.5th percentile: one hot texel must not darken the rest
+            let mut v: Vec<f32> = e.iter().copied().filter(|v| *v > 0.0).collect();
+            let top = if v.is_empty() {
+                1.0
+            } else {
+                let k = (v.len() - 1) * 995 / 1000;
+                v.select_nth_unstable_by(k, f32::total_cmp);
+                v[k].max(1.0)
+            };
+            let px: Vec<u8> = e.iter().map(|&v| q8(v / top)).collect();
+            (Some(jpeg_bytes(maps.w, maps.h, &px, q)?), top)
+        }
+        None => (None, 1.0),
     };
-    let bytes = b.len() + o.len() + n.len() + e.as_ref().map_or(0, Vec::len);
+    let bytes = b.len()
+        + o.as_ref().map_or(0, Vec::len)
+        + n.as_ref().map_or(0, Vec::len)
+        + e.as_ref().map_or(0, Vec::len);
     *image_bytes += bytes;
     if bytes > MAT_BYTES_WARN {
         warn.push(format!(
@@ -672,17 +742,30 @@ pub(super) fn bake_material(
         "image/jpeg"
     };
     let ib = glb.add_image(b, base_mime, &format!("{name}_base"));
-    let io = glb.add_image(o, "image/jpeg", &format!("{name}_orm"));
-    let inn = glb.add_image(n, "image/jpeg", &format!("{name}_normal"));
     let tb = glb.add_texture(ib, s, &format!("{name}_base"));
-    let to = glb.add_texture(io, s, &format!("{name}_orm"));
-    let (sn, tc) = if detail.is_some() {
-        (glb.add_sampler(REPEAT), 1)
-    } else {
-        (s, 0)
-    };
-    let tn = glb.add_texture(inn, sn, &format!("{name}_normal"));
-    glb.set_pbr_textures(mi, Some(tb), Some(to), Some((tn, tc)));
+    let to = o.map(|o| {
+        let io = glb.add_image(o, "image/png", &format!("{name}_orm"));
+        glb.add_texture(io, s, &format!("{name}_orm"))
+    });
+    let tn = n.map(|n| {
+        let inn = glb.add_image(n, n_mime, &format!("{name}_normal"));
+        let (sn, tc) = match detail {
+            Some(_) => (glb.add_sampler(REPEAT), if detail_uv1 { 1 } else { 0 }),
+            None => (s, 0),
+        };
+        (glb.add_texture(inn, sn, &format!("{name}_normal")), tc)
+    });
+    glb.set_pbr_textures(mi, Some(tb), to, tn);
+    if let Some((_, _, dt)) = &detail {
+        if !detail_uv1 {
+            glb.set_normal_scale(mi, tile_m / dt);
+        }
+    }
+    if !orm_map {
+        glb.set_pbr_factors(mi, rough_k.unwrap_or(0.5), metal_k.unwrap_or(0.0));
+    } else if rough_only {
+        glb.set_pbr_factors(mi, 1.0, 0.0);
+    }
     if maps.alpha.is_some() {
         glb.set_alpha_blend(mi);
     }
@@ -690,6 +773,9 @@ pub(super) fn bake_material(
         let ie = glb.add_image(e, "image/jpeg", &format!("{name}_emit"));
         let te = glb.add_texture(ie, s, &format!("{name}_emit"));
         glb.set_emissive_texture(mi, te);
+        if glow > 1.0 {
+            glb.scale_emissive_strength(mi, glow);
+        }
     }
     let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
     *image_bytes += xb;
@@ -699,7 +785,7 @@ pub(super) fn bake_material(
         .unwrap_or_default();
     Ok((
         format!(
-            "{name}: {info}{text}{}, verts {nv0}->{nv1}, {} KB",
+            "{name}: {info}{text}{}{relief}, verts {nv0}->{nv1}, {} KB",
             detail
                 .as_ref()
                 .map(|(_, ds, dt)| format!(", detail {ds}px = {dt} m"))

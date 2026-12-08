@@ -25,7 +25,10 @@ use {
         border_average, chart_info, charts, layout_charts, parse_layout, read_geo, ChartStat, Geo,
         Layout,
     },
-    encode::{jpeg_bytes, mul_n, mul_p, png_bytes, q8, Maps, MAT_BYTES_WARN, NORMAL_JPEG_Q},
+    encode::{
+        jpeg_bytes, mul_n, mul_p, png_bytes, q8, Maps, MAT_BYTES_WARN, NORMAL_JPEG_Q,
+        NORMAL_PNG_BUDGET,
+    },
     material::bake_material,
 };
 
@@ -41,6 +44,9 @@ pub struct BakeOpts {
     pub allow_fs: bool,
     /// Upper bound of the per-variant texture size in pixels (previews, tests).
     pub max_size: u32,
+    /// Largest side of a baked image (atlases included): 2048 by default (web, mobile), up to
+    /// [`MAX_IMAGE`]. Text that would not stay legible may raise one atlas, with a warning.
+    pub max_image: u32,
     /// When set, `.ftex` files must resolve (after canonicalisation) inside this directory,
     /// like `load()` with `--allow-import-dir` (`Scene::fs_import_root`).
     pub fs_root: Option<std::path::PathBuf>,
@@ -52,6 +58,25 @@ pub struct BakeOpts {
 /// Cap height in texture pixels the automatic size aims for, and below which the bake warns.
 pub const TEXT_PX_TARGET: f32 = 16.0;
 pub const TEXT_PX_MIN: f32 = 12.0;
+/// Default largest image side ([`BakeOpts::max_image`]).
+pub const DEFAULT_MAX_IMAGE: u32 = 2048;
+
+impl BakeOpts {
+    /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]
+    /// and [`Self::max_size`]; an invalid value is ignored.
+    pub fn with_env_max(mut self) -> Self {
+        if let Some(m) = std::env::var("SCULTA_TEX_MAX")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|m| (16..=MAX_IMAGE).contains(m))
+        {
+            self.max_image = m;
+            self.max_size = m;
+        }
+        self
+    }
+}
+
 /// Largest per-cell size the automatic increase reaches.
 pub const AUTO_SIZE_MAX: u32 = 2048;
 /// Texture pixels per metre of the largest face showing a non-tile texture (1 px/mm).
@@ -101,7 +126,8 @@ impl Default for BakeOpts {
             jpeg_quality: 90,
             yup: true,
             allow_fs: true,
-            max_size: 4096,
+            max_size: DEFAULT_MAX_IMAGE,
+            max_image: DEFAULT_MAX_IMAGE,
             fs_root: None,
             auto_size: true,
         }

@@ -212,6 +212,9 @@ pub fn render(c: &Compiled, res: u32, aa: u32) -> Images {
     on_render_pool(|| render_here(c, res, aa, None))
 }
 
+/// Largest `emit` value kept (the bake writes values above 1 as an emissive strength).
+pub const MAX_EMIT: f32 = 100.0;
+
 /// Render of a texture reading the mesh inputs over the atlas of `surf` (see [`surface`]):
 /// each sample takes the user `uv` and mesh values of the triangle under it; texels off the
 /// charts stay 0. The relief keeps its strength per user `uv` unit whatever the atlas size.
@@ -388,10 +391,11 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
         emit: c.emit.map(|_| {
             px.iter()
                 .map(|p| {
+                    // above 1: brighter than the colour (glTF emissive strength)
                     [
-                        p[7].clamp(0.0, 1.0),
-                        p[8].clamp(0.0, 1.0),
-                        p[9].clamp(0.0, 1.0),
+                        p[7].clamp(0.0, MAX_EMIT),
+                        p[8].clamp(0.0, MAX_EMIT),
+                        p[9].clamp(0.0, MAX_EMIT),
                     ]
                 })
                 .collect()

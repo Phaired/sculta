@@ -32,7 +32,8 @@ fn eval_bakes_textures_into_the_glb() {
     assert!(ok, "{err}");
     assert!(err.contains("tex: 1 material baked"), "{err}");
     let j = glb_json(&dir.join("plank.glb"));
-    assert_eq!(j["images"].as_array().map(Vec::len), Some(3), "{j}");
+    // flat relief, constant roughness/metalness: factors, only the base colour is an image
+    assert_eq!(j["images"].as_array().map(Vec::len), Some(1), "{j}");
     let at = &j["meshes"][0]["primitives"][0]["attributes"];
     assert!(at["TEXCOORD_0"].is_u64() && at["TANGENT"].is_u64(), "{at}");
     assert!(at.get("_INST").is_none() && !j.to_string().contains("sculta_tex"), "{j}");
@@ -59,7 +60,7 @@ fn eval_resolves_ftex_files_and_per_instance_params() {
     assert!(ok, "{err}");
     assert!(err.contains("3 variants"), "one variant per (teinte, label) combination: {err}");
     let j = glb_json(&dir.join("row.glb"));
-    assert_eq!(j["images"].as_array().map(Vec::len), Some(3));
+    assert_eq!(j["images"].as_array().map(Vec::len), Some(1));
     // --no-fs forbids .ftex files, with a clear error and exit code 1.
     let (ok, _, err) = sculta(&dir, &["eval", "--no-fs", "--out", "row2.glb", "sub/row.sculta"]);
     assert!(!ok && err.contains("file access is disabled"), "{err}");

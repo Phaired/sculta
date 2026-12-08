@@ -332,7 +332,7 @@ fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 /// Feature `tex`: `.ftex` file policy of the scene (`allow_fs_import`, `fs_import_root`).
 #[cfg(feature = "tex")]
 fn tex_opts(scene: &Scene) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, fs_root: scene.fs_import_root.clone(), ..sculta_tex::BakeOpts::default() }
+    sculta_tex::BakeOpts { allow_fs: scene.allow_fs_import, fs_root: scene.fs_import_root.clone(), ..sculta_tex::BakeOpts::default().with_env_max() }
 }
 
 /// Feature `tex`: textured PNG preview (GLB export baked in memory, sources relative to the cwd).
@@ -1118,7 +1118,7 @@ mod tests {
         assert!(!spec.is_error && spec.text.contains("mat(name, tex="), "{}", spec.text);
         if cfg!(feature = "tex") {
             assert!(r.text.contains("tex: 1 material baked") && r.text.contains("textured quad preview"), "{}", r.text);
-            assert_eq!(j["images"].as_array().map(Vec::len), Some(3));
+            assert_eq!(j["images"].as_array().map(Vec::len), Some(1)); // flat relief, constant rough/metal: factors
             assert!(!j.to_string().contains("sculta_tex") && !j.to_string().contains("_INST"));
             assert_eq!(r.png_blocks.len(), 1);
             assert!(spec.text.contains("# .ftex") && spec.text.contains("voronoi(p, jitter=1)"));

@@ -656,7 +656,7 @@ pub struct Extra {
 /// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
 /// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
 /// direction in degrees CCW from the image x axis).
-pub const EXTRAS: [Extra; 8] = [
+pub const EXTRAS: [Extra; 9] = [
     Extra {
         name: "coat",
         color: false,
@@ -705,6 +705,12 @@ pub const EXTRAS: [Extra; 8] = [
         default: 0.0,
         range: (-360.0, 360.0),
     },
+    Extra {
+        name: "transmission",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
 ];
 
 /// Index of the extension output `name` in [`EXTRAS`].
@@ -716,7 +722,7 @@ pub fn extra(name: &str) -> usize {
 }
 
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 14] = [
+pub const OUTPUTS: [&str; 15] = [
     "base",
     "rough",
     "metal",
@@ -731,6 +737,7 @@ pub const OUTPUTS: [&str; 14] = [
     "sheen_rough",
     "aniso",
     "aniso_rot",
+    "transmission",
 ];
 
 /// Names of other formats' maps, taken for outputs by mistake when nothing reads them.
@@ -749,7 +756,7 @@ const NOT_OUTPUTS: [&str; 16] = [
     "emissive",
     "ao",
     "occlusion",
-    "specular",
+    "glossiness",
     "clearcoat",
 ];
 

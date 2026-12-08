@@ -10,7 +10,7 @@ pub struct Fs<'a> {
 }
 
 fn opts(fs: Fs) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default() }
+    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default().with_env_max() }
 }
 
 /// Every `.ftex` file named by a `mat(tex=)` must exist, `base_dir` being the script's directory

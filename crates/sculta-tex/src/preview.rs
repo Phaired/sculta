@@ -316,6 +316,10 @@ struct Mat {
     base_tex: Option<TexUse>,
     orm_tex: Option<TexUse>,
     normal_tex: Option<TexUse>,
+    /// `KHR_texture_transform` scale of the normal map (a detail repeating on TEXCOORD_0).
+    normal_uv: f32,
+    /// `KHR_materials_emissive_strength`.
+    emit_k: f32,
     occlusion: bool,
     normal_scale: f32,
     blend: bool,
@@ -544,6 +548,14 @@ impl Scene {
                         == orm_tex.map(|t| t.0),
                 orm_tex,
                 normal_tex: tex(&m["normalTexture"], false),
+                normal_uv: fnum(
+                    &m["normalTexture"]["extensions"]["KHR_texture_transform"]["scale"][0],
+                    1.0,
+                ),
+                emit_k: fnum(
+                    &m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"],
+                    1.0,
+                ),
                 normal_scale: fnum(&m["normalTexture"]["scale"], 1.0),
                 blend: m["alphaMode"].as_str() == Some("BLEND"),
                 transmission: fnum(
@@ -585,6 +597,8 @@ impl Scene {
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
+            normal_uv: 1.0,
+            emit_k: 1.0,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
@@ -605,6 +619,8 @@ impl Scene {
             base_tex: None,
             orm_tex: None,
             normal_tex: None,
+            normal_uv: 1.0,
+            emit_k: 1.0,
             occlusion: false,
             normal_scale: 1.0,
             blend: false,
@@ -1044,15 +1060,16 @@ impl Scene {
         let q = weights(px, py);
         let (qx, qy) = (weights(px + 1.0, py), weights(px, py + 1.0));
         // texture sample on UV set k, with its screen derivatives for the LOD
-        let sample = |(i, k): TexUse| {
-            let uv = uv_at(q, k);
-            let (ux, uy) = (uv_at(qx, k), uv_at(qy, k));
+        let sample_k = |(i, k): TexUse, s: f32| {
+            let uv = uv_at(q, k).map(|u| u * s);
+            let (ux, uy) = (uv_at(qx, k).map(|u| u * s), uv_at(qy, k).map(|u| u * s));
             self.texs[i].sample(
                 uv,
                 [ux[0] - uv[0], ux[1] - uv[1]],
                 [uy[0] - uv[0], uy[1] - uv[1]],
             )
         };
+        let sample = |tu: TexUse| sample_k(tu, 1.0);
         let pos = i3(q, &|v| v.p);
         let mut ng = norm(i3(q, &|v| v.n));
         let vdir = norm(sub(cam.eye, pos));
@@ -1083,7 +1100,7 @@ impl Scene {
         let mut n = ng;
         let mut var = (0.5 * curv).min(0.18);
         if let (Some(tu), true) = (m.normal_tex, t.has_t) {
-            let c = sample(tu);
+            let c = sample_k(tu, m.normal_uv);
             let raw = [c[0] * 2.0 - 1.0, c[1] * 2.0 - 1.0, c[2] * 2.0 - 1.0];
             // Toksvig: a shortened averaged (mip) normal = unresolved relief -> rougher
             // (tolerance: a flat normal stored in 8 bits is only ~0.992 long)
@@ -1129,7 +1146,7 @@ impl Scene {
             coat_rough *= sample(tu)[1];
         }
 
-        let mut col = m.emissive;
+        let mut col = mul(m.emissive, m.emit_k);
         if let Some(tu) = m.emissive_tex {
             let c = sample(tu);
             col = vmul(col, [c[0], c[1], c[2]]);
