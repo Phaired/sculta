@@ -153,3 +153,21 @@ fn same_texture_with_other_params_does_not_warn() {
     );
     assert!(!w.iter().any(|w| w.contains("redefined")), "{w:?}");
 }
+
+#[test]
+fn textured_mat_reused_by_name_takes_ftex_params() {
+    // mat("key", label=...) without tex=: same .ftex, seed and settings, new params
+    let mut s = Scene::new();
+    let w = run(
+        &mut s,
+        "a = box(1, 1, 1) | mat(\"key\", tex=\"key.ftex\", seed=7, fs=2, label=\"Esc\")\n\
+         b = box(1, 1, 1) | move(3, 0, 0) | mat(\"key\", label=[\"F1\", \"F2\"])",
+    );
+    assert!(!w.iter().any(|w| w.contains("redefined") || w.contains("no definition")), "{w:?}");
+    let t = mat_of(&s, "b").tex.expect("textured");
+    assert_eq!((t.src.as_str(), t.seed), ("key.ftex", 7));
+    assert!(t.set.iter().any(|x| x.0 == "fs"), "keeps fs: {:?}", t.set);
+    assert!(!t.set.iter().any(|x| x.0 == "label"), "{:?}", t.set);
+    assert_eq!(t.per.iter().find(|x| x.0 == "label").map(|x| x.1.len()), Some(2));
+    assert_eq!(mat_of(&s, "a").tex.unwrap().set.iter().filter(|x| x.0 == "label").count(), 1);
+}

@@ -272,6 +272,9 @@ pub struct BlurPass {
     pub grad: bool,
     /// `dist`: the buffer keeps the signed distance (uv units) to the border of `node` > 0.5.
     pub dist: bool,
+    /// `shadow`: the buffer keeps the cast shadow of the height `node`: (direction the shadows
+    /// fall, unit vector in uv; length cast by a step of 1; softness), see [`crate::noise::shadow`].
+    pub shadow: Option<[f32; 4]>,
 }
 
 pub struct Compiled {
@@ -532,7 +535,7 @@ pub const SHAPES: &[&str] = &[
 
 /// Functions added after scripts could name things so: not reserved, a `def` of the same
 /// name replaces the built-in and variables may use the names (like [`SHAPES`]).
-pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither"];
+pub const LATE: &[&str] = &["ramp", "dist", "outline", "dither", "shadow"];
 
 /// Every built-in function name: [`FUNCS`], [`SHAPES`], [`LATE`] and the patterns of the registry
 /// ([`BRICKS`]). Single source for suggestions, hints and documentation checks.

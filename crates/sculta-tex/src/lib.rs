@@ -261,7 +261,10 @@ fn render_here(c: &Compiled, res: u32, aa: u32, surf: Option<&surface::Surface>)
             .flat_map(|r| r.0)
             .map(|v| if v.is_finite() { v } else { 0.0 })
             .collect();
-        let ch = if bp.grad {
+        let ch = if let Some(s) = bp.shadow {
+            data = noise::shadow(&data, r, s, c.wrap);
+            1
+        } else if bp.grad {
             data = noise::gradient(&data, r, res as f32, c.wrap);
             2
         } else if bp.dist {

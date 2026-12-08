@@ -6,7 +6,7 @@ One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Eac
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., name=v)` / `--set name=v`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1), unary `-`. Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
-- Colours `#rrggbb`, `#rgb`, names (`red`, `gold`…).
+- Colours `#rrggbb`, `#rgb`, names.
 - Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h), `color` = `mat(color=)`.
 - Named args are constants (number, param, `rand`, `pick`), except `text`'s `at p rot fit`.
 
@@ -16,10 +16,10 @@ One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Eac
 ## Functions
 `rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
 
-Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()` per pixel, `blur(e, r=0.01)`, `grad(x)` → vec2.
+Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)`, `perlin(p)`, `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()`, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
 Patterns → fields (`.center` a position in p units, `.cell` an index; same `seed=` → same layout):
-- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.center` (= `.cell`), `.vtx` (to a corner).
+- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.center` = `.cell`, `.vtx` (to a corner).
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask`, `.id`, `.edge` (to joint), `.local` (0..1), `.cell` (col, row).
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))` → `.i` `.j` (-1 outside), `.id`, `.inside`, `.local`, `.center`, `.cell` (size), `.line`.
@@ -34,7 +34,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by constants (rounded to whole periods). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by constants (rounded to whole periods in patterns, noise; a bare `uv.x` seams). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
 
 ## Example
 ```
@@ -42,4 +42,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron strands panels dist dither`, vec3 noise, matcap, layers `coat sheen subsurface`…: `tex-mesh` (`--spec mesh`).
+More (text, shapes, placement): topic `tex-more` (`sculta tex --spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (low poly, worn edges), `filter nearest`, `lossless`, `unlit`, `hex herringbone chevron strands panels dist shadow dither`, vec3 noise, matcap, layers `coat sheen subsurface`…: `tex-mesh` (`--spec mesh`).

@@ -1,10 +1,9 @@
 # .ftex: details (shapes, text, placement on parts)
-Complements `sculta tex --spec`.
 
 ## Language details
-- `^` with a negative base needs an integer exponent. French colour names work too. Inputs default to 1 in `sculta tex` (`--set face=0`).
+- `^` with a negative base needs an integer exponent. Inputs default to 1 in `sculta tex` (`--set face=0`).
 - `emit` is multiplied by `mat(emissive=)`. `clamp(x)` = 0..1, `clamp(x, lo, hi)`.
-- `sel` clamps its index and takes any type; `blur` r × width; `grad(d)`: `dot(grad(d), vec(-1,-1))` lights a bevel.
+- `sel` clamps its index and takes any type; `blur` r in uv (1 = width); `grad(d)`: `dot(grad(d), vec(-1,-1))` lights a bevel.
 - `bricks` `jitter` shifts vertical joints. `grid` `.id` = j*nx+i, `.line` includes the frame. `wood`: p in board widths, counts per board, `diffuse=1` even pores. `weave`: warp along y, `.warp` 1 on top, satin = a ends, step b. `hash(floor(w.t))` varies per wood ring. `irregular`: rings `fract(irregular(length(p)*9))`.
 - Leather/cracks: `voronoi(warp(p))`, `.f2 - .f1`.
 - Imports: `use "wood"` (`flatsawn(p)`), `"weave"` (`twill(p)`).
@@ -17,7 +16,7 @@ Shapes → signed distance (p units, < 0 in, up = -y): `circle(p, r)`, `rect(p, 
 Non-square face: `q = uv*vec(aspect,1)`, `grid(q, …)`, `text(…, p=q)`.
 
 ## In Sculta
-`mat(name, color=(r,g,b) | [..], tex="f.ftex" | source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", along="long", <param>=v | [per instance])`, baked by `tex` builds; UVs metric, upright, never mirrored. `mat(...)` alone declares, `mat("name")` reuses. Same name+.ftex: one atlas.
+`mat(name, color=(r,g,b) | [..], tex="f.ftex" | source, seed=1, variants=1, tile=0.5, size=px, order="angle", layout="main", edge="#hex", along="long", <param>=v | [per instance])`, baked by `tex` builds; UVs metric, upright, never mirrored. `mat(...)` alone declares, `mat("name", <param>=…)` reuses. Same name+.ftex: one atlas.
 - `detail="d.ftex", detail_tile=0.1`: tiling .ftex, its `height` is the normal map, every `detail_tile` units. `along="x|y|z|long"`: image x along that axis on sides. `shift=1`: random tile offset per instance.
 - `size` header is a minimum, raised until text ≥ 16 px and largest face 1 px/mm; `mat(size=)` forces. Warns: text < 12 px, > 2 MB per material. ≤ 2048 px (`SCULTA_TEX_MAX`).
 - `tile`: repeats every `tile` units (`layout`, `edge` ignored). `variants=N` or lists: a variant per instance (`add(at=[…])` copy, array, radial; else separate solid).

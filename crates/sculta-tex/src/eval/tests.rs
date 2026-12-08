@@ -1890,3 +1890,32 @@ fn strings_escape_quotes_and_every_key_has_a_glyph() {
     );
     assert!(build("size 16\nbase = rgb(text(\"[{|}]~^`@\", size=0.3))", 1).is_ok());
 }
+
+#[test]
+fn shadow_falls_along_dir_for_len_per_unit_of_height() {
+    // a wall of height 1 (u 0.4..0.5): its shadow falls to +u, 0.2 long
+    let wall = "h = step(0.4, uv.x)*step(uv.x, 0.5)*step(0.3, uv.y)*step(uv.y, 0.7)";
+    let img = gray(
+        &format!("size 64\n{wall}\nbase = rgb(shadow(h, vec(1,0), len=0.2))"),
+        128,
+    );
+    for (u, want) in [
+        (0.55, 1.0),
+        (0.65, 1.0),
+        (0.75, 0.0),
+        (0.35, 0.0),
+        (0.45, 0.0),
+    ] {
+        let v = px(&img, u, 0.5)[0];
+        assert!((v - want).abs() < 0.05, "u={u}: {v}");
+    }
+    assert!(px(&img, 0.6, 0.85)[0] < 0.05, "beside the wall: lit");
+    // a tile casts across its border
+    let img = gray(
+        "size 64 tile\nh = step(0.9, uv.x)*step(0.3, uv.y)*step(uv.y, 0.7)\nbase = rgb(shadow(h, dir=vec(1,0), len=0.2))",
+        128,
+    );
+    assert!(px(&img, 0.05, 0.5)[0] > 0.95, "wraps");
+    assert!(fails("size 64\nbase = rgb(shadow(uv.x, dir=vec(0,0)))").contains("zero"));
+    assert!(fails("size 64\nbase = rgb(shadow(uv.x, len=uv.y))").contains("constant"));
+}

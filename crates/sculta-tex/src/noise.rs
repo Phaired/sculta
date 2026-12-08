@@ -1040,6 +1040,53 @@ fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
         });
 }
 
+/// Cast shadow of a height field (`res`², 1 channel): each pixel looks back toward the light,
+/// against `dir` (unit vector in uv, where shadows fall), up to `len` uv; a step of 1 in height
+/// casts a shadow `len` long. Returns clamp(depth below the occluders' horizon / `soft`) in 0..1.
+/// Wrapped axes sample across the border, the others clamp.
+pub fn shadow(data: &[f32], res: usize, s: [f32; 4], tile: [bool; 2]) -> Vec<f32> {
+    use rayon::prelude::*;
+    let n = res as f32;
+    let [ux, uy, len, soft] = s;
+    // length in pixels, at most 512 samples (a stride beyond that)
+    let px = (len * n).max(1.0);
+    let steps = px.ceil().min(512.0) as usize;
+    let step = px / steps as f32;
+    let fetch = |x: i64, y: i64| {
+        let r = res as i64;
+        let c = |v: i64, t: bool| {
+            if t {
+                v.rem_euclid(r)
+            } else {
+                v.clamp(0, r - 1)
+            }
+        };
+        data[(c(y, tile[1]) * r + c(x, tile[0])) as usize]
+    };
+    let sample = |x: f32, y: f32| {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let (x0, y0) = (x0 as i64, y0 as i64);
+        let a = fetch(x0, y0) * (1.0 - fx) + fetch(x0 + 1, y0) * fx;
+        let b = fetch(x0, y0 + 1) * (1.0 - fx) + fetch(x0 + 1, y0 + 1) * fx;
+        a * (1.0 - fy) + b * fy
+    };
+    (0..res * res)
+        .into_par_iter()
+        .map(|i| {
+            let (x, y) = ((i % res) as f32, (i / res) as f32);
+            let h = data[i];
+            let mut depth = 0.0f32;
+            for k in 1..=steps {
+                let t = k as f32 * step;
+                let o = sample(x - ux * t, y - uy * t);
+                depth = depth.max(o - h - t / px);
+            }
+            (depth / soft).clamp(0.0, 1.0)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

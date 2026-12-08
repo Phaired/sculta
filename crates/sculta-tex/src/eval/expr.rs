@@ -856,6 +856,7 @@ impl Cx {
                     },
                     grad: false,
                     dist: false,
+                    shadow: None,
                 });
                 Ok((N::Blur(k, w), t, LZ))
             }
@@ -913,9 +914,80 @@ impl Cx {
                     radius: 0.0,
                     grad: false,
                     dist: true,
+                    shadow: None,
                 });
                 // a distance in uv units: fill()/stroke() anti-alias it like a shape
                 Ok((N::Blur(k, 1), Ty::F, lin_sc([1.0, 0.0])))
+            }
+            "shadow" => {
+                // shadow(h, dir=vec(1,1), len=0.1, soft=0.02): cast shadow of a height
+                self.argc(name, pos, 1, 4)?;
+                let arg = |k: usize, key: &str| {
+                    named
+                        .iter()
+                        .find(|x| x.0 == key)
+                        .map(|x| &x.1)
+                        .or(pos.get(k))
+                };
+                if let Some((n, _)) = named
+                    .iter()
+                    .find(|x| !matches!(x.0.as_str(), "dir" | "len" | "soft"))
+                {
+                    return self.e(format!(
+                        "shadow has no named argument '{n}' (dir, len, soft)"
+                    ));
+                }
+                let (a, t, _) = self.num(&pos[0], name)?;
+                if t != Ty::F {
+                    return self.e(format!("shadow expects a float height, got {}", t.name()));
+                }
+                let dir = match arg(1, "dir") {
+                    None => [1.0, 1.0],
+                    Some(e) => {
+                        let (n, t, _) = self.num(e, name)?;
+                        match (konst(&n), t) {
+                            (Some(k), Ty::V2) if k[0].is_finite() && k[1].is_finite() => {
+                                [k[0], k[1]]
+                            }
+                            _ => {
+                                return self.e(
+                                    "shadow: 'dir' must be a constant vec2 (where shadows fall, e.g. vec(1,1))",
+                                )
+                            }
+                        }
+                    }
+                };
+                let norm = dir[0].hypot(dir[1]);
+                if norm < 1e-6 {
+                    return self.e("shadow: 'dir' must not be zero");
+                }
+                let len = self.konst_arg(name, "len", arg(2, "len"), 0.1)?;
+                let soft = self.konst_arg(name, "soft", arg(3, "soft"), 0.02)?;
+                if self.mesh {
+                    return self
+                        .e("shadow() cannot be combined with the mesh inputs (wpos, n, ...)");
+                }
+                if self.blurs.len() >= MAX_PASSES {
+                    return self.e(format!(
+                        "too many blur/grad/dist/shadow passes ({MAX_PASSES} max per texture)"
+                    ));
+                }
+                let k = self.blurs.len() as u16;
+                self.blurs.push(BlurPass {
+                    stmt: self.out.len(),
+                    node: a,
+                    w: 1,
+                    radius: 0.0,
+                    grad: false,
+                    dist: false,
+                    shadow: Some([
+                        dir[0] / norm,
+                        dir[1] / norm,
+                        len.clamp(1e-4, 1.0),
+                        soft.max(1e-4),
+                    ]),
+                });
+                Ok((N::Blur(k, 1), Ty::F, LZ))
             }
             "dither" => {
                 self.argc(name, pos, 1, 3)?;

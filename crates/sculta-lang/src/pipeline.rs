@@ -2608,10 +2608,27 @@ impl<'a> Parser<'a> {
         mut mesh: PolyMesh,
         op_name: &str,
         pos: Vec<Val>,
-        kw: HashMap<String, Val>,
+        mut kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<PolyMesh, String> {
         let ctx = format!("line {line}: | {op_name}()");
+        // `mat("name", param=...)` without tex=: reuses that textured material with other .ftex
+        // params (only name/faces/tag besides the params).
+        let reused: Option<sculta_core::Material> = if matches!(op_name, "mat" | "material") && !kw.contains_key("tex") {
+            let regular = allowed_pipe_kwargs(op_name).unwrap_or(&[]);
+            let name = kw.get("name").or_else(|| pos.first()).and_then(|v| if let Val::Str(s) = v { Some(s.clone()) } else { None });
+            let only_params = pos.len() <= 1
+                && kw.keys().any(|k| !regular.contains(&k.as_str()))
+                && kw.keys().all(|k| matches!(k.as_str(), "name" | "faces" | "tag") || !regular.contains(&k.as_str()));
+            name.filter(|_| only_params)
+                .and_then(|n| self.named_mats.get(&n).cloned().or_else(|| self.scene.materials().filter(|m| m.name == n).last().cloned()))
+                .filter(|m| m.tex.is_some())
+        } else {
+            None
+        };
+        if let Some(t) = reused.as_ref().and_then(|m| m.tex.as_ref()) {
+            kw.insert("tex".into(), Val::Str(t.src.clone()));
+        }
         // A mat() with tex= takes free-form texture params (TexRef.set / TexRef.per), validated in the op itself.
         let textured = matches!(op_name, "mat" | "material") && kw.contains_key("tex");
         if let Some(allowed) = allowed_pipe_kwargs(op_name) {
@@ -2868,6 +2885,22 @@ impl<'a> Parser<'a> {
                 let name_only = explicit.is_some()
                     && pos.len() <= 1
                     && kw.keys().all(|k| matches!(k.as_str(), "name" | "faces" | "tag"));
+                if let Some(mut m) = reused {
+                    let regular = allowed_pipe_kwargs(op_name).unwrap_or(&[]);
+                    let tuples = std::mem::take(&mut self.tuple_kw);
+                    let new = parse_tex_ref(&kw, regular, &tuples, None, self.scene.unit.meters_per_unit(), &ctx)?;
+                    if let Some(t) = m.tex.as_mut() {
+                        for k in new.set.iter().map(|x| &x.0).chain(new.per.iter().map(|x| &x.0)) {
+                            t.set.retain(|x| &x.0 != k);
+                            t.per.retain(|x| &x.0 != k);
+                        }
+                        t.set.extend(new.set);
+                        t.per.extend(new.per);
+                    }
+                    let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
+                    mesh.assign_material(m, tag_filter);
+                    return Ok(mesh);
+                }
                 if name_only {
                     let tag_filter = kw.get("faces").or_else(|| kw.get("tag")).map(|v| v.as_str(&ctx)).transpose()?;
                     let known = self.named_mats.get(&mname).or_else(|| self.scene.materials().filter(|m| m.name == mname).last()).cloned();
