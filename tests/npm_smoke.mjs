@@ -595,7 +595,7 @@ section(flange, 0.0)
     "bev = raw | bevel(vertical, 0.2, segs=2)",
     "wall = box(4, 0.4, 2, z0=0)",
     "bracket = bev | add(wall)",
-    'lbl = text3d("OK", height=0.8, depth=0.1) | move(6, 0, 0)',
+    'lbl = text3d("OK", height=0.8, depth=0.1) | move(6, 0, -0.25)',
   ].join("\n");
   const parityOut = join(tmp, "parity-scene.glb");
   const parityReqs = [
