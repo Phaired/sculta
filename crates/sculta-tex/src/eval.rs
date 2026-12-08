@@ -3675,6 +3675,22 @@ mod tests {
     }
 
     #[test]
+    fn cells_ids_wrap_with_the_tile() {
+        // 5 cells per image: ids repeat every 5 cells (a shift by 5 cells changes nothing), so
+        // the tile is seamless
+        let a = gray("size 16 tile\nbase = rgb(cells(pos*5).id)", 16);
+        let b = gray(
+            "size 16 tile\nbase = rgb(cells(pos*5 + vec(5, -10)).id)",
+            16,
+        );
+        assert_eq!(a.base, b.base);
+        assert!(a.base.iter().any(|v| (v[0] - a.base[0][0]).abs() > 0.05));
+        near(val("cells(vec(2.25, 3.5)).local.x"), 0.25, 1e-5, "local");
+        near(val("cells(vec(2.25, 3.5)).edge"), 0.25, 1e-5, "edge");
+        near(val("cells(7.75).cell.x"), 7.0, 1e-5, "1D cell");
+    }
+
+    #[test]
     fn irregular_and_scatter() {
         // irregular: a float function, monotone on average, its own seed
         near(val("irregular(3.0, amount=0)"), 3.0, 1e-6, "amount 0");

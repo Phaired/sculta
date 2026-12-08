@@ -23,6 +23,7 @@ Patterns → fields (`.name`):
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask` (1 brick), `.id`, `.edge` (to joint), `.local` (0..1), `.cell` (col, row); `jitter` shifts vertical joints.
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))`: one rectangle → `.i` `.j` (-1 outside), `.id` (j*nx+i), `.inside`, `.local`, `.center`, `.cell` (size), `.line` (to lines, frame included).
+- `cells(p)`: unit cells → `.id` (0..1), `.local`, `.cell` (index), `.edge`.
 - `stripes(x, width=0.5, soft=0.05)`: band of period 1.
 - `irregular(x, amount=0.5)`: x unevenly spaced (rings `fract(irregular(length(p)*9))`, strata).
 - `scatter(p, density=0.3, size=0.3)`: sparse spots → `.mask`, `.d` (/radius), `.id`, `.center`.
@@ -44,7 +45,6 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 l = smoothstep(0.35, 0.95, w.ring)
 base = mix(#b3875a, #805730, 0.75*l) * (0.9 + 0.12*hash(floor(w.t))) * (1 - 0.35*w.pore)
-height = 0.5 - 0.25*w.pore
 ```
 
 ## In Sculta

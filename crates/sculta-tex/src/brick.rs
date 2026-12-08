@@ -314,6 +314,44 @@ pub const BRICKS: &[Brick] = &[
         },
     },
     Brick {
+        name: "cells",
+        params: &[],
+        fields: &[
+            ("id", 0, 1),
+            ("local", 1, 2),
+            ("cell", 3, 2),
+            ("edge", 5, 1),
+        ],
+        vec2: false,
+        reserved: true,
+        periodic: true,
+        seeded: true,
+        dist: &[],
+        prep: Some(|x| {
+            // `.local` runs 0..1 per cell: its scale relative to uv
+            x.out[2] = [
+                x.l[0][0].hypot(x.l[0][1]) * x.c.sc[0],
+                x.l[1][0].hypot(x.l[1][1]) * x.c.sc[1],
+            ];
+            Ok(())
+        }),
+        fold: None,
+        // unit cells (a float coordinate: 1D cells); .cell wraps with the tile period
+        eval: |a, _, o| {
+            let (i, j) = (a.x.floor(), a.y.floor());
+            let (fx, fy) = (a.x - i, a.y - j);
+            let w = |v: f32, p: i32| if p > 0 { v.rem_euclid(p as f32) } else { v };
+            let (ci, cj) = (w(i, a.c.per[0]), w(j, a.c.per[1]));
+            let id = noise::u01(noise::h2(ci as i32, cj as i32, a.seed ^ 0xCE11));
+            let edge = if a.c.pw == 1 {
+                fx.min(1.0 - fx) / a.c.sc[0]
+            } else {
+                (fx.min(1.0 - fx) / a.c.sc[0]).min(fy.min(1.0 - fy) / a.c.sc[1])
+            };
+            o[..6].copy_from_slice(&[id, fx, fy, ci, cj, edge]);
+        },
+    },
+    Brick {
         name: "grid",
         params: &[
             i("nx", 1.0, 1.0, 4096.0),
