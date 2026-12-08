@@ -61,7 +61,7 @@ The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and b
   <img src="docs/showcase/palette.jpg" alt="25 procedural materials, each on a sphere resting on a slab of the same material, with its token count" width="100%">
 </p>
 
-Twenty-five materials, **7 to 11 lines each**, from woods and stone to metal, cloth and masonry. Every source is in [`docs/showcase/palette/`](docs/showcase/palette/).
+Twenty-five materials, **8 to 11 lines each**, from woods and stone to metal, cloth and masonry. Every source is in [`docs/showcase/palette/`](docs/showcase/palette/).
 
 ## From ten lines to a material
 
@@ -147,10 +147,10 @@ The loop that produced the palette:
 - **Tiling is strict.** Rotations that are not multiples of 45° and non-integer ratios are refused, with an error that suggests the fix.
 - **No imports on this branch.** A recipe is one whole file.
 
-<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes, the scenes from the exported GLBs with their materials untouched. Only the lights, camera and backdrop were added; the banner text was composited afterwards. Token counts use the o200k tokenizer.</sub>
+<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched. Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
 
 ## About this fork
 
-This branch (`showcase`) is [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
+This branch (`showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
 
 License: GPL-3.0, same as Sculta ([`LICENSE`](LICENSE)).
