@@ -33,3 +33,15 @@ fn bulge_swells_panel_middles_and_keeps_edges() {
     let err = eval_script(&mut sc, Dialect::Pipe, "d = box(1, 1, 1) | bulge(0)").expect_err("zero");
     assert!(err.contains("non-zero"), "{err}");
 }
+
+#[test]
+fn bulge_on_a_union_with_thin_steps_does_not_fold() {
+    // An armchair body: the back is 1 cm deeper and wider than the seat, which leaves 1 cm
+    // strips that the subdivision fills densely. Their swell follows their size, not their
+    // vertex count, so they stay flat instead of poking through the seat.
+    let s = run("c = union([box(0.92,0.80,0.38, at=(0,0,0.28)), box(0.21,0.81,0.52, at=(-0.36,-0.002,0.42)), box(0.94,0.23,0.60, at=(0,0.295,0.50))]) | bulge(0.018)");
+    let c = s.get_part("c").expect("c");
+    // the back panel's middle still swells by about the full amount
+    let back = c.aabb().max.y;
+    assert!(back > 0.41 + 0.012 && back < 0.41 + 0.019, "back at {back}");
+}

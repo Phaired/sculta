@@ -461,12 +461,24 @@ pub fn bulge_mesh(
         }
     }
     // The swell is the shape of a membrane under pressure held at those vertices: solve
-    // `w_i = mean(w_neighbours) + 1` (a discrete Poisson equation, over-relaxed Gauss-Seidel),
+    // `w_i = mean(w_neighbours) + load_i` (a discrete Poisson equation, over-relaxed Gauss-Seidel),
     // then scale its peak to 1. Smooth everywhere, no crease along the diagonals of a panel.
     for a in &mut adj {
         a.sort_unstable();
         a.dedup();
     }
+    // the load per vertex is its squared mean edge length (`laplacian(w) = -1` on any mesh): a
+    // region the subdivision left denser (a thin strip, a sliver) does not swell more than its
+    // size allows
+    let load: Vec<f64> = (0..nv)
+        .map(|i| {
+            if adj[i].is_empty() {
+                return 0.0;
+            }
+            let m = adj[i].iter().map(|&j| (out.verts[j] - out.verts[i]).len()).sum::<f64>() / adj[i].len() as f64;
+            m * m
+        })
+        .collect();
     let mut w = vec![0.0f64; nv];
     let any_fixed = fixed.iter().any(|&f| f);
     if any_fixed {
@@ -476,13 +488,13 @@ pub fn bulge_mesh(
                 if fixed[i] || adj[i].is_empty() {
                     continue;
                 }
-                let target = adj[i].iter().map(|&j| w[j]).sum::<f64>() / adj[i].len() as f64 + 1.0;
+                let target = adj[i].iter().map(|&j| w[j]).sum::<f64>() / adj[i].len() as f64 + load[i];
                 let next = w[i] + 1.8 * (target - w[i]);
                 change = change.max((next - w[i]).abs());
                 w[i] = next;
             }
             let peak = w.iter().copied().fold(0.0, f64::max);
-            if change <= 1e-4 * peak.max(1.0) {
+            if change <= 1e-4 * peak.max(1e-300) {
                 break;
             }
         }
@@ -506,9 +518,10 @@ pub fn bulge_mesh(
     }
     out.surfaces.clear();
     out.lint_allow = mesh.lint_allow;
-    if crate::boolean::has_self_intersections(&out) {
+    if let (crate::boolean::OverlapCheck::Overlap, hit) = crate::boolean::check_self_intersections_detail(&out, u64::MAX) {
+        let at = hit.map(|h| format!(" at ({:.3}, {:.3}, {:.3})", h.at.x, h.at.y, h.at.z)).unwrap_or_default();
         return Err(format!(
-            "bulge: amount {amount} folds the surface through itself (a thin part or a concave corner): lower it or pick faces="
+            "bulge: amount {amount} folds the surface through itself{at} (a thin part or a concave corner): lower it or pick faces="
         ));
     }
     Ok(out)

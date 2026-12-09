@@ -41,6 +41,11 @@ rider) 8/6.8 → 7.3/6 with no `bulge(` in any script; `+` on lists (roulette, s
 8/7.5 → 7.8/6.3, tokens −42%, failed evals 5 → 0 on the roulette. Two or three objects each: within
 the judge's noise except where the main README says otherwise.
 
+`runs_bulge` and `runs_bulge2` embedded a frozen copy of the spec in the brief, so spec changes never
+reached the agents; `prep` now pastes the live `sculta spec` of the bench binary. With it (`bulge3`,
+`results/ember_bulge3.judge3.jsonl`): armchair 7.5/8 with `bulge` in 10 of 13 drafts (dropped from the
+body after two engine failures, since fixed), stump 8/6 without `bulge`. One run each.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
