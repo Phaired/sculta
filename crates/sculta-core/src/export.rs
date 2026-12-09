@@ -98,6 +98,13 @@ fn build_gltf_material(
     }
     let trans = mat.transmission.clamp(0.0, 1.0);
     if trans > 1e-4 {
+        // viewers without the extension (macOS Preview, Quick Look) draw it opaque: an opaque
+        // colour also gets an alpha fallback, so glass stays see-through there
+        if !mat.is_alpha_blended() {
+            obj["pbrMetallicRoughness"]["baseColorFactor"][3] =
+                serde_json::json!(glass_alpha(trans));
+            obj["alphaMode"] = serde_json::json!("BLEND");
+        }
         used_extensions.insert("KHR_materials_transmission");
         mat_exts.insert(
             "KHR_materials_transmission".into(),
@@ -116,6 +123,11 @@ fn build_gltf_material(
         obj["extras"] = serde_json::json!({ "sculta_tex": tex });
     }
     obj
+}
+
+/// Base colour alpha written with a transmission factor `t` on an opaque colour.
+pub(crate) fn glass_alpha(t: f32) -> f32 {
+    (1.0 - 0.75 * t).max(0.25)
 }
 
 fn gltf_material_dedup_key(mat: &Material) -> String {

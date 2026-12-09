@@ -276,3 +276,27 @@ fn test_native_cli_multipart_scene_ergonomics_and_spec() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Opaque-coloured glass (`transmission=` only) gets a see-through alpha fallback for viewers
+/// without KHR_materials_transmission (macOS Preview), and imports back opaque.
+#[test]
+fn transmission_gets_an_alpha_fallback() {
+    let mut scene = Scene::new();
+    let obs = eval_script(
+        &mut scene,
+        Dialect::Pipe,
+        "pane = box(1, 0.01, 1) | mat(\"glass\", color=(0.8, 0.9, 0.9), roughness=0.05, transmission=1)",
+    )
+    .expect("eval glass");
+    assert!(obs.ok, "{}", obs.text);
+    let glb = write_glb_bytes(scene.get_part("pane").unwrap(), true).unwrap();
+    let j = parse_glb_json(&glb);
+    let m = &j["materials"][0];
+    assert_eq!(m["alphaMode"].as_str(), Some("BLEND"));
+    let a = m["pbrMetallicRoughness"]["baseColorFactor"][3].as_f64().unwrap();
+    assert!((a - 0.25).abs() < 1e-5, "{a}");
+    assert!(m["extensions"]["KHR_materials_transmission"].is_object());
+    let back = read_glb_bytes(&glb).unwrap();
+    assert!((back.materials[0].color[3] - 1.0).abs() < 1e-6);
+    assert!((back.materials[0].transmission - 1.0).abs() < 1e-6);
+}
