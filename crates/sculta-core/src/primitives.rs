@@ -464,9 +464,20 @@ pub(crate) fn wall_uvs(along: &[f64], around: &[f64], i: usize, j: usize) -> Vec
 }
 
 pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, op_id: u32) -> Result<PolyMesh, String> {
-    if !radius.is_finite() || radius <= 1e-9 {
-        return Err(format!("tube requires radius > 0 (got {radius})"));
+    make_tube_radii(points, &vec![radius; points.len()], ring_segs, closed, op_id)
+}
+
+/// `make_tube` with one radius per path point: the section scales linearly between points
+/// (tapered stems, roots, spouts, horns).
+pub fn make_tube_radii(points: &[Vec3], radii: &[f64], ring_segs: usize, closed: bool, op_id: u32) -> Result<PolyMesh, String> {
+    if radii.len() != points.len() {
+        return Err(format!("tube: {} radii for {} path points", radii.len(), points.len()));
     }
+    if let Some(&bad) = radii.iter().find(|r| !r.is_finite() || **r <= 1e-9) {
+        return Err(format!("tube requires radius > 0 (got {bad})"));
+    }
+    let radius = radii.iter().copied().fold(0.0, f64::max);
+    let uniform = radii.iter().all(|&r| (r - radius).abs() <= radius * 1e-9);
     if points.len() < 2 {
         return Err("tube requires at least 2 path points".into());
     }
@@ -480,14 +491,17 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
     // a path that returns to its first point is a closed loop (no caps), not two overlapping ends.
     let same_tol_sq = (radius * 1e-6).powi(2);
     let mut cleaned: Vec<Vec3> = Vec::with_capacity(points.len());
-    for &p in points {
+    let mut radii_c: Vec<f64> = Vec::with_capacity(points.len());
+    for (&p, &r) in points.iter().zip(radii) {
         if cleaned.last().is_none_or(|q| (p - *q).len_sq() > same_tol_sq) {
             cleaned.push(p);
+            radii_c.push(r);
         }
     }
     let mut closed = closed;
     if cleaned.len() >= 3 && (cleaned[0] - cleaned[cleaned.len() - 1]).len_sq() <= same_tol_sq {
         cleaned.pop();
+        radii_c.pop();
         closed = true;
     }
     if cleaned.len() < 2 || (closed && cleaned.len() < 3) {
@@ -499,15 +513,19 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
     let points: &[Vec3] = &cleaned;
     let ring_segs = ring_segs.clamp(6, 64);
     let n = points.len();
-    let circle: Vec<(f64, f64)> = (0..ring_segs)
+    let unit: Vec<(f64, f64)> = (0..ring_segs)
         .map(|j| {
             let a = 2.0 * PI * (j as f64) / (ring_segs as f64);
             let (s, c) = a.sin_cos();
-            (radius * c, radius * s)
+            (c, s)
         })
         .collect();
+    let circle: Vec<(f64, f64)> = unit.iter().map(|&(c, s)| (radius * c, radius * s)).collect();
     let mut m = PolyMesh::new();
-    let rings = add_sweep_rings(&mut m, points, closed, Vec3::Y, "tube", &|_| circle.clone())?;
+    let rings = add_sweep_rings(&mut m, points, closed, Vec3::Y, "tube", &|i| {
+        let r = radii_c[i.min(radii_c.len() - 1)];
+        unit.iter().map(|&(c, s)| (r * c, r * s)).collect()
+    })?;
     let (along, around) = (path_lengths(points, closed), loop_lengths(&circle));
 
     let seg_count = if closed { n } else { n - 1 };
@@ -547,7 +565,7 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
     }
     // Tag each straight cylindrical tube segment (exact even across mitered elbow joints!) and planar caps.
     // `tube()` defaults to `segs=12` in Sculta-Pipe, so lift any circular ring with >= 12 sides.
-    if ring_segs >= 12 {
+    if ring_segs >= 12 && uniform {
         for (f_start, f_end, orig, axis) in seg_face_ranges {
             if axis.len_sq() > 0.5 {
                 let sid = m.add_surface(AnalyticSurface::cylinder(orig, axis, radius));

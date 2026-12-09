@@ -49,3 +49,34 @@ fn revolve_round_rounds_profile_corners_off_the_axis() {
     let (ba, bb) = (a.aabb(), b.aabb());
     assert!((ba.min.z - bb.min.z).abs() < 1e-9 && (ba.max.z - bb.max.z).abs() < 1e-3);
 }
+
+#[test]
+fn tube_radius_list_tapers_along_the_path() {
+    // A straight cone-like tube: r 0.1 at the base, 0.02 at the tip, height 1.
+    let s = run("a = tube([(0,0,0),(0,0,1)], r=[0.1,0.02], segs=48)\nb = tube([(0,0,0),(0,0,0.5),(0,0,1)], r=[0.1,0.1,0.02], segs=48)");
+    let a = s.get_part("a").unwrap();
+    let cone = std::f64::consts::PI / 3.0 * (0.01 + 0.1 * 0.02 + 0.0004);
+    assert!((a.signed_volume() - cone).abs() < 0.03 * cone, "frustum volume {} vs {cone}", a.signed_volume());
+    let top = a.verts.iter().filter(|v| v.z > 0.999).map(|v| v.x.hypot(v.y)).fold(0.0, f64::max);
+    assert!((top - 0.02).abs() < 1e-6, "tip radius {top}");
+    // One radius per point: straight to the middle, then tapering.
+    let b = s.get_part("b").unwrap();
+    let mid = b.verts.iter().filter(|v| (v.z - 0.5).abs() < 1e-9).map(|v| v.x.hypot(v.y)).fold(0.0, f64::max);
+    assert!((mid - 0.1).abs() < 1e-6, "middle radius {mid}");
+    assert!(b.signed_volume() > a.signed_volume());
+}
+
+#[test]
+fn tube_smooth_runs_a_curve_through_the_points() {
+    let s = run(&format!("a = tube({PATH}, r=0.04)\nb = tube({PATH}, r=[0.05,0.01], smooth=true)\nc = tube({PATH}, r=0.04, smooth=3)"));
+    let (a, b, c) = (s.get_part("a").unwrap(), s.get_part("b").unwrap(), s.get_part("c").unwrap());
+    assert!(b.verts.len() > 6 * a.verts.len() && c.verts.len() > 2 * a.verts.len());
+    // The curve starts and ends on the given points: the tapered tip sits at x = 0.8.
+    let tip = b.verts.iter().map(|v| v.x).fold(f64::MIN, f64::max);
+    assert!((tip - 0.8).abs() < 0.011, "tip at {tip}");
+    let mut sc = Scene::new();
+    let err = eval_script(&mut sc, Dialect::Pipe, &format!("t = tube({PATH}, r=0.04, smooth=true, bend=0.1)")).expect_err("both reshape the path");
+    assert!(err.contains("use one"), "{err}");
+    let err = eval_script(&mut sc, Dialect::Pipe, &format!("t = tube({PATH}, r=[0.04, 0])")).expect_err("zero radius");
+    assert!(err.contains("r= must be"), "{err}");
+}

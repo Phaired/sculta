@@ -114,7 +114,7 @@ always export with `--scene` (`scene: true`) so every named part is written.
 | `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
-| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
+| `tube([(x,y,z), ...], r=0.08, bend=0, smooth=false)` | Pipe along a path: `bend=R` rounds corners, `smooth=true` curves through the points, `r=[r0, ..., r1]` tapers (stems, roots, spouts) |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `sculta-server`) |
 

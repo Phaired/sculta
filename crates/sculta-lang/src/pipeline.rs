@@ -894,6 +894,70 @@ fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn
     (out, shrunk)
 }
 
+/// Arc-length position (0..1) of each point along the polyline.
+fn path_fractions(pts: &[Vec3]) -> Vec<f64> {
+    let mut acc = vec![0.0];
+    for w in pts.windows(2) {
+        acc.push(acc[acc.len() - 1] + (w[1] - w[0]).len());
+    }
+    let total = acc[acc.len() - 1].max(1e-12);
+    acc.iter().map(|a| a / total).collect()
+}
+
+/// Linear interpolation of `ys` placed at the increasing positions `xs`, clamped at the ends.
+fn piecewise(xs: &[f64], ys: &[f64], u: f64) -> f64 {
+    let k = xs.iter().rposition(|&x| x <= u).unwrap_or(0).min(xs.len().saturating_sub(2));
+    if xs.len() < 2 || xs[k + 1] - xs[k] <= 1e-12 {
+        return ys[k.min(ys.len() - 1)];
+    }
+    let t = ((u - xs[k]) / (xs[k + 1] - xs[k])).clamp(0.0, 1.0);
+    ys[k] + (ys[k + 1] - ys[k]) * t
+}
+
+/// Centripetal Catmull-Rom curve through `pts`, `per` steps per segment (total capped at 256
+/// points, the tube limit). Open ends are extended by reflection, so the curve starts and ends
+/// on the first and last points.
+fn catmull_rom(pts: &[Vec3], per: usize, closed: bool) -> Vec<Vec3> {
+    let n = pts.len();
+    if n < 3 {
+        return pts.to_vec();
+    }
+    let segs = if closed { n } else { n - 1 };
+    let per = per.min(255 / segs).max(1);
+    let at = |i: isize| -> Vec3 {
+        if closed {
+            pts[i.rem_euclid(n as isize) as usize]
+        } else if i < 0 {
+            pts[0] * 2.0 - pts[1]
+        } else if i as usize >= n {
+            pts[n - 1] * 2.0 - pts[n - 2]
+        } else {
+            pts[i as usize]
+        }
+    };
+    let knot = |a: Vec3, b: Vec3| (b - a).len().sqrt().max(1e-9);
+    let mut out = Vec::with_capacity(segs * per + 1);
+    for s in 0..segs {
+        let i = s as isize;
+        let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        let (t1, t2, t3) = (knot(p0, p1), knot(p1, p2), knot(p2, p3));
+        let (t0, t1, t2, t3) = (0.0, t1, t1 + t2, t1 + t2 + t3);
+        for k in 0..per {
+            let t = t1 + (t2 - t1) * k as f64 / per as f64;
+            let a1 = p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0));
+            let a2 = p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1));
+            let a3 = p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2));
+            let b1 = a1 * ((t2 - t) / (t2 - t0)) + a2 * ((t - t0) / (t2 - t0));
+            let b2 = a2 * ((t3 - t) / (t3 - t1)) + a3 * ((t - t1) / (t3 - t1));
+            out.push(b1 * ((t2 - t) / (t2 - t1)) + b2 * ((t - t1) / (t2 - t1)));
+        }
+    }
+    if !closed {
+        out.push(pts[n - 1]);
+    }
+    out
+}
+
 fn merge_shortest_segment(path: &mut Vec<sculta_core::math::Vec3>, closed: bool) {
     let n = path.len();
     let segs = if closed { n } else { n - 1 };
@@ -1010,7 +1074,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0", "round"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0", "bend"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0", "bend", "smooth"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "rot", "rotate", "at", "center", "z0"],
@@ -3495,10 +3559,32 @@ impl<'a> Parser<'a> {
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing points"))?
                     .as_vec3_list(&ctx)?;
-                let r = get_num_any(1, &["r", "radius"], Some(0.08))?;
+                // r= is one radius, or a list of radii spread along the path (one per point when
+                // the counts match): the tube tapers between them.
+                let r_stops: Vec<f64> = match kw.get("r").or_else(|| kw.get("radius")).or_else(|| pos.get(1)) {
+                    None => vec![0.08],
+                    Some(Val::List(xs)) => xs.iter().map(|v| v.as_num(&ctx)).collect::<Result<_, _>>()?,
+                    Some(v) => vec![v.as_num(&ctx)?],
+                };
+                if r_stops.is_empty() || r_stops.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
+                    return Err(format!("{ctx}: r= must be a radius > 0 or a list of them"));
+                }
+                let r = r_stops.iter().copied().fold(0.0, f64::max);
+                let stop_at: Vec<f64> = if r_stops.len() == pts.len() { path_fractions(&pts) } else { (0..r_stops.len()).map(|k| k as f64 / (r_stops.len() - 1).max(1) as f64).collect() };
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                // smooth=true runs a curve through the points (8 steps per segment, or smooth=N).
+                let pts = match kw.get("smooth") {
+                    None | Some(Val::Bool(false)) => pts,
+                    Some(sv) => {
+                        if kw.contains_key("bend") {
+                            return Err(format!("{ctx}: smooth= and bend= both reshape the path: use one"));
+                        }
+                        let per = if let Val::Bool(true) = sv { 8 } else { whole_count(sv.as_num(&ctx)?, &ctx)? };
+                        catmull_rom(&pts, per.max(1), closed)
+                    }
+                };
                 // bend=R rounds every corner of the path into an arc of radius R (bend=true: 3r).
                 let pts = match kw.get("bend") {
                     None | Some(Val::Bool(false)) => pts,
@@ -3523,7 +3609,8 @@ impl<'a> Parser<'a> {
                 let mut path = pts.clone();
                 let mut merged = 0usize;
                 let mesh = loop {
-                    match sculta_core::primitives::make_tube(&path, r, segs, closed, op_id) {
+                    let radii: Vec<f64> = if r_stops.len() == 1 { vec![r; path.len()] } else { path_fractions(&path).iter().map(|&u| piecewise(&stop_at, &r_stops, u)).collect() };
+                    match sculta_core::primitives::make_tube_radii(&path, &radii, segs, closed, op_id) {
                         Ok(m) => break m,
                         Err(e) if e.contains("too short for the miter joints") && path.len() > 3 && merged < pts.len() / 2 => {
                             merge_shortest_segment(&mut path, closed);

@@ -1,0 +1,12 @@
+# tube(smooth=true) runs a curve through the points; r=[r0, ..., r1] tapers it.
+# A pot with three curving stems that thin towards a bud.
+base = box(0.9, 0.9, 0.04, z0=0) | mat("slate", color=(0.32, 0.33, 0.36), roughness=0.8)
+pot = revolve([(0, 0.04), (0.16, 0.04), (0.2, 0.3), (0.18, 0.3), (0.15, 0.08), (0, 0.08)], round=0.006)
+  | mat("terracotta", color=(0.72, 0.38, 0.24), roughness=0.75)
+soil = cyl(0.17, 0.02, z0=0.26) | mat("soil", color=(0.22, 0.15, 0.1), roughness=1)
+
+def stem_pts(a, h, lean) = [(0, 0, 0.27), (0.03 * cos(a), 0.03 * sin(a), 0.5), (lean * 0.5 * cos(a), lean * 0.5 * sin(a), h - 0.1), (lean * cos(a), lean * sin(a), h)]
+stems = [tube(stem_pts(2.1 * k, 0.75 + 0.12 * k, 0.12 + 0.05 * k), r=[0.022, 0.016, 0.007], smooth=true) for k in range(3)]
+  | mat("stem", color=(0.3, 0.55, 0.22), roughness=0.6)
+buds = sphere(0.035, at=[((0.12 + 0.05 * k) * cos(2.1 * k), (0.12 + 0.05 * k) * sin(2.1 * k), 0.75 + 0.12 * k) for k in range(3)])
+  | mat("bud", color=(0.85, 0.35, 0.5), roughness=0.5)
