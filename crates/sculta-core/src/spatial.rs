@@ -994,3 +994,26 @@ pub fn place_on_mesh(mesh: &mut PolyMesh, base: &PolyMesh, gap: f64) {
         mesh.translate(Vec3::new(0.0, 0.0, (bb_base.max.z + gap) - bb_m.min.z));
     }
 }
+
+/// Highest z where the vertical line through (x, y) meets the surface of `m`: the top of a
+/// padded or displaced part there (None when the line misses it).
+pub fn top_z(m: &PolyMesh, x: f64, y: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for fi in 0..m.faces.len() {
+        for [a, b, c] in m.triangulate_face(fi) {
+            let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
+            let d = (pb.x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (pb.y - pa.y);
+            if d.abs() < 1e-18 {
+                continue;
+            }
+            let u = ((x - pa.x) * (pc.y - pa.y) - (pc.x - pa.x) * (y - pa.y)) / d;
+            let v = ((pb.x - pa.x) * (y - pa.y) - (x - pa.x) * (pb.y - pa.y)) / d;
+            let e = -1e-9;
+            if u >= e && v >= e && u + v <= 1.0 - e {
+                let z = pa.z + u * (pb.z - pa.z) + v * (pc.z - pa.z);
+                best = Some(best.map_or(z, |b: f64| b.max(z)));
+            }
+        }
+    }
+    best
+}

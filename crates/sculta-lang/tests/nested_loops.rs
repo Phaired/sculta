@@ -291,6 +291,11 @@ fn list_and_math_helpers() {
     assert!(close(size(&s, "p").0, 4.0));
     let s = run("p = box(clamp(5, 0, 2), lerp(0, 10, 0.3), hypot(3, 4) + sign(-3) + pow(2, 2) - log(exp(1)))");
     assert!(close(size(&s, "p").0, 2.0) && close(size(&s, "p").1, 3.0) && (size(&s, "p").2 - 7.0).abs() < 1e-9);
+    // zat: the top of a surface at (x, y), on the relief rather than the bounding box
+    let s = run("s = sphere(0.5, segs=64, rings=32)\np = box(zat(s, 0, 0), zat(s, 0.3, 0), 1, at=(3, 0, 0))");
+    let (a, b, _) = size(&s, "p");
+    assert!((a - 0.5).abs() < 1e-3 && (b - 0.4).abs() < 2e-3, "{a} {b}");
+    assert!(err("s = sphere(0.5)\nz = zat(s, 2, 0)").contains("no surface"));
     // smoothstep as in .ftex: 0, ramp, 1
     let s = run("p = box(1 + smoothstep(0, 2, -1), 1 + smoothstep(0, 2, 1), 1 + smoothstep(0, 2, 9))");
     assert_eq!(size(&s, "p"), (1.0, 1.5, 2.0));
