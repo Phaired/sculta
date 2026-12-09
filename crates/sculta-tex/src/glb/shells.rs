@@ -219,13 +219,9 @@ impl Glb {
                     None => vec![[0.0; 2]; pos.len()],
                 };
                 let (normal, lean) = smooth_frame(&pos, &nrm, &uv, &idx, &lean_uv);
-                // the shells shade with the averaged normals (one accessor for every layer)
-                let data = normal
-                    .iter()
-                    .flatten()
-                    .flat_map(|x| x.to_le_bytes())
-                    .collect();
-                let nacc = self.add_accessor(F32, "VEC3", 3, data, false);
+                // the layers move along the averaged normals (closed over sharp edges) but shade
+                // with the part's own: in a sharp crease the averaged normals of a face's corners
+                // can point apart (one up, one down) and light the layer from behind
                 let l = s.len / unit_m;
                 for (i, &mi) in mats.iter().enumerate() {
                     let t = (i + 1) as f32 / n as f32;
@@ -242,7 +238,6 @@ impl Glb {
                     let acc = self.add_accessor(F32, "VEC3", 3, data, true);
                     let mut q = p.clone();
                     q["attributes"]["POSITION"] = json!(acc);
-                    q["attributes"]["NORMAL"] = json!(nacc);
                     if let Some(a) = q["attributes"].as_object_mut() {
                         a.remove("TANGENT");
                     }

@@ -2058,6 +2058,13 @@ fn shells_close_over_sharp_edges_and_lean_with_comb() {
     assert!(mats[1..]
         .iter()
         .all(|m| &m["pbrMetallicRoughness"]["baseColorTexture"]["index"] == img));
+    // the layers shade with the skin's own normals: averaged ones point apart in a concave
+    // crease and light the layer from behind (Preview, verifier: wound against its normals)
+    let prims = g.json["meshes"][0]["primitives"].as_array().unwrap();
+    let skin_n = &prims[0]["attributes"]["NORMAL"];
+    assert!(prims[1..]
+        .iter()
+        .all(|p| &p["attributes"]["NORMAL"] == skin_n));
     // top layer: the copies of a corner (one per face) stay together, 2 cm out diagonally
     let top = prim_positions(&g, 4);
     let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
