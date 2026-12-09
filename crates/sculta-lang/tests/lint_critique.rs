@@ -322,8 +322,8 @@ fn allow_declares_intended_findings_and_serious_ones_come_first() {
         .replace("move(0, 0, 0.7)\nlamp", "move(0, 0, 0.7) | allow(\"intersect\") | mat(\"steel\")\nlamp")
         .replace("move(0, 0, 2)\n", "move(0, 0, 2) | allow(\"floating\")\n");
     let r = lint(&src2);
-    assert!(r.findings.is_empty() && r.allowed == 2, "{}", r.full_text());
-    assert!(r.full_text().starts_with("OK lint: 0 findings (2 allowed by allow())"));
+    assert!(r.findings.is_empty() && r.allowed == 1, "{}", r.full_text());
+    assert!(r.full_text().starts_with("OK lint: 0 findings (1 allowed by allow())"));
     let mut scene = Scene::new();
     let e = match eval_script(&mut scene, Dialect::Pipe, "x = box(1, 1, 1) | allow(\"nope\")\n") {
         Ok(obs) => obs.text,

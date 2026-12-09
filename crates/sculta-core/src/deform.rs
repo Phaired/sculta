@@ -19,7 +19,12 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         'y' | 'Y' => sz.y,
         _ => sz.z,
     };
-    let target_len = (axis_len / (steps as f64)).max(1e-4);
+    subdivide_to_length(mesh, (axis_len / (steps as f64)).max(1e-4), 4, op_id)
+}
+
+/// Split edges longer than `target_len` by midpoints, in at most `passes` rounds (each round
+/// halves the long edges; the whole refinement stops at 40k triangles).
+pub fn subdivide_to_length(mesh: &PolyMesh, target_len: f64, passes: usize, op_id: u32) -> PolyMesh {
 
     // Triangulate first so midpoint splits never create T-junctions across shared edges
     let mut cur = PolyMesh::new();
@@ -44,7 +49,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
     // surface, which the deformation then bends by tiny dihedral angles that later booleans cannot
     // cut consistently.
     let split_len = target_len * 1.15;
-    for _pass in 0..4 {
+    for _pass in 0..passes {
         let mut long_edges = 0usize;
         for f in &cur.faces {
             if f.verts.len() != 3 { continue; }

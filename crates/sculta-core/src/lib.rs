@@ -14,6 +14,7 @@ pub mod analytic;
 pub mod boolean;
 pub mod curves;
 pub mod deform;
+pub mod displace;
 pub mod export;
 pub mod export_opts;
 pub mod features;

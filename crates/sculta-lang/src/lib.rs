@@ -169,13 +169,14 @@ bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(
 move(x,y,z) rot(rx,ry,rz) (degrees, right-hand: rot(0,0,90) takes +X to +Y; X then Y then Z, about the world origin; prim rot= turns about its own centre; sin/cos take radians: sin(rad(30))) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() allow("intersect"|"shells"|"thin"|"floating"|"gap") (lint: intended) group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). First model: topic start.
-Topics (inspect): start(worked example) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
+Topics (inspect): start(worked example) deform(solidify,deform,displace) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
         "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "displace" => Some("displace(amount, size=diag/4, seed=0, oct=3, jitter=false, dir=(x,y,z))"),
         "bezier" => Some("bezier([(x,y,z),...], segs=24)"),
         "nurbs" | "bspline" => Some("nurbs([(x,y,z),...], degree=3, segs=32, weights=)"),
         "sweep" => Some("sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)"),
@@ -201,7 +202,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
              - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`, ≤256 points): the part's span along `axis` is stretched over the whole path (min end at the first point), its cross-section centred on the path whatever its position\n\
-             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage"
+             - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage\n\
+             - `displace(amount, size=diag/4, seed=0, oct=3, jitter=false, dir=)` — organic relief (rock, dents, cloth): refines the mesh, then moves each vertex along its normal by 3D fractal noise in -amount..amount (`size` = bump width, more `oct` = finer detail). `jitter=true`: one random offset per vertex, no refinement (low poly, then `flat()`). `dir=(0,0,1)`: all move along z (a thin sheet waves instead of folding). Errors if the relief folds the surface (lower amount)."
         ),
         "curves" => Ok(
             "Sculta-Pipe // Curves & Sketch Holes:\n\
@@ -434,7 +436,7 @@ mod tests {
 
     #[test]
     fn test_topic_usage_hints_on_error_and_spec_discovery() {
-        for op in ["solidify", "deform", "bezier", "nurbs", "sweep", "unwrap", "decimate", "remesh", "bisect", "load"] {
+        for op in ["solidify", "deform", "displace", "bezier", "nurbs", "sweep", "unwrap", "decimate", "remesh", "bisect", "load"] {
             assert!(SPEC_PIPE.contains(op), "SPEC_PIPE should advertise topic op '{op}'");
         }
         let mut s = Scene::new();

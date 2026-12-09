@@ -1828,6 +1828,19 @@ impl Scene {
     /// parts whose boxes meet but meshes do not are left to `lint`'s contact graph. `tol` is the
     /// largest gap still counted as contact (default `1e-3` × scene diagonal). Each group names
     /// its parts, the nearest part outside it and the gap; sorted by gap, largest first.
+    /// The `| allow(...)` mask of a part or instance (by its own name or its prototype's).
+    fn part_lint_allow(&self, name: &str) -> u8 {
+        if let Some(p) = self.parts.get(name) {
+            return p.mesh.lint_allow;
+        }
+        for (proto, list) in &self.instances {
+            if proto == name || list.iter().any(|i| i.name == name) {
+                return list.first().map_or(0, |f| f.mesh.lint_allow);
+            }
+        }
+        0
+    }
+
     pub fn floating_groups(&self, tol: Option<f64>) -> Vec<FloatingGroup> {
         let mut boxes: Vec<(&str, Aabb)> = Vec::new();
         for (name, part) in &self.parts {
@@ -1910,6 +1923,10 @@ impl Scene {
                 }
             }
             let Some((g, a, b)) = best else { continue };
+            // `| allow("floating")` on any part of the group: it floats on purpose
+            if parts.iter().any(|p| crate::invariants::lint_allowed("FLOATING_PART", self.part_lint_allow(p))) {
+                continue;
+            }
             let (ba, bb) = (&boxes[a].1, &boxes[b].1);
             let side = if ba.min.z >= bb.max.z - tol {
                 "above"
@@ -2151,8 +2168,8 @@ impl Scene {
                 message: format!("{line}; seat it with on()/align() (or `eval --allow-floating` for an exploded scene)"),
             });
         }
-        // `| allow(...)`: a pair finding is dropped when either part declares it, a floating
-        // group when any of its parts does.
+        // `| allow(...)`: a pair finding is dropped when either part declares it (a floating
+        // group with a part that allows it is already left out of `floating_groups`).
         let mut allow: BTreeMap<&str, u8> = BTreeMap::new();
         for &(name, entry) in &active_parts {
             allow.insert(name.as_str(), entry.mesh.lint_allow);
@@ -2164,18 +2181,9 @@ impl Scene {
                 allow.insert(inst.name.as_str(), mask);
             }
         }
-        let group_mask = |part: &str| {
-            floating.iter().find(|g| g.part == part).map_or(0, |g| {
-                g.parts.iter().fold(0, |m, p| m | allow.get(p.as_str()).copied().unwrap_or(0))
-            })
-        };
         let before = findings.len();
         findings.retain(|f| {
-            let mask = if f.code == "FLOATING_PART" {
-                group_mask(&f.part)
-            } else {
-                f.part.split("<->").fold(0, |m, p| m | allow.get(p).copied().unwrap_or(0))
-            };
+            let mask = f.part.split("<->").fold(0, |m, p| m | allow.get(p).copied().unwrap_or(0));
             !crate::invariants::lint_allowed(&f.code, mask)
         });
         let allowed = before - findings.len();

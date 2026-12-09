@@ -1,0 +1,251 @@
+//! `displace`: organic relief on any mesh. The surface is refined until its edges are shorter
+//! than the noise feature, then every vertex moves along its (angle-weighted) normal by a
+//! seeded 3D fractal noise. Shared vertices move once, so a watertight mesh stays watertight.
+//! `jitter` skips the refinement and moves each vertex by its own random amount: the faceted
+//! low-poly look (rocks, terrain, foliage).
+
+use crate::math::Vec3;
+use crate::mesh::PolyMesh;
+
+/// Parameters of [`displace_mesh`].
+#[derive(Debug, Clone, Copy)]
+pub struct DisplaceOpts {
+    /// Largest offset along the normal, in model units (the noise spans -amount..amount).
+    pub amount: f64,
+    /// Feature size of the noise, in model units (one bump is about this wide).
+    pub size: f64,
+    pub seed: u32,
+    /// Fractal octaves (1 = smooth bumps, more = finer detail on top).
+    pub oct: u32,
+    /// One random offset per vertex, no refinement.
+    pub jitter: bool,
+    /// Move every vertex along this direction instead of its normal: both sides of a thin
+    /// sheet move together (cloth, terrain).
+    pub dir: Option<Vec3>,
+}
+
+fn hash3(x: i64, y: i64, z: i64, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ (z as u32).wrapping_mul(0xcb1a_b31f)
+        ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    h = h.wrapping_mul(0x297a_2d39);
+    h ^ (h >> 15)
+}
+
+/// Gradient of a lattice corner: one of 12 cube-edge directions.
+fn grad(h: u32, d: Vec3) -> f64 {
+    const G: [(f64, f64, f64); 12] = [
+        (1.0, 1.0, 0.0),
+        (-1.0, 1.0, 0.0),
+        (1.0, -1.0, 0.0),
+        (-1.0, -1.0, 0.0),
+        (1.0, 0.0, 1.0),
+        (-1.0, 0.0, 1.0),
+        (1.0, 0.0, -1.0),
+        (-1.0, 0.0, -1.0),
+        (0.0, 1.0, 1.0),
+        (0.0, -1.0, 1.0),
+        (0.0, 1.0, -1.0),
+        (0.0, -1.0, -1.0),
+    ];
+    let g = G[(h % 12) as usize];
+    g.0 * d.x + g.1 * d.y + g.2 * d.z
+}
+
+/// Perlin gradient noise, roughly -1..1.
+pub fn gradient_noise(p: Vec3, seed: u32) -> f64 {
+    let (fx, fy, fz) = (p.x.floor(), p.y.floor(), p.z.floor());
+    let (ix, iy, iz) = (fx as i64, fy as i64, fz as i64);
+    let f = Vec3::new(p.x - fx, p.y - fy, p.z - fz);
+    let fade = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let (u, v, w) = (fade(f.x), fade(f.y), fade(f.z));
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let corner = |dx: i64, dy: i64, dz: i64| {
+        let h = hash3(ix + dx, iy + dy, iz + dz, seed);
+        grad(
+            h,
+            Vec3::new(f.x - dx as f64, f.y - dy as f64, f.z - dz as f64),
+        )
+    };
+    let x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), u);
+    let x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), u);
+    let x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), u);
+    let x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), u);
+    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
+}
+
+/// Fractal sum of [`gradient_noise`], normalised to roughly -1..1.
+pub fn fbm3(p: Vec3, oct: u32, seed: u32) -> f64 {
+    let (mut sum, mut amp, mut norm, mut freq) = (0.0, 1.0, 0.0, 1.0);
+    for o in 0..oct.clamp(1, 8) {
+        sum += amp * gradient_noise(p * freq, seed.wrapping_add(o * 1013));
+        norm += amp;
+        amp *= 0.5;
+        freq *= 2.0;
+    }
+    // single-octave Perlin rarely leaves ±0.7; stretch so `amount` is nearly reached
+    (sum / norm * 1.4).clamp(-1.0, 1.0)
+}
+
+/// Angle-weighted vertex normals over the triangulated faces.
+fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
+    let mut n = vec![Vec3::new(0.0, 0.0, 0.0); mesh.verts.len()];
+    for fi in 0..mesh.faces.len() {
+        for [a, b, c] in mesh.triangulate_face(fi) {
+            let (pa, pb, pc) = (mesh.verts[a], mesh.verts[b], mesh.verts[c]);
+            let fnorm = (pb - pa).cross(pc - pa).normalized();
+            if fnorm.len_sq() < 0.5 {
+                continue;
+            }
+            for (v, p, q, r) in [(a, pa, pb, pc), (b, pb, pc, pa), (c, pc, pa, pb)] {
+                let (e1, e2) = ((q - p).normalized(), (r - p).normalized());
+                let ang = e1.dot(e2).clamp(-1.0, 1.0).acos();
+                n[v] = n[v] + fnorm * ang;
+            }
+        }
+    }
+    n.into_iter().map(|v| v.normalized()).collect()
+}
+
+/// Displace `mesh` (see the module doc). Errors when the parameters are not usable or the
+/// relief folds the surface through itself (amount too large for the feature size).
+pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<PolyMesh, String> {
+    if !o.amount.is_finite() || o.amount <= 0.0 {
+        return Err(format!("amount must be > 0 (got {})", o.amount));
+    }
+    if !o.size.is_finite() || o.size <= 0.0 {
+        return Err(format!("size must be > 0 (got {})", o.size));
+    }
+    let mut out = if o.jitter {
+        mesh.clone()
+    } else {
+        // edges about a quarter of the finest octave's feature, so each bump gets a few
+        // vertices (the refinement stops at 40k triangles)
+        let finest = o.size * 0.25 / f64::from(1u32 << (o.oct.clamp(1, 4) - 1));
+        crate::deform::subdivide_to_length(mesh, finest.max(1e-4), 6, op_id)
+    };
+    let normals = match o.dir {
+        Some(d) if d.len_sq() > 1e-18 => vec![d.normalized(); out.verts.len()],
+        Some(_) => return Err("dir must not be zero".into()),
+        None => vertex_normals(&out),
+    };
+    for (i, v) in out.verts.iter_mut().enumerate() {
+        let n = normals[i];
+        if n.len_sq() < 0.5 {
+            continue;
+        }
+        let k = if o.jitter {
+            // one value per vertex position (not index), so coincident copies agree
+            let q = *v * (1.0 / o.size.max(1e-9)) * 997.0;
+            let h = hash3(
+                q.x.round() as i64,
+                q.y.round() as i64,
+                q.z.round() as i64,
+                o.seed,
+            );
+            (h as f64 / u32::MAX as f64) * 2.0 - 1.0
+        } else {
+            fbm3(*v * (1.0 / o.size), o.oct, o.seed)
+        };
+        *v = *v + n * (o.amount * k);
+    }
+    // the exact surfaces no longer describe the faces
+    for f in &mut out.faces {
+        f.surface = None;
+    }
+    out.surfaces.clear();
+    out.lint_allow = mesh.lint_allow;
+    if crate::boolean::has_self_intersections(&out) {
+        return Err(format!(
+            "the relief folds the surface through itself (amount {} is too large for size {} here; lower amount or raise size)",
+            o.amount, o.size
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::invariants::MeshInvariants;
+
+    fn opts(jitter: bool) -> DisplaceOpts {
+        DisplaceOpts {
+            amount: 0.05,
+            size: 0.3,
+            seed: 3,
+            oct: 3,
+            jitter,
+            dir: None,
+        }
+    }
+
+    #[test]
+    fn displaced_sphere_stays_watertight_and_bumpy() {
+        let s = crate::primitives::make_sphere(1.0, 32, 16, 1);
+        let d = displace_mesh(&s, opts(false), 2).unwrap();
+        let inv = MeshInvariants::compute(&d);
+        assert!(inv.is_valid_solid(), "{inv:?}");
+        let r: Vec<f64> = d.verts.iter().map(|v| v.len()).collect();
+        let (lo, hi) = r
+            .iter()
+            .fold((f64::MAX, 0.0f64), |m, &x| (m.0.min(x), m.1.max(x)));
+        assert!(
+            lo < 0.985 && hi > 1.015 && lo > 0.94 && hi < 1.06,
+            "{lo} {hi}"
+        );
+        // same seed, same result; another seed differs
+        let again = displace_mesh(&s, opts(false), 2).unwrap();
+        assert_eq!(d.verts, again.verts);
+        let other = displace_mesh(
+            &s,
+            DisplaceOpts {
+                seed: 4,
+                ..opts(false)
+            },
+            2,
+        )
+        .unwrap();
+        assert_ne!(d.verts, other.verts);
+    }
+
+    #[test]
+    fn jitter_keeps_the_face_count_and_box_stays_closed() {
+        let b = crate::primitives::make_box(1.0, 1.0, 1.0, 1);
+        let s = crate::deform::subdivide_for_deform(&b, 'x', 4, 1);
+        let j = displace_mesh(&s, opts(true), 2).unwrap();
+        assert_eq!(j.faces.len(), s.faces.len());
+        assert!(MeshInvariants::compute(&j).is_valid_solid());
+        assert!(displace_mesh(
+            &b,
+            DisplaceOpts {
+                amount: 0.0,
+                ..opts(false)
+            },
+            2
+        )
+        .is_err());
+        // a sheet thinner than the relief: along its normals it folds, along z it waves
+        let sheet = crate::primitives::make_box(1.2, 0.9, 0.04, 1);
+        let o = DisplaceOpts {
+            size: 0.4,
+            oct: 2,
+            ..opts(false)
+        };
+        assert!(displace_mesh(&sheet, o, 2).is_err());
+        let w = displace_mesh(
+            &sheet,
+            DisplaceOpts {
+                dir: Some(Vec3::new(0.0, 0.0, 1.0)),
+                ..o
+            },
+            2,
+        )
+        .unwrap();
+        assert!(MeshInvariants::compute(&w).is_valid_solid());
+    }
+}

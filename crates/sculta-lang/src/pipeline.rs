@@ -753,6 +753,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "decimate" | "lod" | "remesh" | "group" => 1,
         "flat" => 0,
         "allow" => 5,
+        "displace" => 2,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "vcolor" | "bake_color" => 1,
@@ -786,6 +787,22 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
     }
 }
 
+/// `| displace(...)`, kept out of `apply_pipe_op_inner` so its locals do not grow that frame.
+#[inline(never)]
+fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
+    let ctx = ctx.to_string();
+    let amount = kw.get("amount").or_else(|| kw.get("amt")).or_else(|| pos.first())
+        .ok_or(format!("{ctx}: missing amount (largest offset along the normal)"))?.as_num(&ctx)?;
+    let diag = mesh.aabb().size().len();
+    let size = kw.get("size").or_else(|| pos.get(1)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(diag / 4.0);
+    let seed = kw.get("seed").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
+    let oct = kw.get("oct").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(3.0);
+    let jitter = kw.get("jitter").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+    let dir = kw.get("dir").map(|v| v.as_vec3(&ctx)).transpose()?;
+    let o = sculta_core::displace::DisplaceOpts { amount, size, seed: seed as u32, oct: oct.max(1.0) as u32, jitter, dir };
+    sculta_core::displace::displace_mesh(mesh, o, op_id).map_err(|e| format!("{ctx}: {e}"))
+}
+
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
@@ -797,7 +814,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace",
 ];
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
@@ -951,6 +968,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
         "allow" => &[],
+        "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir"],
         _ => return None,
     })
 }
@@ -3904,6 +3922,7 @@ impl<'a> Parser<'a> {
                 mesh.weighted_normals = false;
                 Ok(mesh)
             }
+            "displace" => displace_op(&mesh, &pos, &kw, &ctx, op_id),
             "allow" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: name what is intended: allow(\"intersect\", \"shells\", \"thin\", \"floating\", \"gap\")"));
