@@ -162,7 +162,7 @@ name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for
 Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32) (open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],segs=24 (points per section, resampled),t=0) sheet([[(x,y,z),...],...],t=0.02 centred on the surface,closed=false) gear(z,m=,h=,bore=)
-arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=) heightfield([[z,..],..],size=(w,d),base=0) cushion(w,d,h,seam=0.15,round=0.5,tufts=(nx,ny),depth=0.4) (pillow/capitonné, centred) (terrain block: rows along y, z = noise(x,y=0,z=0,seed=,oct=1) -1..1)
+arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=) heightfield([[z,..],..],size=(w,d),base=0) cushion(w,d,h,seam=0.15,round=0.5,tufts=(nx,ny),depth=0.4,pleats=false) (pillow/capitonné, pleats: chesterfield folds; centred) (terrain block: rows along y, z = noise(x,y=0,z=0,seed=,oct=1) -1..1)
 Ops (| or op(m,...); add/cut take at=):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]

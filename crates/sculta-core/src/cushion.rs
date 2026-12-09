@@ -1,7 +1,7 @@
 //! `cushion`: a stuffed pillow or seat cushion. A box refined into a fine grid has its edges
 //! and corners rounded (`round`), then is puffed: full height in the middle, pinched to `seam`
 //! of the height along the rim, and optionally pulled in at a grid of buttons (`tufts`,
-//! capitonné).
+//! capitonné; `pleats`: staggered rows joined by folds, chesterfield).
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -22,6 +22,9 @@ pub struct CushionOpts {
     pub tufts: (usize, usize),
     pub tuft_depth: f64,
     pub tuft_r: f64,
+    /// Chesterfield: odd rows of buttons shifted by half a spacing (one fewer button) and
+    /// each button joined to its diagonal neighbours by a fold of the leather.
+    pub pleats: bool,
 }
 
 /// A cushion centred on the origin, bottom at z = -h/2 before puffing (the top and bottom
@@ -45,11 +48,17 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
     let (hw, hd, hh) = (o.w / 2.0, o.d / 2.0, o.h / 2.0);
     let rr = o.round.clamp(0.0, 1.0) * hw.min(hd).min(hh);
     let base = crate::primitives::make_box(o.w, o.d, o.h, op_id);
-    let mut step = o.w.min(o.d) / 24.0;
+    let (nx, ny) = o.tufts;
+    let pleated = o.pleats && nx > 0 && ny > 0;
+    // folds are narrow: a finer grid resolves them
+    let mut step = o.w.min(o.d) / if pleated { 64.0 } else { 24.0 };
     if rr > 0.0 {
         step = step.min(rr / 3.0);
     }
-    let mut m = crate::deform::subdivide_to_length(&base, step.max(1e-4), 6, op_id);
+    // folds need a dense top: a larger triangle budget than the default 40k
+    let (passes, budget) = if pleated { (8, 160_000) } else { (6, 40_000) };
+    let mut m =
+        crate::deform::subdivide_to_length_capped(&base, step.max(1e-4), passes, budget, op_id);
     if rr > 0.0 {
         // rounded box: each point moves onto the sphere of radius rr about its nearest
         // point of the inner box
@@ -68,23 +77,41 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
             }
         }
     }
-    let (nx, ny) = o.tufts;
-    let buttons: Vec<(f64, f64)> = if nx > 0 && ny > 0 {
-        (0..ny)
-            .flat_map(|j| {
-                (0..nx).map(move |i| {
-                    (
-                        -hw + o.w * (i as f64 + 0.5) / nx as f64,
-                        -hd + o.d * (j as f64 + 0.5) / ny as f64,
-                    )
-                })
-            })
-            .collect()
-    } else {
-        vec![]
+    // button (x, y) of column i (half-integer steps in odd rows when pleated), row j
+    let at = |i: f64, j: usize| {
+        (
+            -hw + o.w * (i + 0.5) / nx as f64,
+            -hd + o.d * (j as f64 + 0.5) / ny as f64,
+        )
     };
+    let mut buttons: Vec<(f64, f64)> = vec![];
+    let mut folds: Vec<[(f64, f64); 2]> = vec![];
+    if nx > 0 && ny > 0 {
+        for j in 0..ny {
+            let shifted = pleated && j % 2 == 1;
+            let n = if shifted { nx.saturating_sub(1) } else { nx };
+            for i in 0..n {
+                let fi = i as f64 + if shifted { 0.5 } else { 0.0 };
+                buttons.push(at(fi, j));
+                if pleated && j + 1 < ny {
+                    // diagonal neighbours in the next row
+                    for di in [-0.5, 0.5] {
+                        let ni = fi + di;
+                        let next_shifted = (j + 1) % 2 == 1;
+                        let lo = if next_shifted { 0.5 } else { 0.0 };
+                        let hi = lo + (if next_shifted { nx - 1 } else { nx }) as f64 - 1.0;
+                        if ni >= lo - 1e-9 && ni <= hi + 1e-9 {
+                            folds.push([at(fi, j), at(ni, j + 1)]);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let spacing = (o.w / nx.max(1) as f64).min(o.d / ny.max(1) as f64);
     let r = (o.tuft_r.clamp(0.05, 1.0) * spacing).max(1e-9);
+    // half width of a fold
+    let fw = (0.1 * spacing).max(1e-9);
     for v in &mut m.verts {
         // vertical position of the vertex as a fraction of the half height (-1 bottom, 1 top)
         let zf = (v.z / hh).clamp(-1.0, 1.0);
@@ -95,6 +122,15 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
         for &(bx, by) in &buttons {
             let d2 = ((v.x - bx).powi(2) + (v.y - by).powi(2)) / (r * r);
             dent = dent.max((-d2 * 2.0).exp());
+        }
+        for &[(ax, ay), (bx, by)] in &folds {
+            // distance to the segment between two buttons; the fold is deepest near the
+            // buttons and shallower midway, where the leather puffs between them
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((v.x - ax) * dx + (v.y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            let d2 = ((v.x - ax - t * dx).powi(2) + (v.y - ay - t * dy).powi(2)) / (fw * fw);
+            let along = 0.55 + 0.45 * (2.0 * t - 1.0).powi(2);
+            dent = dent.max(along * (-d2).exp());
         }
         if dent > 0.0 {
             // the dimple pulls the face in toward the middle; the rim (zf ~ 0) barely moves
@@ -129,6 +165,7 @@ mod tests {
             tufts: (0, 0),
             tuft_depth: 0.4,
             tuft_r: 0.3,
+            pleats: false,
         };
         let m = make_cushion(o, 1).unwrap();
         let inv = MeshInvariants::compute(&m);
@@ -158,5 +195,42 @@ mod tests {
         };
         assert!(at(&t, -0.2, -0.125) < at(&m, -0.2, -0.125) - 0.01);
         assert!(make_cushion(CushionOpts { w: 0.0, ..o }, 1).is_err());
+        // pleats: staggered buttons (3 + 2 + 3) and folds sunk between diagonal neighbours,
+        // while the middle of a diamond stays puffed
+        let p = make_cushion(
+            CushionOpts {
+                tufts: (3, 3),
+                pleats: true,
+                tuft_depth: 0.5,
+                ..o
+            },
+            1,
+        )
+        .unwrap();
+        assert!(MeshInvariants::compute(&p).is_valid_solid());
+        let (sx, sy) = (0.2, 0.5 / 3.0);
+        let b0 = (-0.3 + 0.5 * sx, -0.25 + 0.5 * sy);
+        let b1 = (b0.0 + 0.5 * sx, b0.1 + sy);
+        let mid = ((b0.0 + b1.0) / 2.0, (b0.1 + b1.1) / 2.0);
+        let plain = make_cushion(
+            CushionOpts {
+                tufts: (3, 3),
+                tuft_depth: 0.5,
+                ..o
+            },
+            1,
+        )
+        .unwrap();
+        // lowest point of the top surface close to (x, y): the bottom of a fold
+        let low = |m: &PolyMesh, x: f64, y: f64| {
+            m.verts
+                .iter()
+                .filter(|v| v.z > 0.0 && (v.x - x).abs() < 0.006 && (v.y - y).abs() < 0.006)
+                .map(|v| v.z)
+                .fold(f64::MAX, f64::min)
+        };
+        assert!(low(&p, mid.0, mid.1) < low(&plain, mid.0, mid.1) - 0.005);
+        let diamond = (b0.0 + sx / 2.0, b0.1 + 0.0);
+        assert!(at(&p, diamond.0, diamond.1 + sy / 2.0) > low(&p, mid.0, mid.1) + 0.005);
     }
 }
