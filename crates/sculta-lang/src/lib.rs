@@ -169,7 +169,8 @@ bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] bulge(d,
 move(x,y,z) rot(rx,ry,rz) (degrees, right-hand: rot(0,0,90) takes +X to +Y; X then Y then Z, about the world origin; prim rot= turns about its own centre; sin/cos take radians: sin(rad(30))) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]) (sRGB 0..1, as #hex),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),emissive_strength=1 (emissive >1 sets it),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() allow("intersect"|"shells"|"thin"|"floating"|"gap") (lint: intended) group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) zat(part,x,y) (top of the surface: seat a button on a cushion) section(part,z) features(part)
 Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). Soft arm: box(0.15,0.8,0.4) | bevel(all,0.03,segs=2) | bulge(0.03). First model: topic start.
-Topics (inspect): start(worked example) deform(solidify,deform,displace) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) rig(joint,socket) tex(mat tex=)"#;
+Curves: p = bezier([(x,y,z),...]) then tube(p,r=) or sweep([(x,y),...],p) (a section along a path).
+Topics (inspect): start(worked example) deform(solidify,deform,displace,pinch) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst,pivot) rig(joint,socket) tex(mat tex=)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -227,7 +228,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
             "Sculta-Pipe // Remesh, Bisect & Import:\n\
              - `remesh(voxel_size=0.0)` — Surface Nets voxel remesh (0 = auto diag/28; heals dirty/multi-shell meshes to watertight)\n\
              - `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)` — exact watertight half-space plane cut + planar cap\n\
-             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in sculta-server)\n\
+             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in sculta-server); `load_scene(\"x.glb\")` keeps its parts by name, `load_solid(\"x.glb\")` unions them into one\n\
              - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
         ),
         "scene" => Ok(
@@ -283,6 +284,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Macros: `def f(m, d=1) = m | move(0, 0, d)`; call `f(box(1,1,1), 2)` or pipe `box(1,1,1) | f(2)` (piped value is the first argument). Recursion depth 16. Block form with locals: `def pied(x, h=0.4):` then lines `r = 0.02` (`let` optional) and a last `return cyl(r, h, z0=0) | move(x, 0, 0)` (or on one line: `def f(w): t = 0.03; return box(w, w, t)`); locals vanish after the call, the block runs until its `return` line. `let x = 1` at top level is `x = 1`.\n\
              - Lists: `xs[i]` (no space before `[`; negative from the end), `xs[a:b:step]`, `len concat(a, b) sum rev range(n) linspace(a, b, n) enumerate(xs) zip(a, b) min max` (`+` joins lists of points or parts; numbers: concat).\n\
              - Text: `\"N\" + str(7)`, `len(s)`, `s[0]`.\n\
+             - Session: `checkpoint(\"a\")` / `rollback(\"a\")` save and restore the scene, `undo()` drops the last change.\n\
              - Math: `+ - * / % **` (`%` takes the divisor's sign as in Python, `-2**2 == -4`), `sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp(x, lo, hi) pow(b, e) rand(i, seed) lerp(a, b, t) smoothstep(e0, e1, x) sign exp log(x[, base]) hypot pi`; a def cannot reuse these names (it can reuse `len`, `sum`, …), `min(xs)` takes a list.\n\
              - Meshes from lists: `union([m1, m2])` / `add([...])` / `group([...])` (no base part), `m | add([...])`, `m | cut([...])`.\n\
              - Example: `ROUGE = [1, 3, 5]` then `rouge = union([box(1,1,1) | move(2 * i, 0, 0) for i in range(37) if i in ROUGE])`.",
@@ -308,6 +310,44 @@ Notes: centered unless `@ x y z` or `z0 z`. `cyl` 6 segs vertices at k*60deg. `r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every call, pipe step and value function is documented in the spec or one of its topics,
+    /// apart from aliases of a documented name; the shape and edit functions agents need are at
+    /// least named in the base spec (agents rarely open a topic).
+    #[test]
+    fn every_function_is_documented_and_the_main_ones_are_named_in_the_base_spec() {
+        use pipeline::{CALL_NAMES, PIPE_OP_NAMES, VALUE_FN_NAMES};
+        const ALIASES: &[&str] = &[
+            "cylinder", "prism", "frustum", "hollow_cyl", "helix", "text", "import", "bspline", "facts", "unit", "remove",
+            "instance", "sub", "diff", "subdiv", "translate", "rotate", "place_on", "material", "pattern_linear", "pattern_radial",
+            "lod", "uv", "bake_color", "reversed",
+        ];
+        // maths and session helpers (topic lang) and the scene loaders (topic remesh, next to load)
+        const TOPIC_ONLY: &[&str] = &[
+            "load_scene", "load_solid",
+            "tan", "asin", "acos", "atan", "floor", "ceil", "round", "clamp", "pow", "rand", "str", "exp", "log", "hypot", "lerp",
+            "sign", "smoothstep", "concat", "enumerate", "len", "linspace", "rev", "sum", "zip", "checkpoint", "rollback", "undo",
+            "noise", "max", "min", "deg", "rad",
+        ];
+        let named = |text: &str, n: &str| {
+            text.match_indices(n).any(|(i, _)| {
+                let before = text[..i].chars().next_back();
+                let after = text[i + n.len()..].chars().next();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+        };
+        let topics = ["start", "deform", "curves", "uv", "remesh", "scene", "rig", "tex", "lang"];
+        let all: String = std::iter::once(SPEC_PIPE.to_string()).chain(topics.iter().map(|t| spec_topic(t).expect("topic").to_string())).collect();
+        let names: Vec<&str> = CALL_NAMES.iter().chain(PIPE_OP_NAMES).chain(VALUE_FN_NAMES).copied().collect();
+        let undocumented: Vec<&str> = names.iter().copied().filter(|n| !ALIASES.contains(n) && !named(&all, n)).collect();
+        assert!(undocumented.is_empty(), "not in the spec nor any topic: {undocumented:?}");
+        let base_missing: Vec<&str> = names.iter().copied().filter(|n| !ALIASES.contains(n) && !TOPIC_ONLY.contains(n) && !named(SPEC_PIPE, n)).collect();
+        assert!(base_missing.is_empty(), "not named in the base spec: {base_missing:?}");
+        // the whitelist names only things that exist
+        for a in ALIASES.iter().chain(TOPIC_ONLY) {
+            assert!(names.contains(a), "{a} is not a function");
+        }
+    }
 
     #[test]
     fn test_bare_pipe_op_reads_as_empty_call() {

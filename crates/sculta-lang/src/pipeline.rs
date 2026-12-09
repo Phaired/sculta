@@ -830,14 +830,22 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
     sculta_core::displace::displace_mesh_report(mesh, o, faces.as_deref(), op_id).map_err(|e| format!("{ctx}: {e}"))
 }
 
-const CALL_NAMES: &[&str] = &[
+pub(crate) const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "zat", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "joint", "socket", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "cushion", "str",
 ];
 
-const PIPE_OP_NAMES: &[&str] = &[
+/// Value functions of expressions (lists, text, maths), for the documentation coverage test.
+#[cfg(test)]
+pub(crate) const VALUE_FN_NAMES: &[&str] = &[
+    "abs", "acos", "asin", "atan", "atan2", "ceil", "clamp", "concat", "cos", "deg", "enumerate", "exp", "floor", "hypot",
+    "len", "lerp", "linspace", "log", "max", "min", "noise", "pow", "rad", "rand", "range", "rev", "reversed", "round", "sign",
+    "sin", "smoothstep", "sqrt", "str", "sum", "tan", "zip",
+];
+
+pub(crate) const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
