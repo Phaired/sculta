@@ -790,3 +790,15 @@ fn block_def_with_locals_and_let() {
     let err = eval_script(&mut s, Dialect::Pipe, "def f(x):\n    y = x * 2\nb = box(1, 1, 1)").unwrap_err();
     assert!(err.contains("no `return expr` line"), "{err}");
 }
+
+/// A tube whose path turns tightly through points closer than its miters need is built with
+/// the short segment merged, and says so, instead of failing the eval.
+#[test]
+fn tube_merges_segments_too_short_for_their_miters() {
+    let (s, obs) = eval_strict("drip = tube([(0, 0, 0), (0.05, 0, 0), (0.051, 0.0008, 0), (0.051, 0.05, 0), (0.051, 0.05, 0.05)], r=0.004)");
+    assert!(obs.warnings.iter().any(|w| w.contains("merged (5 -> 4 points)")), "{:?}", obs.warnings);
+    let inv = MeshInvariants::compute(s.get_part("drip").unwrap());
+    assert!(inv.watertight && inv.volume > 0.0);
+    // End points stay where they were drawn.
+    assert!(inv.bbox_min[0].abs() < 1e-3 && (inv.bbox_max[2] - 0.05).abs() < 1e-6, "{:?} {:?}", inv.bbox_min, inv.bbox_max);
+}

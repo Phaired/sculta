@@ -820,6 +820,30 @@ const PIPE_OP_NAMES: &[&str] = &[
     "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace",
 ];
 
+/// Merges the shortest segment of a tube path: an end point of an open path stays put (its
+/// neighbour is dropped), an inner pair becomes its midpoint.
+fn merge_shortest_segment(path: &mut Vec<sculta_core::math::Vec3>, closed: bool) {
+    let n = path.len();
+    let segs = if closed { n } else { n - 1 };
+    let k = (0..segs)
+        .min_by(|&a, &b| {
+            let la = (path[(a + 1) % n] - path[a]).len();
+            let lb = (path[(b + 1) % n] - path[b]).len();
+            la.total_cmp(&lb)
+        })
+        .unwrap_or(0);
+    let j = (k + 1) % n;
+    if !closed && k == 0 {
+        path.remove(1);
+    } else if !closed && j == n - 1 {
+        path.remove(k);
+    } else {
+        let mid = (path[k] + path[j]) * 0.5;
+        path[k] = mid;
+        path.remove(j);
+    }
+}
+
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
 fn unknown_name_hint(name: &str, known: &[&str]) -> String {
     let lower = name.to_lowercase();
@@ -3333,7 +3357,29 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
-                sculta_core::primitives::make_tube(&pts, r, segs, closed, op_id).map_err(|e| format!("{ctx}: {e}"))?
+                // A segment too short for the miters at its ends (a tight turn drawn with dense
+                // points) is merged into its neighbours, shortest first, with a warning, instead of
+                // failing the eval: the drip or cable keeps its shape within the tube's radius.
+                let mut path = pts.clone();
+                let mut merged = 0usize;
+                let mesh = loop {
+                    match sculta_core::primitives::make_tube(&path, r, segs, closed, op_id) {
+                        Ok(m) => break m,
+                        Err(e) if e.contains("too short for the miter joints") && path.len() > 3 && merged < pts.len() / 2 => {
+                            merge_shortest_segment(&mut path, closed);
+                            merged += 1;
+                        }
+                        Err(e) => return Err(format!("{ctx}: {e}")),
+                    }
+                };
+                if merged > 0 {
+                    self.scene.eval_warnings.push(format!(
+                        "{ctx}: {merged} segment(s) shorter than the miters need at r={r} merged ({} -> {} points); space the points out or shrink r to keep them",
+                        pts.len(),
+                        path.len()
+                    ));
+                }
+                mesh
             }
             "extrude2d" => {
                 let pts = kw
