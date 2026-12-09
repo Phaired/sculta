@@ -477,6 +477,34 @@ pub const BRICKS: &[Brick] = &[
         eval: grid,
     },
     Brick {
+        name: "stitches",
+        params: &[
+            r("pitch", 0.004, 1e-6, f32::INFINITY),
+            r("len", 0.7, 0.0, 0.95),
+            r("width", 0.0008, 1e-7, f32::INFINITY),
+            r("hole", 0.0004, 0.0, f32::INFINITY),
+            p("slant", 12.0),
+            r("jitter", 0.3, 0.0, 1.0),
+        ],
+        fields: &[
+            ("thread", 0, 1),
+            ("h", 1, 1),
+            ("hole", 2, 1),
+            ("d", 3, 1),
+            ("id", 4, 1),
+            ("t", 5, 1),
+        ],
+        vec2: true,
+        reserved: false,
+        // a function of the distance along the seam (no period to fit)
+        periodic: false,
+        seeded: true,
+        dist: &["d"],
+        prep: None,
+        fold: None,
+        eval: stitches,
+    },
+    Brick {
         name: "hex",
         params: &[
             r("gap", 0.0, 0.0, 0.9),
@@ -1041,6 +1069,68 @@ fn fold_per(i: i32, p: i32) -> i32 {
 /// One rectangle of nx x ny cells: index, local position, distance to the lines; outside, the
 /// distance to the rectangle (the frame keeps its full thickness), `.local` and `.center` far
 /// away so that a text() draws nothing there.
+/// `stitches(vec2(along, across))`: a row of stitches along x, centred on y = 0, one per
+/// `pitch` (same units as the coordinate). Each stitch is a capsule `len` × pitch long and
+/// `width` wide, turned by `slant` degrees (a saddle stitch leans), its length and angle
+/// varied by `jitter`; a needle hole of radius `hole` at each end. `len=0`: holes only (a
+/// perforation, rivet or lacing row). Fields: `thread` mask, `h` its rounded height (0..1),
+/// `hole` mask, `d` signed distance to the thread, `id` per stitch, `t` position along it.
+fn stitches(a: &At, k: &[f32], o: &mut [f32]) {
+    let (pitch, len, w, hr, slant, jit) = (k[0], k[1], k[2], k[3], k[4], k[5]);
+    let (x, y) = (a.x, a.y);
+    let c0 = (x / pitch).floor();
+    let (mut best_d, mut best_h, mut best_t, mut best_id) = (f32::INFINITY, 0.0f32, 0.0f32, 0.0);
+    let mut hole_d = f32::INFINITY;
+    // the stitch of this cell and its neighbours (a leaning stitch may reach over)
+    for dc in [-1.0f32, 0.0, 1.0] {
+        let c = c0 + dc;
+        let r = noise::u01(noise::h2(c as i32, 0x5717, a.seed)) * 2.0 - 1.0;
+        let ang = (slant * (1.0 + 0.5 * jit * r)).to_radians();
+        let half = 0.5 * len * pitch * (1.0 + 0.15 * jit * r);
+        let (u, v) = (x - (c + 0.5) * pitch, y);
+        let (cs, sn) = (ang.cos(), ang.sin());
+        let (u2, v2) = (u * cs + v * sn, -u * sn + v * cs);
+        if len > 0.0 {
+            // capsule: a segment of half length `half - w/2`, radius w/2
+            let du = (u2.abs() - (half - 0.5 * w).max(0.0)).max(0.0);
+            let dc_ = (du * du + v2 * v2).sqrt();
+            let d = dc_ - 0.5 * w;
+            if d < best_d {
+                best_d = d;
+                best_h = (1.0 - (dc_ / (0.5 * w)).powi(2)).max(0.0).sqrt();
+                best_t = (0.5 + u2 / (2.0 * half.max(1e-9))).clamp(0.0, 1.0);
+                best_id = noise::u01(noise::h2(c as i32, 0x1D, a.seed));
+            }
+            for e in [-half, half] {
+                hole_d = hole_d.min(((u2 - e).powi(2) + v2 * v2).sqrt());
+            }
+        } else {
+            hole_d = hole_d.min((u * u + v * v).sqrt());
+            if dc == 0.0 {
+                best_id = noise::u01(noise::h2(c as i32, 0x1D, a.seed));
+            }
+        }
+    }
+    // anti-aliased edges: a tenth of the thread width
+    let aa = (0.1 * w).max(1e-9);
+    let thread = if len > 0.0 {
+        1.0 - smooth(-aa, aa, best_d)
+    } else {
+        0.0
+    };
+    let hole = if hr > 0.0 {
+        1.0 - smooth(0.6 * hr, hr, hole_d)
+    } else {
+        0.0
+    };
+    o[..6].copy_from_slice(&[thread, best_h * thread, hole, best_d, best_id, best_t]);
+}
+
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 fn grid(a: &At, k: &[f32], o: &mut [f32]) {
     let (n, at, cell) = ([k[0], k[1]], [k[2], k[3]], [k[4], k[5]]);
     let (u, v) = ((a.x - at[0]) / cell[0], (a.y - at[1]) / cell[1]);
