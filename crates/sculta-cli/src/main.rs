@@ -616,6 +616,11 @@ fn main() {
             Err(e) => fail_io(format!("cannot read '{path}': {e}")),
         },
     };
+    if verdict {
+        if let Some(path) = in_file.as_deref().filter(|p| *p != "-") {
+            memo_check(&args, path, &src);
+        }
+    }
 
     let mut scene = Scene::new();
     scene.strict_manifold = strict;
@@ -676,7 +681,11 @@ fn main() {
             let mut tex_kb: Option<u64> = None;
             let fail_output = |msg: String| -> ! {
                 if as_json || verdict {
-                    write_stdout_line(&err_json(&msg, verdict));
+                    let line = err_json(&msg, verdict);
+                    if verdict {
+                        memo_record(&line, 1);
+                    }
+                    write_stdout_line(&line);
                 } else {
                     eprintln!("ERR: {msg}");
                 }
@@ -782,7 +791,11 @@ fn main() {
                     write_stdout_line(&rep.full_text());
                 }
             } else if verdict {
-                write_stdout_line(&verdict_json(&obs, &floating, textured, tex_kb));
+                let line = verdict_json(&obs, &floating, textured, tex_kb);
+                if line.starts_with("{\"ok\":false") || line.contains("\"ok\":false") {
+                    memo_record(&line, if strict && !obs.ok { 3 } else { 0 });
+                }
+                write_stdout_line(&line);
             } else if as_json {
                 if let Some(rep) = lint_report {
                     let mut val = serde_json::to_value(&obs)
@@ -818,7 +831,11 @@ fn main() {
         Err(e) => {
             let msg = e.to_string();
             if as_json || verdict {
-                write_stdout_line(&err_json(&msg, verdict));
+                let line = err_json(&msg, verdict);
+                if verdict {
+                    memo_record(&line, if strict && e.is_invariant_violation() { 3 } else { 1 });
+                }
+                write_stdout_line(&line);
             } else {
                 eprintln!("ERR: {msg}");
             }
@@ -827,6 +844,64 @@ fn main() {
             }
             process::exit(1);
         }
+    }
+}
+
+/// `--verdict` on a script file remembers its last failure, keyed by the binary, the arguments,
+/// the script and the input files beside it (`.sculta`, `.ftex`, `.obj`, `.stl`): the same run
+/// again answers at once with that failure and `"same_as_last": true` instead of evaluating it.
+struct VerdictMemo {
+    path: PathBuf,
+    key: u64,
+}
+
+static VERDICT_MEMO: std::sync::OnceLock<VerdictMemo> = std::sync::OnceLock::new();
+
+fn memo_key(args: &[String], script: &Path, src: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (VERSION, args, src).hash(&mut h);
+    let dir = script.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut inputs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    inputs.retain(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e, "sculta" | "ftex" | "obj" | "stl")));
+    inputs.sort();
+    for p in inputs {
+        (p.file_name(), std::fs::read(&p).unwrap_or_default()).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Replays the remembered failure when nothing changed since it (and exits), else forgets it.
+fn memo_check(args: &[String], script: &str, src: &str) {
+    use std::hash::{Hash, Hasher};
+    let path = Path::new(script);
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    full.hash(&mut h);
+    let memo = std::env::temp_dir().join(format!("sculta_verdict_{:016x}.txt", h.finish()));
+    let key = memo_key(args, path, src);
+    if let Ok(text) = std::fs::read_to_string(&memo) {
+        let mut lines = text.splitn(3, '\n');
+        let (k, code, line) = (lines.next(), lines.next(), lines.next());
+        if k == Some(key.to_string().as_str()) {
+            if let (Some(code), Some(Ok(mut v))) = (code.and_then(|c| c.parse::<i32>().ok()), line.map(serde_json::from_str::<serde_json::Value>)) {
+                v["same_as_last"] = true.into();
+                v["note"] = "same script and input files as the last failed run: change something before running it again".into();
+                write_stdout_line(&v.to_string());
+                process::exit(code);
+            }
+        }
+        let _ = std::fs::remove_file(&memo);
+    }
+    let _ = VERDICT_MEMO.set(VerdictMemo { path: memo, key });
+}
+
+/// Remembers a `--verdict` failure line and the exit code it ends with.
+fn memo_record(line: &str, code: i32) {
+    if let Some(m) = VERDICT_MEMO.get() {
+        let _ = std::fs::write(&m.path, format!("{}\n{code}\n{line}", m.key));
     }
 }
 
