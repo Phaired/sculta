@@ -111,7 +111,7 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
     let spacing = (o.w / nx.max(1) as f64).min(o.d / ny.max(1) as f64);
     let r = (o.tuft_r.clamp(0.05, 1.0) * spacing).max(1e-9);
     // half width of a fold
-    let fw = (0.1 * spacing).max(1e-9);
+    let fw = (0.13 * spacing).max(1e-9);
     for v in &mut m.verts {
         // vertical position of the vertex as a fraction of the half height (-1 bottom, 1 top)
         let zf = (v.z / hh).clamp(-1.0, 1.0);
@@ -130,7 +130,8 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
             let t = (((v.x - ax) * dx + (v.y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
             let d2 = ((v.x - ax - t * dx).powi(2) + (v.y - ay - t * dy).powi(2)) / (fw * fw);
             let along = 0.55 + 0.45 * (2.0 * t - 1.0).powi(2);
-            dent = dent.max(along * (-d2).exp());
+            // soft union: no slope break where a fold meets a dimple or another fold
+            dent = 1.0 - (1.0 - dent) * (1.0 - along * (-d2).exp());
         }
         if dent > 0.0 {
             // the dimple pulls the face in toward the middle; the rim (zf ~ 0) barely moves
