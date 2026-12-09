@@ -263,6 +263,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         // Served in full by `tex` builds (sculta-mcp, `sculta spec`), which hold the .ftex reference.
         "tex-more" => Ok("Sculta-Pipe // .ftex details (shapes, text, placement on parts): needs a build with feature `tex`."),
         "tex-mesh" => Ok("Sculta-Pipe // .ftex on the mesh (mesh inputs, low poly, look headers, layers, export settings): needs a build with feature `tex`."),
+        "tex-nature" => Ok("Sculta-Pipe // .ftex recipes for natural materials (leather, rock, bark, marble, sand, grass): needs a build with feature `tex`."),
         "start" | "example" => Ok(
             "Sculta-Pipe // Worked example (table + bowl with handle), runs as is:\n\
              oak.ftex:  size 512 tile ; param tint = #a8784a ; w = wood(pos*4, rings=24, pores=80) ; base = mix(tint, tint*0.6, 0.7*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.3*w.pore) ; rough = 0.55   (one statement per line)\n\
@@ -289,7 +290,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Meshes from lists: `union([m1, m2])` / `add([...])` / `group([...])` (no base part), `m | add([...])`, `m | cut([...])`.\n\
              - Example: `ROUGE = [1, 3, 5]` then `rouge = union([box(1,1,1) | move(2 * i, 0, 0) for i in range(37) if i in ROUGE])`.",
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: start, deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, lang)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: start, deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, tex-nature, lang)")),
     }
 }
 
