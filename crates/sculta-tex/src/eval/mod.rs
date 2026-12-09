@@ -309,6 +309,9 @@ pub struct Compiled {
     pub uses_mesh: bool,
     /// The source reads the mesh input `ao` (baked by ray casting: only then).
     pub uses_ao: bool,
+    /// The source reads a mesh input that differs between copies of a part (`wpos`, `n`,
+    /// `iid`, `fid`, `fpos`, `ao`): without one, identical copies share their atlas charts.
+    pub uses_world: bool,
     pub uses_aspect: bool,
     /// The source takes the `color` of the script's `mat()`: it reads the built-in input
     /// `color` or declares `param color`.
@@ -500,6 +503,8 @@ struct Cx {
     mesh: bool,
     /// The mesh input `ao` is read.
     ao: bool,
+    /// A mesh input that differs between copies of a part (see [`Compiled::uses_world`]).
+    world: bool,
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -958,6 +963,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         used: [false; 3],
         mesh: false,
         ao: false,
+        world: false,
     };
     for d in &p.defs {
         if reserved(&d.name) {
@@ -1173,6 +1179,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         uses_face: cx.used[0],
         uses_mesh: cx.mesh,
         uses_ao: cx.ao,
+        uses_world: cx.world,
         uses_aspect: cx.used[1],
         uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
         has_text: cx.has_text,

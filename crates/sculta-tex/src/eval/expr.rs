@@ -123,6 +123,8 @@ impl Cx {
                         }
                         self.mesh = true;
                         self.ao |= n == "ao";
+                        self.world |=
+                            !matches!(n.as_str(), "opos" | "onrm" | "edge" | "curv" | "bend");
                         let ty = if w == 3 { Ty::V3 } else { Ty::F };
                         Ok((N::Mesh(off, w), ty, LZ))
                     }
