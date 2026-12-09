@@ -2,8 +2,8 @@
 
 ## Mesh inputs
 Reading one paints the part's own surface (one atlas), not a tile:
-- `wpos` world position at bake (Z up, m: a moved part shows another patch), `n` normal (vec3); `fid`, `iid`: random 0..1 per facet / instance; `fpos` facet centre.
-- `edge`: m to the facet's nearest sharp edge (> 10°); `curv`: its bend (1 = 90° convex, -1 concave). `bend`: smoothed curvature, 1/m (+ convex, any tessellation): worn rounded edges `smoothstep(20, 60, bend)`.
+- `wpos` world position at bake (Z up, m), `n` normal (vec3); `fid`, `iid`: random 0..1 per facet / instance; `fpos` facet centre.
+- `edge`: m to the facet's nearest sharp edge (> 10°); `curv`: its bend (1 = 90° convex, -1 concave). `bend`: curvature 1/m (+ convex): worn rounded edges `smoothstep(20, 60, bend)`. `ao`: 1 open, 0 hidden (per vertex): dirt.
 Not with `tile`, `blur`, `grad`, `dist`, `shadow`. `uv` still runs over each region in metres / `tile`.
 
 Low poly: `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges: `mix(paint, steel, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`.

@@ -7,6 +7,7 @@
 //! - [`check`] / [`write_textures`]: authoring helpers (`sculta tex`).
 //!
 //! Ported from the standalone forma-tex crate.
+pub mod ao;
 pub mod bake;
 pub mod brick;
 #[expect(

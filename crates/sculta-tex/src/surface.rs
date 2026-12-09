@@ -41,8 +41,10 @@ struct Tri {
     fid: f32,
     iid: f32,
     facet: u32,
-    /// Curvature of the sharpest bend over the triangle (1/m, convex > 0).
-    bend: f32,
+    /// Curvature of the sharpest bend at the corners (1/m, convex > 0).
+    bend: [f32; 3],
+    /// Ambient occlusion at the corners (1 open), 1 when not baked.
+    ao: [f32; 3],
 }
 
 /// Sharp edge of a facet: segment and bend (1 = 90 degrees convex, -1 concave).
@@ -102,6 +104,28 @@ fn face_normal(t: &SurfTri) -> [f32; 3] {
 /// principal curvature of its shading normals (the shape operator solved on its two edges).
 /// A cylinder of radius r reads 1/r on its side whatever its segments, a flat cap 0, a fillet
 /// 1/its radius; flat-shaded facets read 0 (their sharp edges are `edge` / `curv`).
+/// [`tri_bend`] at each triangle corner: of the triangles that share the corner (same position
+/// and instance), the value of smallest magnitude, so a fillet fades to the flat beside it
+/// within its own triangles and never spills over the flat ones.
+fn corner_bend(tris: &[SurfTri]) -> Vec<[f32; 3]> {
+    let tb = tri_bend(tris);
+    let q = |v: f32| (v as f64 * 1e5).round() as i64;
+    let key = |t: &SurfTri, p: [f32; 3]| (t.inst, [q(p[0]), q(p[1]), q(p[2])]);
+    let mut at: HashMap<(u32, [i64; 3]), f32> = HashMap::new();
+    for (t, &b) in tris.iter().zip(&tb) {
+        for p in t.p {
+            at.entry(key(t, p))
+                .and_modify(|v| {
+                    if b.abs() < v.abs() {
+                        *v = b
+                    }
+                })
+                .or_insert(b);
+        }
+    }
+    tris.iter().map(|t| t.p.map(|p| at[&key(t, p)])).collect()
+}
+
 fn tri_bend(tris: &[SurfTri]) -> Vec<f32> {
     tris.iter()
         .map(|t| {
@@ -465,11 +489,39 @@ impl Surface {
     /// Lays the charts of `tris` out in a `res` square atlas at the largest uniform density
     /// that fits, and rasterises them. `tile`: metres per unit of the user `uv`.
     pub fn build(tris: &[SurfTri], res: u32, tile: f32, seed: u32) -> Result<Surface, String> {
+        Surface::build_ao(tris, res, tile, seed, false)
+    }
+
+    /// [`Surface::build`], baking the `ao` input too when `ao` (ray cast: only when read).
+    pub fn build_ao(
+        tris: &[SurfTri],
+        res: u32,
+        tile: f32,
+        seed: u32,
+        ao: bool,
+    ) -> Result<Surface, String> {
         if tris.is_empty() {
             return Err("no triangle to texture".into());
         }
         let (facet, segs) = facets(tris);
-        let bends = tri_bend(tris);
+        let bends = corner_bend(tris);
+        let aos = if ao {
+            // reach: a tenth of a metre, less on small objects (a quarter of their size)
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for t in tris {
+                for p in t.p {
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+            }
+            let diag = dot(sub(hi, lo), sub(hi, lo)).sqrt();
+            let geo: Vec<_> = tris.iter().map(|t| (t.p, t.n)).collect();
+            crate::ao::corner_ao(&geo, (0.25 * diag).min(0.1), 48)
+        } else {
+            vec![[1.0; 3]; tris.len()]
+        };
         // few flat-shaded facets (low poly): a rectangle per facet, so that a facet's colour
         // never bleeds into its neighbour's texels; smooth patches keep their UV chart whole
         let (group, ng) = shading_groups(tris);
@@ -607,6 +659,7 @@ impl Surface {
                 iid: u01(hash_u32(t.inst ^ iseed)),
                 facet: facet[ti],
                 bend: bends[ti],
+                ao: aos[ti],
             });
             if det.abs() < 1e-12 {
                 continue;
@@ -749,12 +802,25 @@ impl Surface {
             }
         }
         let c = self.centre[t.facet as usize];
-        let round = t.bend;
+        let round = w[0] * t.bend[0] + w[1] * t.bend[1] + w[2] * t.bend[2];
         Some((
             uv,
             [
-                p[0], p[1], p[2], n[0], n[1], n[2], t.fid, t.iid, edge, bend, c[0], c[1], c[2],
+                p[0],
+                p[1],
+                p[2],
+                n[0],
+                n[1],
+                n[2],
+                t.fid,
+                t.iid,
+                edge,
+                bend,
+                c[0],
+                c[1],
+                c[2],
                 round,
+                w[0] * t.ao[0] + w[1] * t.ao[1] + w[2] * t.ao[2],
             ],
         ))
     }

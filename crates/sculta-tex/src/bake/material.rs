@@ -263,7 +263,7 @@ pub(super) fn bake_material(
         }
         // the header size is the atlas side (no automatic increase: the charts share it)
         let res = pot_size(size, max_size);
-        let surf = Surface::build(&tris, res, tile_m, seed)?;
+        let surf = Surface::build_ao(&tris, res, tile_m, seed, c0.uses_ao)?;
         if surf.overlap > 0 {
             warn.push(format!(
                 "'{name}': {} texels are claimed by two UV charts (overlapping UVs)",
