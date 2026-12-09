@@ -992,9 +992,14 @@ impl Scene {
             || inv.non_manifold_verts > 0
             || inv.nan_verts > 0
         {
-            let diag = crate::boolean::diagnose_bad_edges(mesh)
+            let mut diag = crate::boolean::diagnose_bad_edges(mesh)
                 .map(|d| format!("; {d}"))
                 .unwrap_or_default();
+            if inv.non_manifold_verts > 0 {
+                if let Some(d) = crate::boolean::diagnose_pinch_verts(mesh) {
+                    diag.push_str(&format!("; {d}"));
+                }
+            }
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(
@@ -2116,7 +2121,9 @@ impl Scene {
         };
         let mut candidate_pairs: Vec<(usize, usize)> = Vec::new();
         let mut incomplete = false;
-        let mut remaining = 4096usize;
+        // DISJOINT reporting looks at every pair, most of them far apart and cheap to classify.
+        let budget = if opts.report_disjoint { 32768usize } else { 4096 };
+        let mut remaining = budget;
         'pairs: for (i, a) in entries.iter().enumerate() {
             for (offset, b) in entries[i + 1..].iter().enumerate() {
                 if b.bounds.min.x > a.bounds.max.x + margin {
@@ -2210,7 +2217,7 @@ impl Scene {
                 severity: LintSeverity::Warn,
                 code: "CONTACT_CHECK_INCOMPLETE".into(),
                 part: "scene".into(),
-                message: "contact check stopped at its fixed budget of 4096 part pairs; the pairs after it were not checked (lint fewer parts: del() helpers; parts consumed by a boolean are already left out)".into(),
+                message: format!("contact check stopped at its fixed budget of {budget} part pairs; the pairs after it were not checked (lint fewer parts: del() helpers; parts consumed by a boolean are already left out)"),
             });
         }
 

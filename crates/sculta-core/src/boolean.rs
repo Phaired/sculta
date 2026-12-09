@@ -4091,3 +4091,99 @@ mod tests {
         assert!(err2.contains("self-intersecting surface") && err2.contains("near ("), "{err2}");
     }
 }
+
+/// Where a solid is pinched to a single vertex (NMV): two pieces that touch at one point, which a
+/// union cannot weld. Names the first point and the boxes of the pieces meeting there, so the
+/// operands can be told apart.
+pub fn diagnose_pinch_verts(mesh: &PolyMesh) -> Option<String> {
+    use std::collections::HashMap;
+    let nf = mesh.faces.len();
+    let nv = mesh.verts.len();
+    if nf == 0 || nv == 0 {
+        return None;
+    }
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); nv];
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let n = f.verts.len();
+        for i in 0..n {
+            let (a, b) = (f.verts[i], f.verts[(i + 1) % n]);
+            if a >= nv || b >= nv || a == b {
+                continue;
+            }
+            edge_faces.entry((a.min(b), a.max(b))).or_default().push(fi);
+            if vert_faces[a].last() != Some(&fi) {
+                vert_faces[a].push(fi);
+            }
+        }
+    }
+    let mut comp: Vec<usize> = (0..nf).collect();
+    for fs in edge_faces.values() {
+        for w in fs.windows(2) {
+            let (a, b) = (find(&mut comp, w[0]), find(&mut comp, w[1]));
+            comp[a] = b;
+        }
+    }
+    let mut pinched = Vec::new();
+    for (v, fs) in vert_faces.iter().enumerate() {
+        if fs.len() < 2 {
+            continue;
+        }
+        let mut local: Vec<usize> = (0..fs.len()).collect();
+        for (i, &fa) in fs.iter().enumerate() {
+            for (j, &fb) in fs.iter().enumerate().skip(i + 1) {
+                let shared = mesh.faces[fa].verts.iter().any(|&w| w != v && mesh.faces[fb].verts.contains(&w)
+                    && edge_faces.get(&(v.min(w), v.max(w))).is_some_and(|e| e.contains(&fa) && e.contains(&fb)));
+                if shared {
+                    let (a, b) = (find(&mut local, i), find(&mut local, j));
+                    local[a] = b;
+                }
+            }
+        }
+        let mut roots: Vec<usize> = (0..fs.len()).map(|i| find(&mut local, i)).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        if roots.len() > 1 {
+            pinched.push((v, roots.iter().map(|&r| find(&mut comp, fs[r])).collect::<Vec<_>>()));
+        }
+    }
+    let (v, comps) = pinched.first()?;
+    let p = mesh.verts[*v];
+    let mut boxes: Vec<String> = Vec::new();
+    let mut seen = Vec::new();
+    for &c in comps {
+        if seen.contains(&c) {
+            continue;
+        }
+        seen.push(c);
+        let mut bb = Aabb::empty();
+        for (fi, f) in mesh.faces.iter().enumerate() {
+            if find(&mut comp, fi) == c {
+                f.verts.iter().for_each(|&w| bb.include(mesh.verts[w]));
+            }
+        }
+        boxes.push(format!(
+            "({:.3}, {:.3}, {:.3})..({:.3}, {:.3}, {:.3})",
+            bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z
+        ));
+    }
+    let who = if boxes.len() > 1 {
+        format!("pieces {} meet only there", boxes.join(" and "))
+    } else {
+        format!("one piece {} folds through that point", boxes[0])
+    };
+    Some(format!(
+        "{} point(s) where the solid pinches to a single vertex, first at ({:.4}, {:.4}, {:.4}): {who}; overlap them by a little or move them apart",
+        pinched.len(),
+        p.x,
+        p.y,
+        p.z
+    ))
+}

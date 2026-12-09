@@ -109,7 +109,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "lang"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "rig", "tex", "tex-more", "tex-mesh", "lang"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -1089,7 +1089,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "lang"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "rig", "tex", "tex-more", "tex-mesh", "lang"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 
@@ -1365,7 +1365,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["deform", "curves", "uv", "remesh", "scene", "tex", "lang"];
+        let topics = ["deform", "curves", "uv", "remesh", "scene", "rig", "tex", "lang"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {

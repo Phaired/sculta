@@ -361,10 +361,10 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
         .collect()
 }
 const MAX_COMP_ITERS: usize = 512;
-const MAX_TOTAL_COMP_STEPS: usize = 8192;
+const MAX_TOTAL_COMP_STEPS: usize = 65536;
 const MAX_COMP_CLAUSES: usize = 16;
 const MAX_MACRO_DEPTH: usize = 16;
-const MAX_MACRO_CALLS: usize = 2048;
+const MAX_MACRO_CALLS: usize = 16384;
 
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
@@ -403,7 +403,7 @@ fn orient_along_axis(m: &mut PolyMesh, axis: Option<&Val>, ctx: &str) -> Result<
                 Val::List(_) => "a list".into(),
                 _ => "a mesh".into(),
             };
-            return Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (quote the axis if a variable or part has that name)"));
+            return Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (write the letter: axis=y)"));
         }
     }
     Ok(())
@@ -430,7 +430,7 @@ fn axis_letter(v: Option<&Val>, ctx: &str) -> Result<char, String> {
         Some(Val::List(_)) => "a list".to_string(),
         Some(Val::Mesh(_)) => "a mesh".to_string(),
     };
-    Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (quote the axis if a variable or part has that name)"))
+    Err(format!("{ctx}: invalid axis: got {got}, not x, y or z (write the letter: axis=y)"))
 }
 
 /// A result of `-0.0` becomes `0.0`, so it never prints or exports as `-0`.
@@ -2487,7 +2487,24 @@ impl<'a> Parser<'a> {
         Ok((pos, kw))
     }
 
+    /// A bare `x`, `y` or `z` that is the whole argument (next token `,` or `)`): the axis letter.
+    fn bare_axis_letter(&mut self) -> Option<Val> {
+        let Tok::Ident(id) = self.peek().clone() else { return None };
+        if !matches!(id.as_str(), "x" | "y" | "z") || !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Comma | Tok::RParen)) {
+            return None;
+        }
+        self.bump();
+        Some(Val::Str(id))
+    }
+
     fn parse_call_args_named(&mut self) -> Result<ParsedCallArgs, String> {
+        // `axis=y` (and mirror(y), align(y, ...)) mean the letter even when a variable or part is
+        // named y: a loop over (x, y) used to turn the axis into a number.
+        let callee = match self.pos.checked_sub(1).and_then(|i| self.toks.get(i)) {
+            Some((Tok::Ident(n), _)) => n.clone(),
+            _ => String::new(),
+        };
+        let axis_first = matches!(callee.as_str(), "mirror" | "align");
         self.expect(&Tok::LParen)?;
         let mut pos_args = Vec::new();
         let mut kw_args = HashMap::new();
@@ -2505,7 +2522,11 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.bump();
                     let arg_start = self.pos;
-                    let v = self.parse_pipe()?;
+                    let letter = if k == "axis" { self.bare_axis_letter() } else { None };
+                    let v = match letter {
+                        Some(v) => v,
+                        None => self.parse_pipe()?,
+                    };
                     if self.pos == arg_start + 1 {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                             names.kw.insert(k.clone(), id.clone());
@@ -2520,7 +2541,11 @@ impl<'a> Parser<'a> {
                     kw_args.insert(k, v);
                 } else {
                     let arg_start = self.pos;
-                    let v = self.parse_pipe()?;
+                    let letter = if axis_first && pos_args.is_empty() { self.bare_axis_letter() } else { None };
+                    let v = match letter {
+                        Some(v) => v,
+                        None => self.parse_pipe()?,
+                    };
                     let arg_name = if self.pos == arg_start + 1 {
                         if let Tok::Ident(ref id) = self.toks[arg_start].0 {
                             Some(id.clone())
@@ -3642,6 +3667,17 @@ impl<'a> Parser<'a> {
             let rv = rot.as_vec3(&ctx)?;
             mesh.rotate_deg(rv.x, rv.y, rv.z);
         }
+        // z0 sets the base in the primitive's own frame, before at= moves it: each copy's base is
+        // at at.z + z0 (z0 used to run last and override at.z, silently for one point).
+        if name != "extrude2d" {
+            if let Some(z0v) = kw.get("z0") {
+                let z0 = z0v.as_num(&ctx)?;
+                let bb = mesh.aabb();
+                if bb.is_valid() {
+                    mesh.translate(Vec3::new(0.0, 0.0, z0 - bb.min.z));
+                }
+            }
+        }
         if name != "arc_tube" {
             if let Some(at) = kw.get("at").or_else(|| kw.get("center")) {
                 let pts = at.as_vec3_list(&ctx)?;
@@ -3686,15 +3722,6 @@ impl<'a> Parser<'a> {
                         inst_bbs.push(ibb);
                     }
                     mesh = combined;
-                }
-            }
-        }
-        if name != "extrude2d" {
-            if let Some(z0v) = kw.get("z0") {
-                let z0 = z0v.as_num(&ctx)?;
-                let bb = mesh.aabb();
-                if bb.is_valid() {
-                    mesh.translate(Vec3::new(0.0, 0.0, z0 - bb.min.z));
                 }
             }
         }
@@ -3818,6 +3845,7 @@ impl<'a> Parser<'a> {
                 }
                 // Added copies number after the target's own copies so ids never collide; the
                 // meshes of a list share one copy and take consecutive id ranges within it.
+                let tool_bb = others.first().map(|o| o.aabb());
                 let offset = if tag { mesh.max_inst() } else { 0 };
                 let slots: Vec<u32> = others.iter().map(|o| o.max_inst().max(1)).collect();
                 let stride: u32 = slots.iter().sum();
@@ -3864,6 +3892,22 @@ impl<'a> Parser<'a> {
                 if !tag {
                     // Walls a cut/intersect leaves behind belong to the target copy they bound.
                     out.inherit_inst(&mesh);
+                }
+                // A cut whose tools all miss the part removes nothing: say where they went.
+                if kind == BoolOp::Difference {
+                    let (v0, v1) = (mesh.signed_volume(), out.signed_volume());
+                    if v0.abs() > 1e-15 && (v0 - v1).abs() <= 1e-9 * v0.abs() {
+                        let pb = mesh.aabb();
+                        let first = placements.first().copied().unwrap_or(Vec3::ZERO);
+                        let tb = tool_bb.unwrap_or(pb);
+                        self.scene.eval_warnings.push(format!(
+                            "{ctx}: removed nothing: the tool does not reach the part (first tool z {:.4}..{:.4} after at=, part z {:.4}..{:.4}); at= moves the tool's own origin, so a z0= on the tool adds to at.z",
+                            tb.min.z + first.z,
+                            tb.max.z + first.z,
+                            pb.min.z,
+                            pb.max.z
+                        ));
+                    }
                 }
                 Ok(out)
             }

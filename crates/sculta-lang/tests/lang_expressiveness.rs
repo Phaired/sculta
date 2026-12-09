@@ -802,3 +802,40 @@ fn tube_merges_segments_too_short_for_their_miters() {
     // End points stay where they were drawn.
     assert!(inv.bbox_min[0].abs() < 1e-3 && (inv.bbox_max[2] - 0.05).abs() < 1e-6, "{:?} {:?}", inv.bbox_min, inv.bbox_max);
 }
+
+/// z0= sets the base in the primitive's own frame before at= moves it, for one point and a list.
+#[test]
+fn prim_z0_adds_to_at_z() {
+    let (s, _) = eval_strict("a = box(1,1,0.1, z0=0, at=(0,0,2))\nb = box(1,1,0.1, z0=0, at=[(5,0,2),(5,0,3)])");
+    let a = MeshInvariants::compute(s.get_part("a").unwrap());
+    let b = MeshInvariants::compute(s.get_part("b").unwrap());
+    assert!((a.bbox_min[2] - 2.0).abs() < 1e-9, "{:?}", a.bbox_min);
+    assert!((b.bbox_min[2] - 2.0).abs() < 1e-9 && (b.bbox_max[2] - 3.1).abs() < 1e-9, "{:?} {:?}", b.bbox_min, b.bbox_max);
+}
+
+/// A cut whose tool misses the part says so instead of returning it unchanged in silence.
+#[test]
+fn cut_that_removes_nothing_warns() {
+    let (_, obs) = eval_strict("a = box(1,1,0.1, z0=0) | cut(box(0.1,0.1,0.05, z0=0.02), at=(0,0,0.2))");
+    assert!(obs.warnings.iter().any(|w| w.contains("removed nothing")), "{:?}", obs.warnings);
+}
+
+/// A bare x/y/z given as an axis is the letter even when a variable has that name.
+#[test]
+fn bare_axis_letter_wins_over_a_variable() {
+    let (s, _) = eval_strict("y = 2\nx = 0.5\na = box(1,1,1) | move(x,0,0) | mirror(y)\nd = cyl(0.1, 1, axis=y)");
+    let d = MeshInvariants::compute(s.get_part("d").unwrap());
+    assert!((d.bbox_max[1] - 0.5).abs() < 1e-9, "{:?}", d.bbox_max);
+}
+
+/// Two pieces of a union that touch at one corner: the error names the point and both boxes.
+#[test]
+fn pinched_union_names_the_point_and_pieces() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let text = match eval_script(&mut s, Dialect::Pipe, "t = union([box(1,1,1), box(1,1,1, at=(1,1,1))])") {
+        Ok(obs) => obs.text,
+        Err(e) => e.to_string(),
+    };
+    assert!(text.contains("pinches to a single vertex, first at (0.5000, 0.5000, 0.5000)") && text.contains("meet only there"), "{text}");
+}
