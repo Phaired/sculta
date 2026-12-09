@@ -3252,7 +3252,10 @@ fn apply_disjoint_group(
         merged.append_mesh(t);
     }
     if let Ok(cand) = boolean_op(a, &merged, op, b_name, op_id) {
-        if count_bad_or_unoriented_edges(&cand) == 0 && !cand.faces.is_empty() {
+        // a vertex where the solid pinches is no better than a bad edge: the tools one at a time
+        // join cleanly where the merged batch pinched (two brackets on a rod with its finials)
+        let pinch_free = |m: &PolyMesh| crate::invariants::MeshInvariants::compute(m).non_manifold_verts == 0;
+        if count_bad_or_unoriented_edges(&cand) == 0 && !cand.faces.is_empty() && (pinch_free(&cand) || !pinch_free(a)) {
             return Ok(cand);
         }
     }

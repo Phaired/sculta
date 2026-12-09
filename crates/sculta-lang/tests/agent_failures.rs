@@ -76,3 +76,12 @@ fn a_cut_through_a_displaced_part_says_to_cut_first() {
     let obs = eval("a = cyl(0.125, 0.06, segs=64) | cut(box(0.2,0.2,0.1, at=(0.1,0.1,0))) | displace(0.001)").expect("cut, then displace");
     assert!(obs.ok, "{}", obs.text);
 }
+
+#[test]
+fn two_brackets_added_at_once_to_a_rod_with_finials_join_cleanly() {
+    // a curtain rod: finials at both ends, then two brackets in one `add(..., at=[...])`. The
+    // merged batch pinched a vertex where a bracket meets the rod; one at a time they join.
+    let obs = eval("r = cyl(0.011, 2.3, axis=y) | add(sphere(0.022), at=[(0, -1.15, 0), (0, 1.15, 0)]) | add(cyl(0.007, 0.13, axis=x), at=[(-0.06, -1.0, 0), (-0.06, 1.0, 0)])")
+        .expect("rod builds");
+    assert!(obs.ok, "{}", obs.text);
+}
