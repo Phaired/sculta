@@ -203,6 +203,42 @@ pub const BRICKS: &[Brick] = &[
         },
     },
     Brick {
+        name: "creases",
+        params: &[
+            i("levels", 3.0, 1.0, 6.0),
+            r("width", 0.06, 0.001, 0.5),
+            r("fade", 0.55, 0.0, 1.0),
+            r("wiggle", 0.25, 0.0, 1.0),
+            r("breaks", 0.2, 0.0, 1.0),
+            r("round", 0.0, 0.0, 1.0),
+        ],
+        fields: &[("h", 0, 1), ("line", 1, 1), ("edge", 2, 1), ("id", 3, 1)],
+        vec2: false,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &["edge"],
+        prep: None,
+        fold: None,
+        eval: |a, k, o| {
+            let v = noise::creases(
+                a.x,
+                a.y,
+                a.c.per,
+                a.seed,
+                noise::CreaseP {
+                    levels: k[0] as u32,
+                    width: k[1],
+                    fade: k[2],
+                    wiggle: k[3],
+                    breaks: k[4],
+                    round: k[5],
+                },
+            );
+            o[..4].copy_from_slice(&[v.h, v.line, v.edge, v.id]);
+        },
+    },
+    Brick {
         name: "bricks",
         params: BOND,
         fields: BOND_FIELDS,

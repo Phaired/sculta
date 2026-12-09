@@ -2348,3 +2348,28 @@ fn a_bake_is_byte_for_byte_repeatable() {
     assert!(a.len() > 100_000, "{} bytes: the maps are missing", a.len());
     assert!(a == b, "two bakes of one scene differ");
 }
+
+/// `depth`: the relief is real (metres), so the same `depth` on a tile twice as long gives
+/// half the `bump`, and it matches the `bump` it stands for.
+#[test]
+fn depth_sets_the_relief_from_the_tile_length() {
+    fn normal(src: &str, tile: f32) -> Vec<u8> {
+        let (g, _) = bake(&textured(
+            make_box(1.0, 1.0, 0.1, 1),
+            TexRef {
+                tile,
+                ..tex(src)
+            },
+        ));
+        let t = g.json["materials"][0]["normalTexture"]["index"].as_u64().unwrap() as usize;
+        let i = &g.json["images"][g.json["textures"][t]["source"].as_u64().unwrap() as usize];
+        g.blob(i["bufferView"].as_u64().unwrap() as usize).unwrap().to_vec()
+    }
+    let src = |h: &str| format!("size 64 tile\n{h}\nbase = rgb(0.5)\nheight = fbm(pos*4)");
+    // 0.3 mm over 0.5 m: bump = 0.0003 / (0.03 * 0.5) = 0.02
+    let d = normal(&src("depth 0.3 mm"), 0.5);
+    assert_eq!(d, normal(&src("bump 0.02"), 0.5));
+    assert_eq!(normal(&src("depth 0.03 cm"), 1.0), normal(&src("bump 0.01"), 1.0));
+    assert_ne!(d, normal(&src("bump 1"), 0.5));
+    assert!(crate::build(&src("depth 0.3 in"), 1).is_err());
+}

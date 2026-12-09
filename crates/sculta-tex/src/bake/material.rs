@@ -43,10 +43,16 @@ pub(super) fn bake_material(
         .map(|(k, l)| (k.clone(), l.iter().map(tex_value).collect()))
         .collect();
     let seed = tex.seed;
+    let tile_m = if tex.tile > 0.0 { tex.tile } else { 0.5 };
+    let tile_len = tile_m;
     let build_set = |s: u32, set: &[(String, Value)]| {
         let mut c = crate::build_with(&src, s, set).map_err(|e| e.to_string())?;
         if opts.draft {
             c.aa = 1;
+        }
+        // `depth`: real relief whatever the tile (bump 1 = 3 % of the tile)
+        if c.depth > 0.0 {
+            c.bump = c.depth / (0.03 * tile_len);
         }
         Ok::<_, String>(c)
     };
@@ -69,7 +75,6 @@ pub(super) fn bake_material(
             String::new()
         }
     };
-    let tile_m = if tex.tile > 0.0 { tex.tile } else { 0.5 };
 
     // --- geometry and instances (labels are global to the material)
     let mut geo: Vec<Geo> = vec![];
