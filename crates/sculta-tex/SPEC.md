@@ -2,12 +2,11 @@
 One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Each seed = a variant.
 
 ## Syntax
-- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile` = seamless, `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (relief).
+- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (height 1 = 3% of tile deep).
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., wear=v)` / `--set`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1). Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
-- Colours `#rrggbb`, `#rgb`, names.
-- Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h), `color` = `mat(color=)`.
+- Colours `#rrggbb`, `#rgb`, names. Inputs: `uv` (0..1, y down), `pos` = uv*scale; `face` (0 side, 1 top, 2 bottom), `aspect` (face w/h), `color` = `mat(color=)`.
 - Named args are constants (number, param, `rand`, `pick`), except `text`'s `at p rot fit`.
 
 ## Outputs
