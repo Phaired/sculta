@@ -1536,6 +1536,101 @@ pub fn make_sweep(
 
 /// Watertight 3D extruded block-stroke typography centered in XY, resting on z in [0, depth].
 /// Supports A-Z, 0-9, '-', '.', '_', ':' and spaces for embossed/debossed CAD labels.
+/// Smooth outlines of a 5x7 glyph in cell units (pixel (col, row) covers [col, col+1] x
+/// [6-row, 7-row]): each filled pixel adds a gaussian blob, the outline is the 0.5 level found by
+/// marching squares (4 samples per cell). Returns (outer loop, holes) per connected piece.
+fn glyph_outlines(rows: [u8; 7]) -> Vec<(Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>)> {
+    use std::collections::HashMap;
+    const S: usize = 4;
+    let h = 1.0 / S as f64;
+    let (nx, ny) = (7 * S, 9 * S); // samples cover [-1, 6] x [-1, 8]
+    let centres: Vec<(f64, f64)> = (0..7)
+        .flat_map(|ry| (0..5).filter(move |c| (rows[ry] >> (4 - c)) & 1 == 1).map(move |c| (c as f64 + 0.5, (6 - ry) as f64 + 0.5)))
+        .collect();
+    let at = |i: usize, j: usize| (-1.0 + i as f64 * h, -1.0 + j as f64 * h);
+    let field = |(x, y): (f64, f64)| centres.iter().map(|c| (-((x - c.0).powi(2) + (y - c.1).powi(2)) / 0.405).exp()).sum::<f64>() - 0.5;
+    let f: Vec<Vec<f64>> = (0..=nx).map(|i| (0..=ny).map(|j| field(at(i, j))).collect()).collect();
+    // edge key: (i, j, 0) from (i, j) to (i+1, j), (i, j, 1) from (i, j) to (i, j+1)
+    let cross = |e: (usize, usize, usize)| {
+        let (a, b) = if e.2 == 0 { ((e.0, e.1), (e.0 + 1, e.1)) } else { ((e.0, e.1), (e.0, e.1 + 1)) };
+        let (fa, fb) = (f[a.0][a.1], f[b.0][b.1]);
+        let t = fa / (fa - fb);
+        let (pa, pb) = (at(a.0, a.1), at(b.0, b.1));
+        (pa.0 + t * (pb.0 - pa.0), pa.1 + t * (pb.1 - pa.1))
+    };
+    let mut nb: HashMap<(usize, usize, usize), Vec<(usize, usize, usize)>> = HashMap::new();
+    for i in 0..nx {
+        for j in 0..ny {
+            let inside = [f[i][j] > 0.0, f[i + 1][j] > 0.0, f[i + 1][j + 1] > 0.0, f[i][j + 1] > 0.0];
+            // edges in corner order: bottom, right, top, left; corner c sits between edges c-1 and c
+            let edges = [(i, j, 0), (i + 1, j, 1), (i, j + 1, 0), (i, j, 1)];
+            let crossed: Vec<usize> = (0..4).filter(|&e| inside[e] != inside[(e + 1) % 4]).collect();
+            let mut pairs: Vec<(usize, usize)> = Vec::new();
+            if crossed.len() == 2 {
+                pairs.push((crossed[0], crossed[1]));
+            } else if crossed.len() == 4 {
+                // saddle: cut off the two corners whose side differs from the square's centre
+                let centre = (f[i][j] + f[i + 1][j] + f[i + 1][j + 1] + f[i][j + 1]) / 4.0 > 0.0;
+                for c in 0..4 {
+                    if inside[c] != centre {
+                        pairs.push(((c + 3) % 4, c));
+                    }
+                }
+            }
+            for (a, b) in pairs {
+                nb.entry(edges[a]).or_default().push(edges[b]);
+                nb.entry(edges[b]).or_default().push(edges[a]);
+            }
+        }
+    }
+    let mut keys: Vec<_> = nb.keys().copied().collect();
+    keys.sort_unstable();
+    let mut seen = std::collections::HashSet::new();
+    let mut loops: Vec<Vec<(f64, f64)>> = Vec::new();
+    for start in keys {
+        if !seen.insert(start) {
+            continue;
+        }
+        let (mut prev, mut cur) = (start, start);
+        let mut lp = vec![cross(start)];
+        loop {
+            let next = nb[&cur].iter().copied().find(|&n| n != prev && (n == start || !seen.contains(&n)));
+            match next {
+                Some(n) if n == start => break,
+                Some(n) => {
+                    seen.insert(n);
+                    lp.push(cross(n));
+                    prev = cur;
+                    cur = n;
+                }
+                None => break,
+            }
+        }
+        if lp.len() >= 3 {
+            loops.push(lp);
+        }
+    }
+    let inside = |p: (f64, f64), l: &[(f64, f64)]| {
+        let mut c = false;
+        for k in 0..l.len() {
+            let (a, b) = (l[k], l[(k + 1) % l.len()]);
+            if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+                c = !c;
+            }
+        }
+        c
+    };
+    let parents: Vec<Vec<usize>> = (0..loops.len()).map(|a| (0..loops.len()).filter(|&b| b != a && inside(loops[a][0], &loops[b])).collect()).collect();
+    let mut pieces = Vec::new();
+    for (a, pa) in parents.iter().enumerate() {
+        if pa.len() % 2 == 0 {
+            let holes = (0..loops.len()).filter(|&b| parents[b].len() == pa.len() + 1 && parents[b].contains(&a)).map(|b| loops[b].clone()).collect();
+            pieces.push((loops[a].clone(), holes));
+        }
+    }
+    pieces
+}
+
 pub fn make_text_3d(text: &str, height: f64, depth: f64, op_id: u32) -> Result<PolyMesh, String> {
     if text.trim().is_empty() {
         return Err("text3d requires non-empty text".into());
@@ -1617,32 +1712,23 @@ pub fn make_text_3d(text: &str, height: f64, depth: f64, op_id: u32) -> Result<P
     let x_off = -0.5 * total_w;
     let y_off = -0.5 * height;
 
-    // Emit merged horizontal pixel runs as disjoint watertight bars with a 4% inter-row gap
-    // so adjacent rows never share non-manifold edges.
+    // Each glyph is the smooth outline around its 5x7 pixels (a soft blob per pixel, contoured),
+    // extruded with its counters as holes: strokes and diagonals read as letters at any size
+    // instead of stair-stepped bars. Scaled so a full-height glyph spans exactly `height`.
+    let (ext_lo, ext_hi) = glyph_outlines(glyph('I'))
+        .iter()
+        .flat_map(|(o, _)| o.iter().map(|p| p.1))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), y| (l.min(y), h.max(y)));
+    let k = height / (ext_hi - ext_lo);
     let mut out = PolyMesh::new();
-    let gap = cell * 0.04;
     for (ci, &ch) in chars.iter().enumerate() {
-        let rows = glyph(ch);
         let gx = x_off + (ci as f64) * pitch_x;
-        for (ry, &bits) in rows.iter().enumerate() {
-            let mut col = 0usize;
-            while col < 5 {
-                if (bits >> (4 - col)) & 1 == 0 {
-                    col += 1;
-                    continue;
-                }
-                let start = col;
-                while col < 5 && ((bits >> (4 - col)) & 1) != 0 {
-                    col += 1;
-                }
-                let run_w = ((col - start) as f64) * cell - gap;
-                let bar_h = cell - gap;
-                let cx = gx + ((start as f64) + 0.5 * ((col - start) as f64)) * cell;
-                let cy = y_off + ((6 - ry) as f64 + 0.5) * cell;
-                let mut bar = make_box(run_w, bar_h, depth, op_id);
-                bar.translate(Vec3::new(cx, cy, depth * 0.5));
-                out.append_mesh(&bar);
-            }
+        let to_world = |l: &[(f64, f64)]| -> Vec<(f64, f64)> {
+            l.iter().map(|&(x, y)| (gx + 2.5 * cell + (x - 2.5) * k, y_off + (y - ext_lo) * k)).collect()
+        };
+        for (outer, holes) in glyph_outlines(glyph(ch)) {
+            let holes: Vec<Vec<(f64, f64)>> = holes.iter().map(|h| to_world(h)).collect();
+            out.append_mesh(&crate::curves::make_extrude_2d_with_holes(&to_world(&outer), &holes, 0.0, depth, op_id)?);
         }
     }
     if out.faces.is_empty() {

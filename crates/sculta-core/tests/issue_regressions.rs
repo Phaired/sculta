@@ -1026,3 +1026,35 @@ fn tube_self_intersection_names_the_close_segments() {
     let wide: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p.x, p.y, p.z * 4.0)).collect();
     assert!(make_tube(&wide, 0.08, 12, false, 1).is_ok());
 }
+
+#[test]
+fn text3d_glyphs_are_smooth_outlines_of_exact_height_with_open_counters() {
+    use sculta_core::primitives::make_text_3d;
+    use std::collections::HashSet;
+    // Euler characteristic of the solid: 2 per piece, minus 2 per counter (hole through it)
+    let chi = |t: &str| {
+        let m = make_text_3d(t, 0.1, 0.01, 1).expect("text");
+        let mut e = HashSet::new();
+        for f in &m.faces {
+            for k in 0..f.verts.len() {
+                let (a, b) = (f.verts[k], f.verts[(k + 1) % f.verts.len()]);
+                e.insert((a.min(b), a.max(b)));
+            }
+        }
+        m.verts.len() as i64 - e.len() as i64 + m.faces.len() as i64
+    };
+    assert_eq!(chi("O"), 0, "O keeps its counter");
+    assert_eq!(chi("8"), -2, "8 keeps both counters");
+    assert_eq!(chi("B"), -2);
+    assert_eq!(chi(":"), 4, "two dots");
+    assert_eq!(chi("7"), 2, "the diagonal of 7 is one stroke");
+    assert_eq!(chi("X"), 2);
+    for t in ["ABEKMNWX0", "I", "777"] {
+        let m = make_text_3d(t, 0.165, 0.01, 1).expect("text");
+        let bb = m.aabb();
+        // a glyph with full top and bottom bars spans exactly the height, rounded stroke ends a bit less
+        let span = bb.max.y - bb.min.y;
+        assert!(span <= 0.165 * (1.0 + 1e-6) && span > 0.165 * 0.97, "{t}: height {span}");
+        assert!(m.faces.iter().all(|f| f.tags.iter().any(|g| g == "text")));
+    }
+}
