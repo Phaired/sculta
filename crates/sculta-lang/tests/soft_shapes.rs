@@ -8,7 +8,7 @@ fn part(script: &str, name: &str) -> PolyMesh {
     s.strict_manifold = true;
     let obs = eval_script(&mut s, Dialect::Pipe, script).expect("eval");
     assert!(obs.ok, "{}", obs.text);
-    PolyMesh::clone(&s.get_part(name).expect("part"))
+    PolyMesh::clone(s.get_part(name).expect("part"))
 }
 
 #[test]
