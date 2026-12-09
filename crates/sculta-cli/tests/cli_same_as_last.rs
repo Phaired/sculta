@@ -37,3 +37,33 @@ fn an_unchanged_failed_run_is_answered_from_memory() {
     assert!(verdict(&dir).1.get("same_as_last").is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_rebuilt_binary_evaluates_again() {
+    let dir = std::env::temp_dir().join(format!("sculta_same_as_last_bin_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let exe = dir.join("sculta_copy");
+    std::fs::copy(env!("CARGO_BIN_EXE_sculta"), &exe).expect("copy");
+    std::fs::write(dir.join("a.sculta"), "x = foo(").expect("write");
+    let run = || {
+        let o = Command::new(&exe)
+            .current_dir(&dir)
+            .args(["eval", "a.sculta", "--strict", "--verdict"])
+            .output()
+            .expect("run");
+        serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("json")
+    };
+    assert!(run().get("same_as_last").is_none());
+    assert_eq!(run()["same_as_last"], true);
+    // same version number, another build: not answered from memory
+    let f = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&exe)
+        .expect("open");
+    f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+        .expect("touch");
+    drop(f);
+    assert!(run().get("same_as_last").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

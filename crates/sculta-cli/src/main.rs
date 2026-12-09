@@ -861,6 +861,10 @@ fn memo_key(args: &[String], script: &Path, src: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (VERSION, args, src).hash(&mut h);
+    // a rebuilt binary with the same version number is another engine: its answer may differ
+    if let Some(m) = std::env::current_exe().ok().and_then(|p| std::fs::metadata(p).ok()) {
+        (m.len(), m.modified().ok()).hash(&mut h);
+    }
     let dir = script.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut inputs: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|rd| rd.flatten().map(|e| e.path()).collect())

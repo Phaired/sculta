@@ -32,3 +32,32 @@ fn a_bevel_too_wide_for_its_edges_names_a_width_that_fits() {
         eval(&shell.replace('W', w)).unwrap_or_else(|e| panic!("width={w} does not fit: {e}"));
     assert!(obs.ok, "{}", obs.text);
 }
+
+#[test]
+fn allow_on_a_line_of_its_own_applies_to_the_parts_after_it() {
+    let mut s = Scene::new();
+    let obs = eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "a = box(1, 1, 1)\nallow(\"intersect\")\nb = box(1, 1, 1, at=(0.5, 0, 0))",
+    )
+    .expect("allow statement");
+    assert!(obs.ok, "{}", obs.text);
+    assert_eq!(s.get_part("a").expect("a").lint_allow, 0);
+    assert_ne!(s.get_part("b").expect("b").lint_allow, 0);
+    assert!(eval("allow(\"nonsense\")").is_err());
+}
+
+#[test]
+fn inst_takes_a_part_by_name() {
+    let mut s = Scene::new();
+    eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "leg = cyl(0.03, 0.1)\nlegs = inst(\"leg\", at=[(0, 0, 0), (1, 0, 0)])",
+    )
+    .expect("inst by name");
+    assert_eq!(s.total_instance_count(), 2);
+    let err = eval("legs = inst(\"leg\", at=[(0, 0, 0)])").expect_err("no such part");
+    assert!(err.contains("no part named \"leg\""), "{err}");
+}

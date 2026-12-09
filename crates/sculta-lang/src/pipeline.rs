@@ -1184,6 +1184,8 @@ struct Parser<'a> {
     pending_group: Option<String>,
     /// Name being assigned by the current statement (`pieds = inst(...)` -> `pieds`).
     stmt_target: Option<String>,
+    /// `allow(...)` written as a statement: OR-ed into every part assigned after it.
+    default_allow: u8,
     /// Instance sets named by default (no `name=`) so far, with their line.
     auto_inst: HashMap<String, usize>,
     bool_read_depth: usize,
@@ -1409,7 +1411,8 @@ impl<'a> Parser<'a> {
                     }
                 }
                 let stored_val = match val {
-                    Val::Mesh(m) => {
+                    Val::Mesh(mut m) => {
+                        m.lint_allow |= self.default_allow;
                         if !name.starts_with('_') {
                             let ctx = format!("line {stmt_line}");
                             self.scene
@@ -3281,13 +3284,28 @@ impl<'a> Parser<'a> {
                 return Ok(Val::Bool(true));
             }
             "inst" | "instance" => {
-                let proto = kw
+                let proto_v = kw
                     .get("part")
                     .or_else(|| kw.get("mesh"))
                     .or_else(|| kw.get("proto"))
                     .or_else(|| pos.first())
-                    .ok_or(format!("{ctx}: missing prototype mesh"))?
-                    .as_mesh(&ctx)?;
+                    .ok_or(format!("{ctx}: missing prototype mesh"))?;
+                // inst("leg", ...) names an earlier part, as inst(leg, ...) does
+                let proto_name = match proto_v {
+                    Val::Str(n) => Some(n.clone()),
+                    _ => None,
+                };
+                let proto = match &proto_name {
+                    Some(n) => match self.scene.get_part(n) {
+                        Ok(m) => PolyMesh::clone(m),
+                        Err(_) => {
+                            let names = self.scene.part_names();
+                            let hint = if names.is_empty() { " (define it on an earlier line)".to_string() } else { unknown_name_hint(n, &names.iter().map(String::as_str).collect::<Vec<_>>()) };
+                            return Err(format!("{ctx}: no part named \"{n}\" to instance{hint}"));
+                        }
+                    },
+                    None => proto_v.as_mesh(&ctx)?,
+                };
                 let at_val = kw
                     .get("at")
                     .or_else(|| kw.get("pos"))
@@ -3358,10 +3376,9 @@ impl<'a> Parser<'a> {
                     .or_else(|| kw.get("parent"))
                     .map(|v| v.as_str(&ctx).map(str::to_string))
                     .transpose()?;
-                let default_name = arg_names
-                    .pos
-                    .first()
-                    .and_then(|o| o.as_deref())
+                let default_name = proto_name
+                    .as_deref()
+                    .or_else(|| arg_names.pos.first().and_then(|o| o.as_deref()))
                     .or_else(|| arg_names.kw.get("part").map(String::as_str))
                     .or_else(|| arg_names.kw.get("proto").map(String::as_str))
                     .map(|s| s.trim_start_matches('_'))
@@ -3951,6 +3968,16 @@ impl<'a> Parser<'a> {
                 self.scene
                     .load_asset_mesh_with_opts(path_or_key, yup)
                     .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            // `allow("intersect")` on a line of its own: what every later part allows
+            "allow" if self.stmt_target.is_none() => {
+                if pos.is_empty() {
+                    return Err(format!("{ctx}: name what is intended: allow(\"intersect\", \"shells\", \"thin\", \"floating\", \"gap\")"));
+                }
+                for v in &pos {
+                    self.default_allow |= sculta_core::invariants::lint_allow_bit(v.as_str(&ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+                }
+                return Ok(Val::Bool(true));
             }
             _ if PIPE_OP_NAMES.contains(&name) => {
                 return Err(format!("{ctx}: {name}() is a pipe step, not a statement: write it after a part, `part = box(1, 1, 1) | {name}(...)`"));
@@ -4782,6 +4809,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         last_stmt_bare_selector: None,
         pending_group: None,
         stmt_target: None,
+        default_allow: 0,
         auto_inst: HashMap::new(),
         bool_read_depth: 0,
         consumed_reads: Vec::new(),

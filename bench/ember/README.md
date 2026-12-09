@@ -56,6 +56,11 @@ One run.
 `bulge6` (armchair, binary 55fbd05, `results/ember_bulge6.judge3.jsonl`): 5/4.5, 1.6M tokens, 2 of 8
 evals failed. One run; lower than `bulge5` on the same task, so a single draw does not measure the engine.
 
+Engine against agent noise: `jp_moteur` (the final scripts of `bulge4`-`bulge6` rendered by 73c0e93 and
+55fbd05, judged blind in pairs, both orders, `outils/juge_paires.py`): 5 ties, 1 win for 55fbd05.
+`fauteuil7` (three runs, binary b6e9c15, median by `outils/mediane.py`): 7.5/6, 1.83M tokens, 5 failed
+evals; per run 8/6 0 failed, 7.5/6.5 5 failed, 7/6 6 failed. Compare medians from now on.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);

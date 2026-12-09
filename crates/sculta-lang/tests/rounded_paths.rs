@@ -87,6 +87,7 @@ fn long_spring_paths_fit_and_pipe_steps_name_their_place() {
     let s = run("spring = tube([(0.05*cos(t*0.2618), 0.05*sin(t*0.2618), 0.006*t) for t in range(481)], r=0.004)");
     assert!(s.get_part("spring").unwrap().aabb().max.z > 2.87);
     let mut sc = Scene::new();
-    let err = eval_script(&mut sc, Dialect::Pipe, "b = box(1, 1, 1)\nallow(\"intersect\")").expect_err("allow is a pipe step");
-    assert!(err.contains("is a pipe step") && err.contains("| allow("), "{err}");
+    // (`allow(...)` alone is accepted: it applies to the parts after it)
+    let err = eval_script(&mut sc, Dialect::Pipe, "b = box(1, 1, 1)\nbulge(0.01)").expect_err("bulge is a pipe step");
+    assert!(err.contains("is a pipe step") && err.contains("| bulge("), "{err}");
 }
