@@ -91,7 +91,7 @@ always export with `--scene` (`scene: true`) so every named part is written.
   - A list of meshes acts as its boolean union wherever a mesh is expected: `[cyl(0.1, 1, at=(i, 0, 0)) for i in range(5)] | flat()`, `union([a, b, c])`, `plate | cut(_holes)` with `_holes` a list of different cutters.
   - Nested loops and filters: `[(x, y) for x in range(12) for y in range(3) if FLAGS[3*x + y]]`; loop over any list, with unpacking: `[f(x, y) for (x, y) in pts]`.
   - Indexing `xs[i]` (negative from the end) and `str(n)` for `text3d` labels.
-  - Macros as pipe steps: `def lift(m, d=1) = m | move(0, 0, d)` then `box(1,1,1) | lift(2)`. Lists: `len(xs)`, `concat(a, b)` (`+` does not join lists).
+  - Macros as pipe steps: `def lift(m, d=1) = m | move(0, 0, d)` then `box(1,1,1) | lift(2)`. Lists: `len(xs)`, `concat(a, b)` (`+` joins lists of points or parts, not lists of numbers).
   - Comparisons `== != < <= > >=` (chainable: `0 < x <= 1`) and `and or not`, e.g. `[n for n in range(37) if n != 0 and ROUGE[n] == 0]`.
   - `a if c else b` (lazy, so recursive defs can stop), `x in xs`, `**`, `"N" + str(i)`, slices `xs[1:]`/`xs[::-1]`, `range linspace enumerate zip sum rev clamp lerp sign exp log pow hypot`, `union([...])`/`group([...])` with no base part. Full list: `sculta spec --topic lang`.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.

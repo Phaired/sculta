@@ -38,4 +38,8 @@ fn slash_slash_mid_line_names_both_readings() {
 #[test]
 fn plus_on_lists_names_concat() {
     assert!(err("xs = [1, 2] + [3]").contains("use concat(a, b)"));
+    // Lists of points or parts are unambiguous: `+` joins them.
+    let mut sc = Scene::new();
+    eval_script(&mut sc, Dialect::Pipe, "pts = [(0, 0, 0)] + [(1, 0, 0), (1, 1, 0)]\nt = tube(pts, r=0.05)\nb = union([box(1, 1, 1)] + [sphere(0.6, at=(1, 0, 0))])").expect("+ joins lists of points and parts");
+    assert!(sc.get_part("t").is_ok() && sc.get_part("b").is_ok());
 }

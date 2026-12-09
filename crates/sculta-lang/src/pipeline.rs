@@ -1968,7 +1968,17 @@ impl<'a> Parser<'a> {
             let ctx = format!("line {line}: arithmetic");
             if op == Tok::Plus {
                 match (&lhs, &rhs) {
-                    (Val::List(_), Val::List(_)) => return Err(format!("{ctx}: '+' does not join lists; use concat(a, b)")),
+                    // Lists of points, parts or strings join; two lists of numbers could mean a
+                    // vector sum or a join, so they still need concat().
+                    (Val::List(a), Val::List(b)) => {
+                        if a.iter().chain(b.iter()).all(|v| matches!(v, Val::Num(_))) {
+                            return Err(format!("{ctx}: '+' on two lists of numbers is ambiguous (vector sum or join): add the components for a sum, or use concat(a, b)"));
+                        }
+                        let mut joined = a.clone();
+                        joined.extend(b.iter().cloned());
+                        lhs = Val::List(joined);
+                        continue;
+                    }
                     (Val::Str(a), Val::Str(b)) => {
                         lhs = Val::Str(format!("{a}{b}"));
                         continue;
