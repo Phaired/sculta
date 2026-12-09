@@ -289,3 +289,22 @@ fn render_honours_the_camera_on_a_textured_scene() {
     assert!(!ok && err.contains("perspective only"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `eval --draft` caps every baked image at 512 px (aa 1) without a cap warning, says so on
+/// the summary line, and leaves a later full bake untouched.
+#[cfg(feature = "tex")]
+#[test]
+fn draft_bake_caps_images_and_says_so() {
+    let dir = tmp("draft");
+    let script = r#"T = "size 2048\naa 2\nbase = rgb(0.5,0.3,0.1)*(0.8+0.4*fbm(uv*8))"
+a = box(1, 1, 0.1) | mat("big", tex=T)
+"#;
+    std::fs::write(dir.join("d.sculta"), script).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--draft", "--strict", "--scene", "--out", "d.glb", "d.sculta"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("tex (draft"), "{err}");
+    assert!(err.contains("atlas 512x512") && !err.contains("2048") && !err.contains("capped"), "{err}");
+    let (ok, _, err) = sculta(&dir, &["eval", "--strict", "--scene", "--out", "f.glb", "d.sculta"]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("draft") && err.contains("atlas 2048x2048"), "{err}");
+}
