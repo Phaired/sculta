@@ -878,10 +878,34 @@ pub(super) fn bake_material(
         + e.as_ref().map_or(0, Vec::len);
     *image_bytes += bytes;
     if bytes > MAT_BYTES_WARN {
+        // which image weighs, and the size that fits: the bytes follow the pixel count
+        let mut parts: Vec<(&str, usize)> = [
+            ("base", b.len()),
+            ("orm", o.as_ref().map_or(0, Vec::len)),
+            ("normal", n.as_ref().map_or(0, Vec::len)),
+            ("emit", e.as_ref().map_or(0, Vec::len)),
+        ]
+        .into_iter()
+        .filter(|x| x.1 > 0)
+        .collect();
+        parts.sort_by_key(|x| std::cmp::Reverse(x.1));
+        let list = parts
+            .iter()
+            .map(|(k, v)| format!("{k} {} KB", v / 1024))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut fit = maps.w.max(maps.h);
+        while fit > 64
+            && bytes as f64 * (fit as f64 / maps.w.max(maps.h) as f64).powi(2)
+                > MAT_BYTES_WARN as f64
+        {
+            fit /= 2;
+        }
         warn.push(format!(
-            "textures of '{name}' are {} KB (> {} KB) — lower `size` in the .ftex or `mat(size=512)`, cap all with SCULTA_TEX_MAX=1024, or share one mat() across parts",
+            "textures of '{name}' are {} KB (> {} KB): {list} at {}px; `size {fit}` in the .ftex or `mat(size={fit})` fits, or cap all with SCULTA_TEX_MAX={fit}, or share one mat() across parts",
             bytes / 1024,
-            MAT_BYTES_WARN / 1024
+            MAT_BYTES_WARN / 1024,
+            maps.w.max(maps.h)
         ));
     }
     // `tile x` / `tile y`: the other axis clamps (no seam where the image does not repeat)

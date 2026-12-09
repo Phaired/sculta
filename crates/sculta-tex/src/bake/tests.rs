@@ -2339,3 +2339,24 @@ fn shells_keep_no_triangle_turned_over() {
         }
     }
 }
+
+/// A heavy material names its heaviest image and a size that fits the budget.
+#[test]
+fn heavy_textures_name_the_image_and_a_size_that_fits() {
+    let noisy = "size 2048 tile\nbase = rgb(noise(pos*700), noise(pos*650 + 3), noise(pos*600 + 7))\nrough = noise(pos*500)\nheight = noise(pos*800)";
+    let rep = bake_auto(&textured(make_box(0.5, 0.5, 0.5, 1), tex(noisy)));
+    let w = rep
+        .warnings
+        .iter()
+        .find(|w| w.contains("KB (> 2048 KB)"))
+        .unwrap_or_else(|| panic!("no weight warning: {:?}", rep.warnings));
+    assert!(w.contains("at 2048px") && w.contains(" KB, "), "{w}");
+    // the suggested size is smaller and a power of two
+    let fit: u32 = w
+        .split("`size ")
+        .nth(1)
+        .and_then(|t| t.split('`').next())
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_else(|| panic!("{w}"));
+    assert!(fit < 2048 && fit.is_power_of_two(), "{w}");
+}
