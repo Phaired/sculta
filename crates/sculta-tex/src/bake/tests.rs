@@ -2328,3 +2328,23 @@ fn image_size(b: &[u8]) -> (u32, u32) {
     let (w, h, _) = crate::codec::jpeg::decode(b).unwrap();
     (w as u32, h as u32)
 }
+
+/// Same scene, same seed: byte-identical GLB, though the images are compressed in parallel
+/// slices (the 3 MB of a 1024 px normal map span twelve).
+#[test]
+fn a_bake_is_byte_for_byte_repeatable() {
+    let m = textured(
+        bevelled_slab(),
+        tex("size 1024 tile\nbase = mix(rgb(0.2), rgb(0.8), fbm(pos*8))\nheight = noise(pos*40)"),
+    );
+    let glb = sculta_core::export::write_glb_bytes(&m, true).unwrap();
+    let opts = BakeOpts {
+        auto_size: false,
+        cache: None,
+        ..BakeOpts::default()
+    };
+    let (a, _) = bake_glb(&glb, Path::new("."), &opts).unwrap();
+    let (b, _) = bake_glb(&glb, Path::new("."), &opts).unwrap();
+    assert!(a.len() > 100_000, "{} bytes: the maps are missing", a.len());
+    assert!(a == b, "two bakes of one scene differ");
+}
