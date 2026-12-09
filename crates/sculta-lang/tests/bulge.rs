@@ -45,3 +45,18 @@ fn bulge_on_a_union_with_thin_steps_does_not_fold() {
     let back = c.aabb().max.y;
     assert!(back > 0.41 + 0.012 && back < 0.41 + 0.019, "back at {back}");
 }
+
+#[test]
+fn a_union_of_bulged_parts_that_pinches_says_to_bulge_the_union() {
+    let script = "c = union([box(0.6,0.6,0.3) | bulge(0.02), box(0.2,0.6,0.5, at=(-0.2,0,0.1)) | bulge(0.02)])";
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    match eval_script(&mut s, Dialect::Pipe, script) {
+        // the boolean may succeed on another platform's rounding: then there is nothing to say
+        Ok(obs) if obs.ok => {}
+        Ok(obs) => assert!(obs.text.contains("bulge the union"), "{}", obs.text),
+        Err(e) => assert!(e.contains("bulge the union"), "{e}"),
+    }
+    // the advised form works
+    run("c = union([box(0.6,0.6,0.3), box(0.2,0.6,0.5, at=(-0.2,0,0.1))]) | bulge(0.02)");
+}

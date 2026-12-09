@@ -2953,13 +2953,14 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
         None
     };
 
+    let bulge_hint = bulge_hint(mesh);
     match plane_hint {
         Some(ph) => Some(format!(
-            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, {ph}]",
+            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, {ph}]{bulge_hint}",
             centroid.x, centroid.y, centroid.z
         )),
         None => Some(format!(
-            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]; extend cutter/overlap by +{delta:.3} or nudge seam slightly",
+            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]; extend cutter/overlap by +{delta:.3} or nudge seam slightly{bulge_hint}",
             centroid.x, centroid.y, centroid.z, span.x, span.y, span.z
         )),
     }
@@ -4144,12 +4145,23 @@ pub fn diagnose_pinch_verts(mesh: &PolyMesh) -> Option<String> {
         format!("one piece {} folds through that point", boxes[0])
     };
     Some(format!(
-        "{} point(s) where the solid pinches to a single vertex, first at ({:.4}, {:.4}, {:.4}): {who}; overlap them by a little or move them apart",
+        "{} point(s) where the solid pinches to a single vertex, first at ({:.4}, {:.4}, {:.4}): {who}; overlap them by a little or move them apart{}",
         pinched.len(),
         p.x,
         p.y,
-        p.z
+        p.z,
+        bulge_hint(mesh)
     ))
+}
+
+/// Swollen surfaces meeting almost tangent pinch however they are nudged: when the failed result
+/// holds faces from `bulge()`, say what works.
+fn bulge_hint(mesh: &PolyMesh) -> &'static str {
+    if mesh.faces.iter().any(|f| f.tags.iter().any(|t| t == "bulge")) {
+        "; parts swollen by bulge() meet almost tangent: join the boxes first, then bulge the union (union([...]) | bulge(d))"
+    } else {
+        ""
+    }
 }
 
 #[cfg(test)]

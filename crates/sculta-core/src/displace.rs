@@ -515,6 +515,10 @@ pub fn bulge_mesh(
     }
     for f in &mut out.faces {
         f.surface = None;
+        // named in a later boolean's failure: swollen parts that meet almost tangent pinch
+        if !f.tags.iter().any(|t| t == "bulge") {
+            f.tags.push("bulge".into());
+        }
     }
     out.surfaces.clear();
     out.lint_allow = mesh.lint_allow;
