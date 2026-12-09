@@ -60,6 +60,9 @@ Engine against agent noise: `jp_moteur` (the final scripts of `bulge4`-`bulge6` 
 55fbd05, judged blind in pairs, both orders, `outils/juge_paires.py`): 5 ties, 1 win for 55fbd05.
 `fauteuil7` (three runs, binary b6e9c15, median by `outils/mediane.py`): 7.5/6, 1.83M tokens, 5 failed
 evals; per run 8/6 0 failed, 7.5/6.5 5 failed, 7/6 6 failed. Compare medians from now on.
+`fauteuil8` (three runs, binary a95c945: one-body rule in the spec, named tangent-union hint): 8.5/7,
+1.43M tokens, 5 failed evals; per run 8.5/7 6 failed, 9/7.5 5 failed, 6/5.5 1 failed. No tangent union
+left; the failures moved to `bevel`/`bulge` on the one body (`results/ember_fauteuil8.median.json`).
 
 Files:
 

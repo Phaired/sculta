@@ -519,10 +519,31 @@ pub fn bulge_mesh(
     } else {
         w.fill(1.0);
     }
+    // a vertex the cut or the subdivision left a hair from a held seam moves no more than half
+    // its distance to it: at a concave corner it would otherwise cross the other face
+    let mut room = vec![f64::INFINITY; nv];
+    for f in &out.faces {
+        let n = f.verts.len();
+        for k in 0..n {
+            let (a, b) = (f.verts[k], f.verts[(k + 1) % n]);
+            if !(fixed[a] && fixed[b]) {
+                continue;
+            }
+            let (pa, ab) = (out.verts[a], out.verts[b] - out.verts[a]);
+            for &v in &f.verts {
+                if fixed[v] {
+                    continue;
+                }
+                let t = ((out.verts[v] - pa).dot(ab) / ab.len_sq().max(1e-300)).clamp(0.0, 1.0);
+                room[v] = room[v].min((out.verts[v] - (pa + ab * t)).len());
+            }
+        }
+    }
     let normals = vertex_normals(&out);
     for (i, v) in out.verts.iter_mut().enumerate() {
         if normals[i].len_sq() > 0.5 {
-            *v += normals[i] * (amount * w[i]);
+            let d = (amount * w[i]).clamp(-0.5 * room[i], 0.5 * room[i]);
+            *v += normals[i] * d;
         }
     }
     for f in &mut out.faces {

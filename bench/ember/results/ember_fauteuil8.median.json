@@ -1,0 +1,34 @@
+{
+ "fauteuil": {
+  "tirages": [
+   {
+    "tirage": "fauteuil8_t1",
+    "fidelite": 8.5,
+    "qualite": 7.0,
+    "tokens": 1235573,
+    "evals": 11,
+    "ratees": 6
+   },
+   {
+    "tirage": "fauteuil8_t2",
+    "fidelite": 9.0,
+    "qualite": 7.5,
+    "tokens": 1946283,
+    "evals": 12,
+    "ratees": 5
+   },
+   {
+    "tirage": "fauteuil8_t3",
+    "fidelite": 6.0,
+    "qualite": 5.5,
+    "tokens": 1428966,
+    "evals": 7,
+    "ratees": 1
+   }
+  ],
+  "mediane_fidelite": 8.5,
+  "mediane_qualite": 7.0,
+  "mediane_tokens": 1428966,
+  "mediane_ratees": 5
+ }
+}
