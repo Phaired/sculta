@@ -803,7 +803,11 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
     let jitter = kw.get("jitter").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
     let dir = kw.get("dir").map(|v| v.as_vec3(&ctx)).transpose()?;
     let o = sculta_core::displace::DisplaceOpts { amount, size, seed: seed as u32, oct: oct.max(1.0) as u32, jitter, dir };
-    sculta_core::displace::displace_mesh_report(mesh, o, op_id).map_err(|e| format!("{ctx}: {e}"))
+    // faces="top|sides": only those move, the rest of the surface stays put
+    let faces = kw.get("faces").map(|v| v.as_str(&ctx)).transpose()?.map(|f| {
+        f.split('|').map(|p| sculta_core::FaceSelector::parse_simple(p).map_err(|e| format!("{ctx}: faces: {e}"))).collect::<Result<Vec<_>, _>>()
+    }).transpose()?;
+    sculta_core::displace::displace_mesh_report(mesh, o, faces.as_deref(), op_id).map_err(|e| format!("{ctx}: {e}"))
 }
 
 const CALL_NAMES: &[&str] = &[
@@ -974,7 +978,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
         "allow" => &[],
-        "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir"],
+        "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir", "faces"],
         _ => return None,
     })
 }
