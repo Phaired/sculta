@@ -353,6 +353,33 @@ const MAX_PARSE_DEPTH: usize = 128;
 const MAX_BATCH_POINTS: usize = 512;
 
 /// Every item of a non-empty list as a mesh (a list piped or passed where a mesh is expected).
+/// First pair of non-adjacent outline edges (by their start points) that properly cross.
+fn outline_crossing(pts: &[(f64, f64)]) -> Option<(usize, usize)> {
+    let mut p = pts.to_vec();
+    if p.len() > 3 && (p[0].0 - p[p.len() - 1].0).hypot(p[0].1 - p[p.len() - 1].1) < 1e-12 {
+        p.pop();
+    }
+    let n = p.len();
+    if !(4..=4096).contains(&n) {
+        return None;
+    }
+    let side = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
+    for i in 0..n {
+        let (a, b) = (p[i], p[(i + 1) % n]);
+        for j in i + 2..n {
+            if (j + 1) % n == i {
+                continue;
+            }
+            let (c, d) = (p[j], p[(j + 1) % n]);
+            let (s1, s2, s3, s4) = (side(a, b, c), side(a, b, d), side(c, d, a), side(c, d, b));
+            if s1 * s2 < 0.0 && s3 * s4 < 0.0 {
+                return Some((i, j));
+            }
+        }
+    }
+    None
+}
+
 fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
     if items.is_empty() {
         return Err(format!("{ctx}: expected mesh, got an empty list"));
@@ -3783,6 +3810,16 @@ impl<'a> Parser<'a> {
                     out.iter().map(|q| (q.x, q.y)).collect()
                 };
                 let pts = round_loop(pts);
+                if let Some((i, j)) = outline_crossing(&pts) {
+                    let n = pts.len();
+                    return Err(format!(
+                        "{ctx}: the outline crosses itself: the edge from point {i} {:?} to point {} {:?} crosses the edge from point {j} {:?}; list the points in order around the shape",
+                        pts[i],
+                        (i + 1) % n,
+                        pts[(i + 1) % n],
+                        pts[j]
+                    ));
+                }
                 let holes_in = match kw.get("holes") {
                     None => None,
                     Some(Val::List(items)) => Some(items.iter().map(|h| h.as_vec2_list(&ctx).map(&mut round_loop)).collect::<Result<Vec<_>, _>>()?),

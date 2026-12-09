@@ -128,3 +128,11 @@ fn a_low_poly_sphere_takes_its_rings_third_like_the_spec_lists_them() {
     eval_script(&mut s, Dialect::Pipe, "a = sphere(0.2, 8, 6)").unwrap();
     assert_eq!(s.get_part("a").unwrap().faces.len(), 48);
 }
+
+#[test]
+fn an_outline_that_crosses_itself_names_the_crossing_edges() {
+    // a car's side window with two points swapped: it reported only a self-intersecting surface
+    let err = eval("a = extrude2d([(1.05, 1.62), (1.2, 1.62), (0.97, 1.84), (1.0, 1.84)], -0.5, 0.5)").unwrap_err();
+    assert!(err.contains("the outline crosses itself") && err.contains("point 1"), "{err}");
+    assert!(eval("a = extrude2d([(1.05, 1.62), (1.2, 1.62), (1.0, 1.84), (0.97, 1.84)], -0.5, 0.5)").unwrap().ok);
+}
