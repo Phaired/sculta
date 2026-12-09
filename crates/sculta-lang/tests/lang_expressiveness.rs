@@ -758,7 +758,7 @@ fn self_intersection_names_the_crossing_faces() {
     s.strict_manifold = true;
     let script = "a = revolve([(0,0),(0.020,0),(0.023,-0.003),(0.023,-0.040),(0.030,-0.052),(0.088,-0.165),(0.0905,-0.166),(0.0905,-0.169),(0.0885,-0.169),(0.0865,-0.1648),(0.0285,-0.0528),(0.0215,-0.041),(0.0215,-0.0015),(0,-0.0015)], segs=64)";
     let msg = match eval_script(&mut s, Dialect::Pipe, script) {
-        Err(e) => e.to_string(),
+        Err(e) => e,
         Ok(obs) => obs.text,
     };
     assert!(msg.contains("self-intersecting surface"), "{msg}");
@@ -787,6 +787,6 @@ fn block_def_with_locals_and_let() {
     assert!((probe.bbox_max[0] - 3.5).abs() < 1e-9);
     // A block without `return` says what is missing.
     let mut s = Scene::new();
-    let err = eval_script(&mut s, Dialect::Pipe, "def f(x):\n    y = x * 2\nb = box(1, 1, 1)").unwrap_err().to_string();
+    let err = eval_script(&mut s, Dialect::Pipe, "def f(x):\n    y = x * 2\nb = box(1, 1, 1)").unwrap_err();
     assert!(err.contains("no `return expr` line"), "{err}");
 }
