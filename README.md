@@ -462,19 +462,23 @@ The loop that produced the palette:
 
 ## Benchmark: .ftex vs Blender nodes
 
-The same model wrote each of four materials (leather, brick, oak, rust) twice: once as `.ftex`, once as a bpy script that builds Blender shader nodes. Each case had three independent trials and identical prompts. Every file was run to a GLB and checked with the Khronos validator; a blind judge then scored the renders. These are our own measurements (M1 Max, Blender 3.0), not an independent audit. Protocol, scripts, every generated file and raw JSON: [`bench/tex-vs-bpy`](bench/tex-vs-bpy).
+The same model wrote four materials (leather, brick, oak and rust) twice each: once as `.ftex`, and once as a bpy script that builds Blender shader nodes. Every case had three independent trials with identical prompts. Each file was run to a GLB and checked with the Khronos validator, then a blind judge scored the renders. These are our own measurements, not an independent audit: M1 Max, Blender 5.3.1. Protocol, scripts, every generated file and the raw JSON: [`bench/tex-vs-bpy`](bench/tex-vs-bpy). The first run, made with Blender 3.0, is kept there too.
 
 | Model | Tool | Pass@3 | Runs passed | Code tokens | Script → GLB | Blind judge /10 |
 |---|---|---|---|---|---|---|
-| Sonnet | .ftex | 100% | 12/12 | 471 | 0.61 s | 6.3 |
-| Sonnet | bpy nodes | 100% | 11/12 | 2012 | 4.90 s | 5.8 |
-| Haiku (brick) | .ftex | 100% | 3/3 | 397 | 0.27 s | 7.3 |
-| Haiku (brick) | bpy nodes | 0% | 0/3 | 1777 | – | – |
+| Sonnet | .ftex | 100% | 12/12 | 472 | 0.83 s | 6.8 |
+| Sonnet | bpy nodes | 100% | 9/12 | 2022 | 1.92 s | 5.3 |
+| Haiku (brick) | .ftex | 100% | 2/3 | 355 | 0.29 s | 8.5 |
+| Haiku (brick) | bpy nodes | 100% | 3/3 | 1669 | 1.54 s | 3.0 |
 
-- **Where Blender wins:** leather and brick (brick 8/10 vs 6/10).
-- **Where `.ftex` wins:** oak and rust (oak 7.7 vs 3.5).
-- **Size:** a `.ftex` is about 4× shorter than the bpy script that does the same job.
-- **Haiku's failures:** all three bpy scripts called a node operation that does not exist.
+- **Scores per material (Sonnet), `.ftex` vs bpy:** `.ftex` scored higher on all four. Leather 5.7 vs 4.0, brick 8.0 vs 7.3, oak 6.7 vs 4.3, rust 7.0 vs 5.0.
+  - In the Blender 3.0 run, Blender won leather and brick (brick 8 vs 6).
+  - Between the two runs, the `.ftex` reference gained one rule: scale `p` by one constant on both axes.
+- **Failures:**
+  - Three of Sonnet's bpy scripts misused the Blender 5.3 API.
+  - One of Haiku's `.ftex` files mixed a `vec3` with a `vec2`. The compiler reported the line.
+  - Haiku's bpy bricks did run, but they stretch into stripes on two faces of the cube.
+- **Size:** a `.ftex` file is about 4× shorter than the bpy script that does the same job.
 
 ## Limits
 

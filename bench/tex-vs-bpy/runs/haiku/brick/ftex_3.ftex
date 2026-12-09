@@ -1,29 +1,31 @@
-# Red brick, running bond, 1 m x 1 m tile.
-# Real sizes: brick 21.5 x 6.5 cm, joint 1 cm.
-# scale 4: one tile = 4 x 4 pos units, so 1 pos unit = 0.25 m.
-# Horizontal pitch 1 unit = 0.25 m (4 brick columns per tile, joint 0.04 = 1 cm).
-# Vertical pitch 4/13 unit = 0.0769 m (13 courses per tile, joint 1 cm).
-# Whole-period pitches keep the tile seamless. Brick face is ~0.24 x 0.067 m.
+# Red brick wall, running bond. One tile = 1 m x 1 m.
+# scale 52: 1 p unit = 1/52 m (~19.2 mm). Whole periods per tile:
+#   brick pitch across = 13 p = 0.25 m (4 bricks per tile)
+#   course pitch       = 4 p  = 0.0769 m (13 courses per tile)
+# Joint = 0.52 p = 1 cm. Brick face = 24 cm x 6.7 cm (spec 21.5 x 6.5 cm;
+# stretched to keep whole periods over the tile).
 size 1024 tile
+scale 52
 aa 2
-scale 4
 
-b = bricks(pos, w=1, h=0.30769231, mortar=0.04, offset=0.5, jitter=0, bevel=0.06)
+param tint = #a0452e
 
-# Per-brick colour variation from the brick id
-v = b.id
-brick_tint = mix(#8e3a29, #b85c42, v)
-brick_grain = 0.9 + 0.2*perlin(pos*16)
-brick_c = brick_tint * brick_grain
+b = bricks(pos, w=13, h=4, mortar=0.52, offset=0.5)
 
-# Light grey mortar with slight variation
-mortar_c = #b7b4ac * (0.9 + 0.15*fbm(pos*8, oct=3))
+# colour varies brick to brick (b.id), with fine grain inside each brick
+tone = mix(#8a3424, #b65d40, b.id)
+tone = mix(tone, tint, 0.25)
+grain = 0.88 + 0.16*fbm(pos*0.8, oct=4) + 0.06*perlin(pos*6)
+brick_col = tone * grain * (1 - 0.15*b.edge)
 
-base = mix(mortar_c, brick_c, b.mask)
+# light grey mortar with slight texture
+mortar_col = #b9b6ae * (0.9 + 0.12*perlin(pos*4))
 
-# Bricks are matte-rough, mortar slightly rougher
-rough = mix(0.95, 0.8, b.mask)
+base = mix(mortar_col, brick_col, b.mask)
+
+# roughness: mortar more matte, brick slightly satin
+rough = mix(0.95, 0.78 + 0.1*perlin(pos*5), b.mask)
 metal = 0
 
-# Recessed mortar: about 1 cm below the face. Bump 1 = 3 cm, so the step is ~0.33
-height = mix(0.33, 0.67, b.mask)
+# recessed mortar joints, brick faces slightly irregular
+height = mix(0.28, 0.72, b.mask) + 0.03*perlin(pos*8)

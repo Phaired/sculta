@@ -1,176 +1,171 @@
 import bpy
 
 
-def _ramp(nodes, loc, stops):
-    n = nodes.new("ShaderNodeValToRGB")
-    n.location = loc
-    cr = n.color_ramp
-    # ensure enough elements
-    while len(cr.elements) < len(stops):
-        cr.elements.new(0.5)
-    for el, (pos, col) in zip(cr.elements, stops):
-        el.position = pos
-        el.color = col
-    return n
-
-
 def make_material():
     mat = bpy.data.materials.new("DarkBrownLeather")
     mat.use_nodes = True
     nt = mat.node_tree
-    nodes, links = nt.nodes, nt.links
-    nodes.clear()
+    nt.nodes.clear()
+    N = nt.nodes
+    L = nt.links
 
-    out = nodes.new("ShaderNodeOutputMaterial")
-    out.location = (1400, 0)
-    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.location = (1100, 0)
-    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    def node(t, x, y):
+        n = N.new(t)
+        n.location = (x, y)
+        return n
 
-    tc = nodes.new("ShaderNodeTexCoord")
-    tc.location = (-1400, 0)
+    def ramp(n, stops):
+        cr = n.color_ramp
+        while len(cr.elements) > len(stops):
+            cr.elements.remove(cr.elements[-1])
+        while len(cr.elements) < len(stops):
+            cr.elements.new(0.5)
+        for e, (p, c) in zip(cr.elements, stops):
+            e.position = p
+            e.color = c
 
-    # --- Pebbled grain: cell creases (distance to edge) plus cell shape ---
-    warp = nodes.new("ShaderNodeTexNoise")
-    warp.location = (-1150, 250)
-    warp.inputs["Scale"].default_value = 60.0
+    out = node("ShaderNodeOutputMaterial", 1400, 0)
+    bsdf = node("ShaderNodeBsdfPrincipled", 1100, 0)
+    L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    tc = node("ShaderNodeTexCoord", -1400, 0)
+
+    # Slight domain warp so pebbles are irregular
+    warp = node("ShaderNodeTexNoise", -1200, 200)
+    warp.inputs["Scale"].default_value = 90.0
     warp.inputs["Detail"].default_value = 2.0
-    warp.inputs["Roughness"].default_value = 0.5
-    links.new(tc.outputs["Object"], warp.inputs["Vector"])
+    L.new(tc.outputs["Object"], warp.inputs["Vector"])
+    wmix = node("ShaderNodeVectorMath", -1000, 200)
+    wmix.operation = "MULTIPLY_ADD"
+    wmix.inputs[1].default_value = (0.0012, 0.0012, 0.0012)
+    L.new(warp.outputs["Color"], wmix.inputs[0])
+    L.new(tc.outputs["Object"], wmix.inputs[2])
 
-    vmix = nodes.new("ShaderNodeMixRGB")
-    vmix.location = (-950, 200)
-    vmix.blend_type = "ADD"
-    vmix.inputs["Fac"].default_value = 0.0
-    links.new(tc.outputs["Object"], vmix.inputs["Color1"])
-    links.new(warp.outputs["Color"], vmix.inputs["Color2"])
-    # small distortion of the coordinates
-    vmix.inputs["Fac"].default_value = 0.012
+    # Fine pebbled grain (cells ~3 mm)
+    vor = node("ShaderNodeTexVoronoi", -800, 200)
+    vor.voronoi_dimensions = "3D"
+    vor.feature = "DISTANCE_TO_EDGE"
+    vor.inputs["Scale"].default_value = 330.0
+    vor.inputs["Randomness"].default_value = 1.0
+    L.new(wmix.outputs["Vector"], vor.inputs["Vector"])
 
-    vedge = nodes.new("ShaderNodeTexVoronoi")
-    vedge.location = (-700, 300)
-    vedge.voronoi_dimensions = "3D"
-    vedge.feature = "DISTANCE_TO_EDGE"
-    vedge.inputs["Scale"].default_value = 260.0
-    links.new(vmix.outputs["Color"], vedge.inputs["Vector"])
+    pebble = node("ShaderNodeValToRGB", -580, 200)
+    ramp(pebble, [(0.0, (0, 0, 0, 1)), (0.18, (1, 1, 1, 1))])
+    pebble.color_ramp.interpolation = "EASE"
 
-    vf1 = nodes.new("ShaderNodeTexVoronoi")
-    vf1.location = (-700, 0)
-    vf1.voronoi_dimensions = "3D"
-    vf1.feature = "F1"
-    vf1.inputs["Scale"].default_value = 260.0
-    links.new(vmix.outputs["Color"], vf1.inputs["Vector"])
+    # Micro noise for fine surface detail
+    micro = node("ShaderNodeTexNoise", -800, -100)
+    micro.inputs["Scale"].default_value = 900.0
+    micro.inputs["Detail"].default_value = 3.0
+    micro.inputs["Roughness"].default_value = 0.6
+    L.new(tc.outputs["Object"], micro.inputs["Vector"])
 
-    edge_ramp = _ramp(nodes, (-450, 300), [(0.0, (0, 0, 0, 1)), (0.12, (1, 1, 1, 1))])
-    links.new(vedge.outputs["Distance"], edge_ramp.inputs["Fac"])
+    hmix = node("ShaderNodeMath", -360, 150)
+    hmix.operation = "MULTIPLY_ADD"
+    hmix.inputs[1].default_value = 0.15
+    L.new(micro.outputs["Fac"], hmix.inputs[0])
+    hmix.inputs[1].default_value = 0.15
+    # height = pebble*0.85 + micro*0.15
+    hscale = node("ShaderNodeMath", -360, 300)
+    hscale.operation = "MULTIPLY"
+    hscale.inputs[1].default_value = 0.85
+    L.new(pebble.outputs["Color"], hscale.inputs[0])
+    hadd = node("ShaderNodeMath", -160, 200)
+    hadd.operation = "ADD"
+    mm = node("ShaderNodeMath", -360, -20)
+    mm.operation = "MULTIPLY"
+    mm.inputs[1].default_value = 0.15
+    L.new(micro.outputs["Fac"], mm.inputs[0])
+    L.new(hscale.outputs["Value"], hadd.inputs[0])
+    L.new(mm.outputs["Value"], hadd.inputs[1])
+    # remove unused node
+    N.remove(hmix)
 
-    f1_ramp = _ramp(nodes, (-450, 0), [(0.0, (1, 1, 1, 1)), (0.9, (0.6, 0.6, 0.6, 1))])
-    links.new(vf1.outputs["Distance"], f1_ramp.inputs["Fac"])
-
-    pebble = nodes.new("ShaderNodeMixRGB")
-    pebble.location = (-200, 200)
-    pebble.blend_type = "MULTIPLY"
-    pebble.inputs["Fac"].default_value = 1.0
-    links.new(edge_ramp.outputs["Color"], pebble.inputs["Color1"])
-    links.new(f1_ramp.outputs["Color"], pebble.inputs["Color2"])
-
-    # fine micro-grain
-    fine = nodes.new("ShaderNodeTexNoise")
-    fine.location = (-700, -300)
-    fine.inputs["Scale"].default_value = 900.0
-    fine.inputs["Detail"].default_value = 3.0
-    fine.inputs["Roughness"].default_value = 0.6
-    links.new(tc.outputs["Object"], fine.inputs["Vector"])
-
-    height = nodes.new("ShaderNodeMixRGB")
-    height.location = (50, 150)
-    height.blend_type = "MIX"
-    height.inputs["Fac"].default_value = 0.2
-    links.new(pebble.outputs["Color"], height.inputs["Color1"])
-    links.new(fine.outputs["Fac"], height.inputs["Color2"])
-
-    bump = nodes.new("ShaderNodeBump")
-    bump.location = (800, -250)
+    bump = node("ShaderNodeBump", 800, -300)
     bump.inputs["Strength"].default_value = 0.6
     bump.inputs["Distance"].default_value = 0.002
-    links.new(height.outputs["Color"], bump.inputs["Height"])
-    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    L.new(hadd.outputs["Value"], bump.inputs["Height"])
+    L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    # --- Worn patches: large-scale noise ---
-    wn = nodes.new("ShaderNodeTexNoise")
-    wn.location = (-700, -650)
-    wn.inputs["Scale"].default_value = 3.5
-    wn.inputs["Detail"].default_value = 5.0
-    wn.inputs["Roughness"].default_value = 0.6
-    wn.inputs["Distortion"].default_value = 0.5
-    links.new(tc.outputs["Object"], wn.inputs["Vector"])
+    # Worn patches mask: large noise, thresholded, broken up with mid noise
+    big = node("ShaderNodeTexNoise", -800, -450)
+    big.inputs["Scale"].default_value = 3.5
+    big.inputs["Detail"].default_value = 5.0
+    big.inputs["Roughness"].default_value = 0.6
+    L.new(tc.outputs["Object"], big.inputs["Vector"])
 
-    wn2 = nodes.new("ShaderNodeTexNoise")
-    wn2.location = (-700, -900)
-    wn2.inputs["Scale"].default_value = 18.0
-    wn2.inputs["Detail"].default_value = 4.0
-    wn2.inputs["Roughness"].default_value = 0.6
-    links.new(tc.outputs["Object"], wn2.inputs["Vector"])
+    mid = node("ShaderNodeTexNoise", -800, -700)
+    mid.inputs["Scale"].default_value = 25.0
+    mid.inputs["Detail"].default_value = 4.0
+    L.new(tc.outputs["Object"], mid.inputs["Vector"])
 
-    wmix = nodes.new("ShaderNodeMixRGB")
-    wmix.location = (-450, -700)
-    wmix.blend_type = "MIX"
-    wmix.inputs["Fac"].default_value = 0.3
-    links.new(wn.outputs["Fac"], wmix.inputs["Color1"])
-    links.new(wn2.outputs["Fac"], wmix.inputs["Color2"])
+    comb = node("ShaderNodeMath", -560, -520)
+    comb.operation = "MULTIPLY_ADD"
+    comb.inputs[1].default_value = 0.35
+    L.new(mid.outputs["Fac"], comb.inputs[0])
+    comb.inputs[2].default_value = 0.0
+    sub = node("ShaderNodeMath", -560, -380)
+    sub.operation = "ADD"
+    L.new(big.outputs["Fac"], sub.inputs[0])
+    L.new(comb.outputs["Value"], sub.inputs[1])
 
-    wear = _ramp(nodes, (-200, -700), [(0.5, (0, 0, 0, 1)), (0.62, (1, 1, 1, 1))])
-    links.new(wmix.outputs["Color"], wear.inputs["Fac"])
+    wear = node("ShaderNodeValToRGB", -340, -450)
+    ramp(wear, [(0.62, (0, 0, 0, 1)), (0.82, (1, 1, 1, 1))])
+    wear.color_ramp.interpolation = "LINEAR"
+    L.new(sub.outputs["Value"], wear.inputs["Fac"])
 
-    # --- Colour ---
-    # per-cell variation
-    cell_var = _ramp(nodes, (-200, -400), [(0.0, (0.55, 0.55, 0.55, 1)), (1.0, (1, 1, 1, 1))])
-    links.new(vf1.outputs["Distance"], cell_var.inputs["Fac"])
+    # Worn patches show more on raised pebble tops
+    wmul = node("ShaderNodeMath", -120, -450)
+    wmul.operation = "MULTIPLY"
+    L.new(wear.outputs["Color"], wmul.inputs[0])
+    wmul.inputs[1].default_value = 1.0
+    wtop = node("ShaderNodeMath", -120, -300)
+    wtop.operation = "MULTIPLY_ADD"
+    wtop.inputs[1].default_value = 0.5
+    wtop.inputs[2].default_value = 0.5
+    L.new(pebble.outputs["Color"], wtop.inputs[0])
+    L.new(wtop.outputs["Value"], wmul.inputs[1])
 
-    base = nodes.new("ShaderNodeMixRGB")
-    base.location = (100, -450)
-    base.blend_type = "MULTIPLY"
-    base.inputs["Fac"].default_value = 0.0
-    base.inputs["Color1"].default_value = (0.055, 0.028, 0.014, 1.0)
-    base.inputs["Color2"].default_value = (1, 1, 1, 1)
-    base.inputs["Fac"].default_value = 0.35
-    links.new(pebble.outputs["Color"], base.inputs["Color2"])
+    # Colour
+    col = node("ShaderNodeMix", 300, 150)
+    col.data_type = "RGBA"
+    col.inputs[6].default_value = (0.055, 0.027, 0.014, 1.0)
+    col.inputs[7].default_value = (0.17, 0.095, 0.052, 1.0)
+    L.new(wmul.outputs["Value"], col.inputs[0])
 
-    worn_col = nodes.new("ShaderNodeMixRGB")
-    worn_col.location = (400, -450)
-    worn_col.blend_type = "MIX"
-    worn_col.inputs["Color2"].default_value = (0.19, 0.095, 0.045, 1.0)
-    links.new(wear.outputs["Color"], worn_col.inputs["Fac"])
-    links.new(base.outputs["Color"], worn_col.inputs["Color1"])
+    # Darker in pebble grooves
+    cav = node("ShaderNodeMix", 550, 150)
+    cav.data_type = "RGBA"
+    cav.inputs[7].default_value = (0.02, 0.01, 0.006, 1.0)
+    L.new(pebble.outputs["Color"], cav.inputs[0])
+    inv = node("ShaderNodeMath", 300, 350)
+    inv.operation = "SUBTRACT"
+    inv.inputs[0].default_value = 1.0
+    inv.inputs[1].default_value = 0.0
+    L.new(pebble.outputs["Color"], inv.inputs[1])
+    scale = node("ShaderNodeMath", 420, 350)
+    scale.operation = "MULTIPLY"
+    scale.inputs[1].default_value = 0.6
+    L.new(inv.outputs["Value"], scale.inputs[0])
+    L.new(scale.outputs["Value"], cav.inputs[0])
+    L.new(col.outputs[2], cav.inputs[6])
+    L.new(cav.outputs[2], bsdf.inputs["Base Color"])
 
-    links.new(worn_col.outputs["Color"], bsdf.inputs["Base Color"])
-
-    # --- Roughness: semi-matte, worn areas a bit smoother/shinier-lighter ---
-    rough = nodes.new("ShaderNodeMapRange")
-    rough.location = (400, -750)
-    rough.inputs["From Min"].default_value = 0.0
-    rough.inputs["From Max"].default_value = 1.0
-    rough.inputs["To Min"].default_value = 0.5
-    rough.inputs["To Max"].default_value = 0.68
-    links.new(wear.outputs["Color"], rough.inputs["Value"])
-
-    rmod = nodes.new("ShaderNodeMath")
-    rmod.location = (650, -750)
-    rmod.operation = "ADD"
-    links.new(rough.outputs["Result"], rmod.inputs[0])
-    rmod.inputs[1].default_value = 0.0
-    links.new(fine.outputs["Fac"], rmod.inputs[1])
-    # scale fine noise contribution down
-    rscale = nodes.new("ShaderNodeMath")
-    rscale.location = (500, -950)
-    rscale.operation = "MULTIPLY"
-    rscale.inputs[1].default_value = 0.08
-    links.new(fine.outputs["Fac"], rscale.inputs[0])
-    links.new(rscale.outputs["Value"], rmod.inputs[1])
-
-    links.new(rmod.outputs["Value"], bsdf.inputs["Roughness"])
+    # Roughness: semi-matte, rougher where worn
+    rmix = node("ShaderNodeMath", 550, -150)
+    rmix.operation = "MULTIPLY_ADD"
+    rmix.inputs[1].default_value = 0.15
+    rmix.inputs[2].default_value = 0.5
+    L.new(wmul.outputs["Value"], rmix.inputs[0])
+    rn = node("ShaderNodeMath", 800, -150)
+    rn.operation = "MULTIPLY_ADD"
+    rn.inputs[1].default_value = 0.1
+    L.new(micro.outputs["Fac"], rn.inputs[0])
+    L.new(rmix.outputs["Value"], rn.inputs[2])
+    L.new(rn.outputs["Value"], bsdf.inputs["Roughness"])
 
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular"].default_value = 0.35
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.4
 
     return mat

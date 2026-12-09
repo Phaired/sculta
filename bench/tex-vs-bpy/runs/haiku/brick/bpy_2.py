@@ -1,19 +1,14 @@
-"""Procedural red brick wall, running bond, for Blender 3.0 (bpy).
+"""Procedural red brick wall, running bond, for Blender 5.3 (bpy).
 
-Real-world dimensions (metres):
+Real-world sizes (metres):
   brick  0.215 x 0.065
   joint  0.010 (light grey, recessed)
-  pitch  0.225 horizontal, 0.075 per course (running bond: every other
-         course is offset by half a brick, i.e. 0.1125 m).
+Texture coordinates: Object space (metres; the sample object is a 1 m cube).
+The wall plane is taken as X (horizontal) / Z (vertical).
 
-Object texture coordinates are in metres, so the 1 m cube maps directly
-onto the wall pattern. Each face is projected onto the wall plane by
-blending between the object-space axes using the object-space normal:
-  - faces normal to Y (and Z-normal faces) use X as the horizontal axis
-  - faces normal to X use Y as the horizontal axis
-  - the vertical axis is Z, except on Z-normal (top/bottom) faces where it is Y.
-
-Only shader nodes are used; no image files.
+make_material() returns a bpy.types.Material whose node tree is fully
+procedural (no image files): Principled BSDF -> Material Output, with the
+relief driven through a Bump node into the Normal input.
 """
 
 import bpy
@@ -21,133 +16,138 @@ import bpy
 BRICK_W = 0.215
 BRICK_H = 0.065
 JOINT = 0.010
-PITCH_X = BRICK_W + JOINT          # 0.225 m
-PITCH_Y = BRICK_H + JOINT          # 0.075 m
-FRAC_X = BRICK_W / PITCH_X         # brick occupies this fraction of a horizontal cell
-FRAC_Y = BRICK_H / PITCH_Y         # brick occupies this fraction of a course
+PITCH_U = BRICK_W + JOINT   # 0.225 m: one brick plus one joint, horizontally
+PITCH_V = BRICK_H + JOINT   # 0.075 m: one course including its joint
 
-MORTAR_RGB = (0.42, 0.42, 0.40, 1.0)     # light grey mortar (linear)
-BRICK_DARK_RGB = (0.26, 0.045, 0.025, 1.0)
-BRICK_LIGHT_RGB = (0.40, 0.09, 0.05, 1.0)
-BRICK_TINT_RGB = (0.33, 0.13, 0.06, 1.0)
+MORTAR_COLOUR = (0.56, 0.55, 0.53, 1.0)   # light grey mortar
+BRICK_DARK = (0.34, 0.085, 0.055, 1.0)    # per-brick colour range, dark end
+BRICK_LIGHT = (0.60, 0.20, 0.13, 1.0)     # per-brick colour range, light end
 
+ROUGH_BRICK = 0.72
+ROUGH_MORTAR = 0.92
 
-def _out(v):
-    """Return the output socket for a node, or a (node, key) tuple."""
-    if isinstance(v, tuple):
-        return v[0].outputs[v[1]]
-    return v.outputs[0]
+NOISE_SCALE = 60.0       # surface grain, roughly 1.7 cm features
+BUMP_STRENGTH = 0.35     # tune against the 1024 px normal bake
+BUMP_DISTANCE = 0.005
 
 
-def _link_or_value(links, v, socket):
-    if isinstance(v, (int, float)):
-        socket.default_value = float(v)
+def _math(nodes, links, op, a, b=None):
+    """Add a Math node; a and b are sockets or float constants."""
+    n = nodes.new("ShaderNodeMath")
+    n.operation = op
+    for i, v in enumerate((a, b)):
+        if v is None:
+            continue
+        if isinstance(v, bpy.types.NodeSocket):
+            links.new(v, n.inputs[i])
+        else:
+            n.inputs[i].default_value = float(v)
+    return n.outputs[0]
+
+
+def _mix(nodes, links, fac, a, b, kind):
+    """Add a Mix node (kind 'FLOAT' or 'RGBA'); a and b are sockets or constants."""
+    m = nodes.new("ShaderNodeMix")
+    m.data_type = kind
+    fac_in = [s for s in m.inputs if s.name == "Factor" and s.type == "VALUE"][0]
+    links.new(fac, fac_in)
+    if kind == "RGBA":
+        in_a = [s for s in m.inputs if s.name == "A" and s.type == "RGBA"][0]
+        in_b = [s for s in m.inputs if s.name == "B" and s.type == "RGBA"][0]
+        out = [s for s in m.outputs if s.type == "RGBA"][0]
     else:
-        links.new(_out(v), socket)
+        in_a = [s for s in m.inputs if s.name == "A" and s.type == "VALUE"][0]
+        in_b = [s for s in m.inputs if s.name == "B" and s.type == "VALUE"][0]
+        out = [s for s in m.outputs if s.type == "VALUE"][0]
+    for sock, val in ((in_a, a), (in_b, b)):
+        if isinstance(val, bpy.types.NodeSocket):
+            links.new(val, sock)
+        else:
+            sock.default_value = val
+    return out
 
 
-def make_material():
-    mat = bpy.data.materials.new("Brick_RunningBond_Red")
+def make_material(name="Brick_Red_Running_Bond"):
+    mat = bpy.data.materials.new(name)
     mat.use_nodes = True
-    nt = mat.node_tree
-    nodes = nt.nodes
-    links = nt.links
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
     for n in list(nodes):
         nodes.remove(n)
 
-    def M(op, a=None, b=None):
-        n = nodes.new("ShaderNodeMath")
-        n.operation = op
-        if a is not None:
-            _link_or_value(links, a, n.inputs[0])
-        if b is not None:
-            _link_or_value(links, b, n.inputs[1])
-        return n
-
-    def SEP(v):
-        n = nodes.new("ShaderNodeSeparateXYZ")
-        links.new(_out(v), n.inputs[0])
-        return n
-
-    # ---- Coordinates: object space (metres) projected onto the wall ----
-    tc = nodes.new("ShaderNodeTexCoord")
-    so = SEP((tc, "Object"))
-    sn = SEP((tc, "Normal"))
-
-    ax = M("ABSOLUTE", (sn, "X"))
-    ay = M("ABSOLUTE", (sn, "Y"))
-    az = M("ABSOLUTE", (sn, "Z"))
-
-    # horizontal = x on Y-facing and Z-facing faces, y on X-facing faces
-    wyz = M("ADD", ay, az)
-    h = M("ADD",
-          M("MULTIPLY", (so, "X"), wyz),
-          M("MULTIPLY", (so, "Y"), ax))
-
-    # vertical = z, except on Z-facing faces where it is y
-    omz = M("SUBTRACT", 1.0, az)
-    v = M("ADD",
-          M("MULTIPLY", (so, "Z"), omz),
-          M("MULTIPLY", (so, "Y"), az))
-
-    # ---- Running bond layout ----
-    vq = M("DIVIDE", v, PITCH_Y)                 # course coordinate (float)
-    course = M("FLOOR", vq)                      # course index
-    row_offset = M("MULTIPLY",
-                   M("FRACTION", M("MULTIPLY", course, 0.5)),
-                   PITCH_X)                      # 0 or half a brick pitch
-    hp = M("DIVIDE", M("ADD", h, row_offset), PITCH_X)   # brick column coordinate
-    brick_col = M("FLOOR", hp)
-    fx = M("FRACTION", hp)
-    fy = M("FRACTION", vq)
-
-    in_x = M("LESS_THAN", fx, FRAC_X)
-    in_y = M("LESS_THAN", fy, FRAC_Y)
-    brick_mask = M("MULTIPLY", in_x, in_y)       # 1 on brick, 0 on mortar
-
-    # ---- Per-brick random value (hash of brick cell index) ----
-    def hash_node(k1, k2):
-        s = M("ADD",
-              M("MULTIPLY", brick_col, k1),
-              M("MULTIPLY", course, k2))
-        return M("FRACTION", M("MULTIPLY", M("SINE", s), 43758.5453))
-
-    rnd1 = hash_node(12.9898, 78.233)
-    rnd2 = hash_node(39.346, 11.135)
-
-    # ---- Base colour ----
-    mix_a = nodes.new("ShaderNodeMixRGB")        # brightness variation per brick
-    links.new(_out(rnd1), mix_a.inputs[0])
-    mix_a.inputs[1].default_value = BRICK_DARK_RGB
-    mix_a.inputs[2].default_value = BRICK_LIGHT_RGB
-
-    mix_b = nodes.new("ShaderNodeMixRGB")        # slight hue variation per brick
-    links.new(_out(M("MULTIPLY", rnd2, 0.3)), mix_b.inputs[0])
-    links.new(_out(mix_a), mix_b.inputs[1])
-    mix_b.inputs[2].default_value = BRICK_TINT_RGB
-
-    mix_c = nodes.new("ShaderNodeMixRGB")        # mortar vs brick
-    links.new(_out(brick_mask), mix_c.inputs[0])
-    mix_c.inputs[1].default_value = MORTAR_RGB
-    links.new(_out(mix_b), mix_c.inputs[2])
-
-    # ---- Roughness: brick ~0.85, mortar ~0.95 ----
-    rough = M("SUBTRACT", 0.95, M("MULTIPLY", brick_mask, 0.1))
-
-    # ---- Relief: brick raised, mortar recessed ----
-    bump = nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.3
-    bump.inputs["Distance"].default_value = 0.01
-    links.new(_out(brick_mask), bump.inputs["Height"])
-
-    # ---- Principled BSDF and output ----
-    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
     out = nodes.new("ShaderNodeOutputMaterial")
-
-    links.new(_out(mix_c), bsdf.inputs["Base Color"])
-    links.new(_out(rough), bsdf.inputs["Roughness"])
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
     bsdf.inputs["Metallic"].default_value = 0.0
-    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    # Wall-plane coordinates in metres, shifted to be positive.
+    tc = nodes.new("ShaderNodeTexCoord")
+    sep = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(tc.outputs["Object"], sep.inputs["Vector"])
+    u = _math(nodes, links, "ADD", sep.outputs["X"], 0.5)
+    v = _math(nodes, links, "ADD", sep.outputs["Z"], 0.5)
+
+    # Course index and running-bond offset (half a brick on odd courses).
+    row_f = _math(nodes, links, "DIVIDE", v, PITCH_V)
+    row = _math(nodes, links, "FLOOR", row_f)
+    odd = _math(nodes, links, "FRACT", _math(nodes, links, "MULTIPLY", row, 0.5))
+    offset = _math(nodes, links, "MULTIPLY", odd, PITCH_U)   # 0 or 0.1125 m
+    ua = _math(nodes, links, "ADD", u, offset)
+
+    # Cell coordinates and position inside the cell.
+    cu = _math(nodes, links, "DIVIDE", ua, PITCH_U)
+    col = _math(nodes, links, "FLOOR", cu)
+    fu = _math(nodes, links, "FRACT", cu)
+    fv = _math(nodes, links, "FRACT", row_f)
+
+    # Joint mask: 1 inside the 1 cm mortar strip on the right/top of each brick.
+    mortar_u = _math(nodes, links, "GREATER_THAN", fu, BRICK_W / PITCH_U)
+    mortar_v = _math(nodes, links, "GREATER_THAN", fv, BRICK_H / PITCH_V)
+    mortar = _math(nodes, links, "MAXIMUM", mortar_u, mortar_v)
+
+    # Per-brick random value from a hash of the cell id.
+    s = _math(
+        nodes, links, "ADD",
+        _math(nodes, links, "MULTIPLY", col, 12.9898),
+        _math(nodes, links, "MULTIPLY", row, 78.233),
+    )
+    rnd = _math(
+        nodes, links, "FRACT",
+        _math(nodes, links, "MULTIPLY", _math(nodes, links, "SINE", s), 43758.5453),
+    )
+
+    # Brick colour varies from brick to brick.
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = BRICK_DARK
+    ramp.color_ramp.elements[1].position = 1.0
+    ramp.color_ramp.elements[1].color = BRICK_LIGHT
+    links.new(rnd, ramp.inputs["Fac"])
+    brick_col = ramp.outputs["Color"]
+
+    # Fine surface grain, used for roughness-independent relief only.
+    noise = nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = NOISE_SCALE
+    noise.inputs["Detail"].default_value = 4.0
+    links.new(tc.outputs["Object"], noise.inputs["Vector"])
+    noise_fac = noise.outputs["Fac"]
+
+    # Surface inputs of the Principled BSDF.
+    base = _mix(nodes, links, mortar, brick_col, MORTAR_COLOUR, "RGBA")
+    rough = _mix(nodes, links, mortar, ROUGH_BRICK, ROUGH_MORTAR, "FLOAT")
+    links.new(base, bsdf.inputs["Base Color"])
+    links.new(rough, bsdf.inputs["Roughness"])
+
+    # Relief: joints are recessed below the brick faces, plus light grain.
+    height = _math(
+        nodes, links, "ADD",
+        _math(nodes, links, "SUBTRACT", 1.0, mortar),
+        _math(nodes, links, "MULTIPLY", noise_fac, 0.03),
+    )
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = BUMP_STRENGTH
+    bump.inputs["Distance"].default_value = BUMP_DISTANCE
+    links.new(height, bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     return mat

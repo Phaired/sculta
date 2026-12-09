@@ -1,0 +1,32 @@
+size 1024 tile
+aa 2
+bump 1
+
+# running bond: 4 bricks across, 14 courses per metre
+p = vec(uv.x*8, uv.y*14)
+b = bricks(p, w=2, h=1, mortar=0.12, offset=0.5, bevel=0.1)
+
+# per-brick colour variation
+r = hash(b.id*57.3 + 0.11)
+g = hash(b.id*91.7 + 0.37)
+t = hash(b.id*13.9 + 0.71)
+brick_a = #a8442f
+brick_b = #8a3324
+brick_c = #b85a3c
+bc = mix(mix(brick_a, brick_b, r), brick_c, 0.5*t)
+bc = bc * (0.85 + 0.3*g)
+
+# surface grain within each brick
+n = fbm(uv*vec(16,28), oct=4)
+fine = perlin(uv*vec(64,112))
+bc = bc * (0.88 + 0.22*n) * (0.94 + 0.1*fine)
+bc = mix(bc, bc*vec(0.8,0.78,0.75), 0.35*smoothstep(0.55,0.9,fbm(uv*vec(9,17)+3, oct=3)))
+
+# mortar: light grey, sandy
+m = mix(#b4b1aa, #cfccc4, perlin(uv*vec(120,120)))
+m = m * (0.9 + 0.15*fbm(uv*vec(24,24), oct=3))
+
+mask = b.mask
+base = mix(m, bc, mask)
+rough = mix(0.95, 0.78, mask) + 0.05*n
+height = mix(0.15, 0.85 + 0.08*(n-0.5) + 0.03*(fine-0.5), mask) * (0.5 + 0.5*smoothstep(0.0, 0.06, b.edge)) + 0.0

@@ -1,0 +1,41 @@
+size 1024 tile
+# Dark brown aged leather: fine pebbled grain, lighter worn patches, semi-matte
+
+p = pos * 1
+# distort the cell layout so pebbles are irregular
+q = warp(p * 8, amount=0.25, oct=2, freq=1)
+v = voronoi(q * 28, jitter=0.9)
+v2 = voronoi(p * 90, jitter=1)
+
+# pebble dome and creases between cells
+dome = smoothstep(0.0, 0.28, v.edge)
+fine = smoothstep(0.0, 0.2, v2.edge)
+cellvar = hash(v.id * 97)
+
+# worn patches: low-frequency mask
+wn = fbm(p * 4, oct=5)
+wn2 = fbm(p * 12 + 3, oct=3)
+worn = smoothstep(0.52, 0.68, wn * 0.8 + wn2 * 0.2)
+
+# large soft creases / wrinkles
+crease = ridged(p * 6, oct=4)
+wr = smoothstep(0.6, 0.95, crease)
+
+# height: pebbles flattened where worn
+pebble = dome * (1 - 0.45 * worn) * 0.7 + fine * 0.15
+h = 0.25 + pebble * 0.5 + 0.1 * fbm(p * 40, oct=2) - 0.08 * wr
+height = clamp(h, 0, 1)
+
+dark = rgb(0.16, 0.085, 0.05)
+mid = rgb(0.27, 0.15, 0.08)
+light = rgb(0.45, 0.29, 0.17)
+
+c = mix(dark, mid, dome * 0.8 + 0.2 * cellvar)
+c = c * (0.85 + 0.3 * fbm(p * 6, oct=4))
+c = mix(c, light, worn * (0.5 + 0.4 * dome))
+# darker grime in creases between pebbles and wrinkles
+c = c * (1 - 0.35 * (1 - dome)) * (1 - 0.2 * wr)
+base = c
+
+# semi-matte, slightly smoother/shinier on worn high spots, rougher in crevices
+rough = clamp(0.62 - 0.12 * worn * dome + 0.12 * (1 - dome) + 0.04 * (cellvar - 0.5), 0.35, 0.85)

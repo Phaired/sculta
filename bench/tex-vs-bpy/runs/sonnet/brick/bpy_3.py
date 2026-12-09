@@ -1,205 +1,142 @@
 import bpy
 
-BRICK_L = 0.215
-BRICK_H = 0.065
-JOINT = 0.01
-PITCH_U = BRICK_L + JOINT   # 0.225
-PITCH_V = BRICK_H + JOINT   # 0.075
-
 
 def make_material():
-    mat = bpy.data.materials.new("RedBrickRunningBond")
+    mat = bpy.data.materials.new("RedBrickWall")
     mat.use_nodes = True
     nt = mat.node_tree
     nodes, links = nt.nodes, nt.links
     nodes.clear()
 
-    def node(kind, x=0, y=0):
-        n = nodes.new(kind)
+    def new(idname, x, y, **props):
+        n = nodes.new(idname)
         n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
         return n
 
-    def connect(a, b):
-        """Link socket/value a into input socket b."""
-        if a is None:
-            return
-        if hasattr(a, "links") or hasattr(a, "node"):
-            links.new(a, b)
-        else:
-            b.default_value = a
+    out = new("ShaderNodeOutputMaterial", 1800, 0)
+    bsdf = new("ShaderNodeBsdfPrincipled", 1500, 0)
+    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    bsdf.inputs["Metallic"].default_value = 0.0
 
-    def math(op, a, b=None, clamp=False, c=None):
-        n = node("ShaderNodeMath")
-        n.operation = op
-        n.use_clamp = clamp
-        connect(a, n.inputs[0])
-        if b is not None:
-            connect(b, n.inputs[1])
-        if c is not None:
-            connect(c, n.inputs[2])
-        return n.outputs[0]
+    tc = new("ShaderNodeTexCoord", -1600, 0)
 
-    # ---- coordinates -------------------------------------------------
-    tc = node("ShaderNodeTexCoord")
-    sep = node("ShaderNodeSeparateXYZ")
-    links.new(tc.outputs["Object"], sep.inputs[0])
-    X, Y, Z = sep.outputs[0], sep.outputs[1], sep.outputs[2]
+    # Face selection weights from object-space normal (cube faces are axis aligned)
+    nsep = new("ShaderNodeSeparateXYZ", -1400, 300)
+    links.new(tc.outputs["Normal"], nsep.inputs["Vector"])
+    weights = []
+    for i, axis in enumerate(("X", "Y", "Z")):
+        ab = new("ShaderNodeMath", -1200, 400 - 120 * i, operation="ABSOLUTE")
+        links.new(nsep.outputs[axis], ab.inputs[0])
+        gt = new("ShaderNodeMath", -1000, 400 - 120 * i, operation="GREATER_THAN")
+        links.new(ab.outputs[0], gt.inputs[0])
+        gt.inputs[1].default_value = 0.5
+        weights.append(gt)
 
-    sepn = node("ShaderNodeSeparateXYZ")
-    links.new(tc.outputs["Normal"], sepn.inputs[0])
-    nz = math('ABSOLUTE', sepn.outputs[2])
-    top = math('GREATER_THAN', nz, 0.5)  # 1 on top/bottom faces
+    psep = new("ShaderNodeSeparateXYZ", -1400, -100)
+    links.new(tc.outputs["Object"], psep.inputs["Vector"])
 
-    # side faces: u = x + y (one of them constant), v = z
-    # top/bottom faces: u = x, v = y
-    u = math('SUBTRACT', math('ADD', X, Y), math('MULTIPLY', top, Y))
-    v = math('ADD', Z, math('MULTIPLY', top, math('SUBTRACT', Y, Z)))
+    def planar(u, v, x, y):
+        c = new("ShaderNodeCombineXYZ", x, y)
+        links.new(psep.outputs[u], c.inputs["X"])
+        links.new(psep.outputs[v], c.inputs["Y"])
+        return c
 
-    # ---- running bond layout ----------------------------------------
-    rv = math('DIVIDE', v, PITCH_V)
-    row = math('FLOOR', rv)
-    fv = math('MULTIPLY', math('FRACT', rv), PITCH_V)
+    # (u, v) with v being the vertical axis for the side faces
+    planes = [("Y", "Z"), ("X", "Z"), ("X", "Y")]
+    vecs = [planar(u, v, -1000, -200 - 150 * i) for i, (u, v) in enumerate(planes)]
 
-    odd = math('MULTIPLY', math('FRACT', math('MULTIPLY', row, 0.5)), 2.0)  # 0/1
-    u_shift = math('ADD', u, math('MULTIPLY', odd, PITCH_U * 0.5))
-    ru = math('DIVIDE', u_shift, PITCH_U)
-    col = math('FLOOR', ru)
-    fu = math('MULTIPLY', math('FRACT', ru), PITCH_U)
+    def brick(vec, x, y, c1, c2, mortar):
+        b = new("ShaderNodeTexBrick", x, y, offset=0.5, offset_frequency=2,
+                squash=1.0, squash_frequency=2)
+        links.new(vec.outputs["Vector"], b.inputs["Vector"])
+        b.inputs["Color1"].default_value = c1
+        b.inputs["Color2"].default_value = c2
+        b.inputs["Mortar"].default_value = mortar
+        b.inputs["Scale"].default_value = 1.0
+        b.inputs["Mortar Size"].default_value = 0.01
+        b.inputs["Mortar Smooth"].default_value = 0.08
+        b.inputs["Bias"].default_value = 0.0
+        b.inputs["Brick Width"].default_value = 0.215
+        b.inputs["Row Height"].default_value = 0.065
+        return b
 
-    half = JOINT * 0.5
-    # distance (m) inside the brick rectangle; negative in the joint
-    du = math('MINIMUM', math('SUBTRACT', fu, half),
-              math('SUBTRACT', PITCH_U - half, fu))
-    dv = math('MINIMUM', math('SUBTRACT', fv, half),
-              math('SUBTRACT', PITCH_V - half, fv))
-    dist = math('MINIMUM', du, dv)
+    def blend3(items, x, y):
+        """items: three color outputs; weights exclusive."""
+        m1 = new("ShaderNodeMix", x, y, data_type="RGBA")
+        links.new(weights[1].outputs[0], m1.inputs[0])
+        links.new(items[0], m1.inputs[6])
+        links.new(items[1], m1.inputs[7])
+        m2 = new("ShaderNodeMix", x + 200, y, data_type="RGBA")
+        links.new(weights[2].outputs[0], m2.inputs[0])
+        links.new(m1.outputs[2], m2.inputs[6])
+        links.new(items[2], m2.inputs[7])
+        return m2.outputs[2]
 
-    # anti-aliased mask for colour (about 1 mm transition)
-    mask = math('ADD', math('MULTIPLY', dist, 600.0), 0.5, clamp=True)
-    # softer ramp for relief with slightly rounded brick arrises
-    edge = math('ADD', math('MULTIPLY', dist, 300.0), 0.0, clamp=True)
-    edge = math('MULTIPLY', edge, math('SUBTRACT', 2.0, edge))  # ease out
+    grey = (0.55, 0.55, 0.53, 1.0)
+    c1 = (0.30, 0.055, 0.035, 1.0)
+    c2 = (0.62, 0.17, 0.09, 1.0)
 
-    # ---- per-brick random --------------------------------------------
-    cid = node("ShaderNodeCombineXYZ")
-    links.new(math('ADD', col, 0.5), cid.inputs[0])
-    links.new(math('ADD', row, 0.5), cid.inputs[1])
-    cid.inputs[2].default_value = 0.5
+    col_outs, mask_outs = [], []
+    for i, v in enumerate(vecs):
+        cb = brick(v, -700, -100 - 300 * i, c1, c2, grey)
+        col_outs.append(cb.outputs["Color"])
+        mb = brick(v, -700, -1000 - 300 * i, (1, 1, 1, 1), (1, 1, 1, 1), (0, 0, 0, 1))
+        mask_outs.append(mb.outputs["Color"])
 
-    def white(offset, name):
-        w = node("ShaderNodeTexWhiteNoise")
-        w.noise_dimensions = '3D'
-        if offset:
-            a = node("ShaderNodeVectorMath")
-            a.operation = 'ADD'
-            links.new(cid.outputs[0], a.inputs[0])
-            a.inputs[1].default_value = (offset, offset * 0.7, offset * 1.3)
-            links.new(a.outputs[0], w.inputs[0])
-        else:
-            links.new(cid.outputs[0], w.inputs[0])
-        return w.outputs["Value"]
+    brick_col = blend3(col_outs, -300, -100)
+    mask_rgb = blend3(mask_outs, -300, -1000)
+    msep = new("ShaderNodeSeparateColor", -50, -1000)
+    links.new(mask_rgb, msep.inputs["Color"])
+    mask = msep.outputs["Red"]  # 1 on brick, 0 in mortar
 
-    r1 = white(0.0, "r1")
-    r2 = white(37.3, "r2")
-    r3 = white(71.9, "r3")
+    # Fine grain noise
+    noise = new("ShaderNodeTexNoise", -300, 400, noise_dimensions="3D")
+    links.new(tc.outputs["Object"], noise.inputs["Vector"])
+    noise.inputs["Scale"].default_value = 60.0
+    noise.inputs["Detail"].default_value = 6.0
+    noise.inputs["Roughness"].default_value = 0.6
 
-    # brick colour: ramp from dark brown-red to orange-red
-    ramp = node("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.0
-    ramp.color_ramp.elements[0].color = (0.30, 0.07, 0.04, 1.0)
-    ramp.color_ramp.elements[1].position = 1.0
-    ramp.color_ramp.elements[1].color = (0.58, 0.19, 0.10, 1.0)
-    e = ramp.color_ramp.elements.new(0.5)
-    e.color = (0.43, 0.11, 0.06, 1.0)
-    links.new(r1, ramp.inputs[0])
+    # Colour modulation by grain
+    nm = new("ShaderNodeMath", -50, 400, operation="MULTIPLY_ADD")
+    links.new(noise.outputs["Fac"], nm.inputs[0])
+    nm.inputs[1].default_value = 0.4
+    nm.inputs[2].default_value = 0.8
+    tint = new("ShaderNodeMix", 200, 100, data_type="RGBA", blend_type="MULTIPLY")
+    tint.inputs[0].default_value = 1.0
+    links.new(brick_col, tint.inputs[6])
+    links.new(nm.outputs[0], tint.inputs[7])
+    links.new(tint.outputs[2], bsdf.inputs["Base Color"])
 
-    # per-brick value (darkness) variation
-    val = math('ADD', 0.75, math('MULTIPLY', r2, 0.5))
-    vmix = node("ShaderNodeMixRGB")
-    vmix.blend_type = 'MULTIPLY'
-    vmix.inputs[0].default_value = 1.0
-    links.new(ramp.outputs[0], vmix.inputs[1])
-    gray = node("ShaderNodeCombineXYZ")
-    links.new(val, gray.inputs[0])
-    links.new(val, gray.inputs[1])
-    links.new(val, gray.inputs[2])
-    # use a Combine Color-free approach: vector -> color via MixRGB
-    links.new(gray.outputs[0], vmix.inputs[2])
+    # Roughness: bricks slightly smoother than mortar, with grain
+    rmap = new("ShaderNodeMapRange", 200, 400)
+    links.new(noise.outputs["Fac"], rmap.inputs["Value"])
+    rmap.inputs["To Min"].default_value = 0.75
+    rmap.inputs["To Max"].default_value = 0.95
+    rmix = new("ShaderNodeMath", 450, 300, operation="ADD")
+    links.new(rmap.outputs["Result"], rmix.inputs[0])
+    inv = new("ShaderNodeMath", 200, 250, operation="MULTIPLY")
+    links.new(mask, inv.inputs[0])
+    inv.inputs[1].default_value = -0.05
+    links.new(inv.outputs[0], rmix.inputs[1])
+    rclamp = new("ShaderNodeMath", 650, 300, operation="MINIMUM")
+    links.new(rmix.outputs[0], rclamp.inputs[0])
+    rclamp.inputs[1].default_value = 1.0
+    links.new(rclamp.outputs[0], bsdf.inputs["Roughness"])
 
-    # fine surface grain on bricks
-    grain = node("ShaderNodeTexNoise")
-    grain.noise_dimensions = '3D'
-    grain.inputs["Scale"].default_value = 90.0
-    grain.inputs["Detail"].default_value = 6.0
-    grain.inputs["Roughness"].default_value = 0.6
-    links.new(tc.outputs["Object"], grain.inputs["Vector"])
+    # Height: mortar recessed, small grain on bricks
+    hn = new("ShaderNodeMath", 200, -300, operation="MULTIPLY")
+    links.new(noise.outputs["Fac"], hn.inputs[0])
+    hn.inputs[1].default_value = 0.15
+    height = new("ShaderNodeMath", 450, -300, operation="ADD")
+    links.new(mask, height.inputs[0])
+    links.new(hn.outputs[0], height.inputs[1])
 
-    gmix = node("ShaderNodeMixRGB")
-    gmix.blend_type = 'MULTIPLY'
-    links.new(math('MULTIPLY', grain.outputs["Fac"], 0.0, c=None), gmix.inputs[0])
-    gmix.inputs[0].default_value = 0.0
-    links.new(grain.outputs["Fac"], gmix.inputs[0])
-    gmix.inputs[0].default_value = 0.6
-    links.new(vmix.outputs[0], gmix.inputs[1])
-    gmix.inputs[2].default_value = (0.85, 0.8, 0.8, 1.0)
-    # drive the multiply colour by grain: brightness 0.7..1.05
-    gcol = node("ShaderNodeValToRGB")
-    gcol.color_ramp.elements[0].color = (0.72, 0.68, 0.66, 1.0)
-    gcol.color_ramp.elements[1].color = (1.05, 1.0, 0.98, 1.0)
-    links.new(grain.outputs["Fac"], gcol.inputs[0])
-    links.new(gcol.outputs[0], gmix.inputs[2])
-    # remove stray link on fac, use constant strength
-    for l in list(gmix.inputs[0].links):
-        links.remove(l)
-    gmix.inputs[0].default_value = 1.0
-    brick_col = gmix.outputs[0]
-
-    # mortar: light grey with sandy speckle
-    mn = node("ShaderNodeTexNoise")
-    mn.noise_dimensions = '3D'
-    mn.inputs["Scale"].default_value = 120.0
-    mn.inputs["Detail"].default_value = 5.0
-    links.new(tc.outputs["Object"], mn.inputs["Vector"])
-    mramp = node("ShaderNodeValToRGB")
-    mramp.color_ramp.elements[0].color = (0.50, 0.50, 0.48, 1.0)
-    mramp.color_ramp.elements[1].color = (0.72, 0.72, 0.70, 1.0)
-    links.new(mn.outputs["Fac"], mramp.inputs[0])
-
-    colmix = node("ShaderNodeMixRGB")
-    colmix.inputs[0].default_value = 1.0
-    links.new(mask, colmix.inputs[0])
-    links.new(mramp.outputs[0], colmix.inputs[1])
-    links.new(brick_col, colmix.inputs[2])
-
-    # ---- roughness ----------------------------------------------------
-    rb = math('ADD', 0.72, math('MULTIPLY', r3, 0.18))
-    rb = math('ADD', rb, math('MULTIPLY', grain.outputs["Fac"], -0.1))
-    rough = node("ShaderNodeMixRGB")
-    # mix scalars via math: mortar*(1-m) + brick*m
-    rough_val = math('ADD',
-                     math('MULTIPLY', 0.95, math('SUBTRACT', 1.0, mask)),
-                     math('MULTIPLY', rb, mask))
-    nodes.remove(rough)
-
-    # ---- relief -------------------------------------------------------
-    h_brick = math('ADD', 0.7, math('MULTIPLY', grain.outputs["Fac"], 0.3))
-    h_mortar = math('MULTIPLY', mn.outputs["Fac"], 0.15)
-    height = math('ADD', math('MULTIPLY', h_mortar, math('SUBTRACT', 1.0, edge)),
-                  math('MULTIPLY', h_brick, edge))
-
-    bump = node("ShaderNodeBump")
+    bump = new("ShaderNodeBump", 1000, -300)
     bump.inputs["Strength"].default_value = 1.0
     bump.inputs["Distance"].default_value = 0.01
-    links.new(height, bump.inputs["Height"])
-
-    # ---- output -------------------------------------------------------
-    bsdf = node("ShaderNodeBsdfPrincipled")
-    links.new(colmix.outputs[0], bsdf.inputs["Base Color"])
-    links.new(rough_val, bsdf.inputs["Roughness"])
-    bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular"].default_value = 0.3
+    links.new(height.outputs[0], bump.inputs["Height"])
     links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    out = node("ShaderNodeOutputMaterial")
-    links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat

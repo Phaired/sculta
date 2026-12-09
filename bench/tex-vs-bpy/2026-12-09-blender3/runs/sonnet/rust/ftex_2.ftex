@@ -1,0 +1,36 @@
+size 1024 tile
+aa 2
+bump 1
+
+# Rust mask: large warped patches plus fine breakup
+w = warp(pos*3, amount=0.25, oct=3, freq=1)
+patch = fbm(w*2, oct=5, gain=0.55)
+fine = fbm(pos*24, oct=4)
+grit = perlin(pos*80)
+m = patch + 0.18*(fine - 0.5) - 0.04
+rust = smoothstep(0.46, 0.56, m)
+core = smoothstep(0.54, 0.7, m)
+
+# Bare steel: dark grey, faint brushed streaks and mottling
+streak = perlin(vec(pos.x*6, pos.y*160))
+mott = fbm(pos*8, oct=4)
+steel = rgb(0.30, 0.31, 0.33) * (0.85 + 0.3*mott) * (0.92 + 0.16*streak)
+
+# Rust: orange-brown, darker in the core, with speckle
+r1 = rgb(0.62, 0.27, 0.09)
+r2 = rgb(0.42, 0.17, 0.06)
+r3 = rgb(0.74, 0.38, 0.12)
+rc = mix(r1, r2, core)
+rc = mix(rc, r3, smoothstep(0.55, 0.8, fine) * (1 - core))
+rc = rc * (0.8 + 0.4*grit)
+
+# Dark edge halo where rust meets steel
+edge = rust * (1 - smoothstep(0.0, 0.5, core))
+base = mix(steel, rc, rust) * (1 - 0.15*edge)
+
+# Rusty bare steel is smooth/metallic; rust is rough/non-metal
+rough = mix(0.35 + 0.1*mott, 0.88 + 0.1*grit, rust)
+metal = mix(0.9, 0.05, smoothstep(0.1, 0.9, rust))
+
+# Rust raised slightly, with rough pitted surface
+height = 0.35 + 0.3*rust + 0.05*core + 0.06*(fine - 0.5)*rust + 0.02*(grit - 0.5)*rust + 0.01*streak*(1 - rust)

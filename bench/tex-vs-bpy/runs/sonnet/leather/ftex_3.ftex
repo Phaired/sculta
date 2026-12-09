@@ -1,35 +1,26 @@
 size 1024 tile
-# Dark brown aged leather: pebbled grain, worn lighter patches, semi-matte
-
-# pebble grain: voronoi cells ~ 4 mm across (about 250 per metre)
-v = voronoi(pos*220, jitter=0.9)
-# cell dome: high in the middle, creases at borders
-dome = smoothstep(0.0, 0.45, v.edge)
-dome = sqrt(dome)
-# slight per-cell variation and fine micro-grain
-cellvar = v.id
-micro = perlin(pos*700)
-irreg = fbm(pos*40, oct=4)
-
-grain = dome*0.75 + micro*0.1 + cellvar*0.1 + 0.05
-height = clamp(grain*(0.9 + 0.2*irreg), 0, 1)
-
-# wear patches: large soft blotches plus mid-scale breakup
-big = fbm(pos*3, oct=5)
-mid = fbm(pos*14, oct=4)
-wear = smoothstep(0.52, 0.72, big*0.75 + mid*0.25)
-# wear hits the raised grain tops more than creases
-wear = clamp(wear*(0.55 + 0.7*dome), 0, 1)
-
-# dark brown base with subtle mottling
-mott = fbm(pos*6, oct=4)
-dark = rgb(0.17, 0.095, 0.055) * (0.8 + 0.4*mott)
-light = rgb(0.34, 0.20, 0.11) * (0.85 + 0.3*mid)
-c = mix(dark, light, wear*0.85)
-# darker creases between pebbles (cavity)
-c = c * (0.6 + 0.4*dome) * (0.94 + 0.12*cellvar)
-base = c
-
-# semi-matte: worn areas a bit smoother/shinier, creases rougher
-rough = clamp(0.58 - 0.12*wear - 0.05*dome + 0.06*micro, 0.3, 0.85)
+# Dark brown aged leather, pebbled grain, worn lighter patches
+q = uv*128
+w = warp(uv*16, amount=0.12, oct=2, freq=1)
+v = voronoi(q + (w - uv*16)*3, jitter=0.9)
+fine = perlin(uv*256)
+# pebble dome: flat-ish top, creased borders
+dome = smoothstep(0.0, 0.22, v.edge)
+crease = 1 - dome
+# large-scale wear patches
+wn = fbm(uv*5, oct=4)*0.7 + fbm(uv*16, oct=3)*0.3
+wear = smoothstep(0.52, 0.72, wn)
+# slight per-pebble variation
+pv = v.id
+h = 0.35 + 0.5*dome + 0.08*fine + 0.05*pv
+h = mix(h, 0.6 + 0.2*dome + 0.05*fine, 0.45*wear)
+height = h
+dark = rgb(0.17, 0.095, 0.055)
+mid = rgb(0.30, 0.17, 0.095)
+worn = rgb(0.45, 0.29, 0.17)
+c = mix(dark, mid, 0.55*dome + 0.25*pv)
+c = mix(c, worn, 0.75*wear)
+c = c * (0.9 + 0.2*fbm(uv*8, oct=4)) * (1 - 0.25*crease)
+base = c * (0.93 + 0.1*fine)
+rough = clamp(0.58 + 0.12*crease + 0.12*wear - 0.06*dome*(1-wear) + 0.05*fine, 0.35, 0.85)
 metal = 0

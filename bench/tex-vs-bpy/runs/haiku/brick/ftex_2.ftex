@@ -1,24 +1,25 @@
-# Red brick, running bond, 1 m x 1 m tile.
-# Scale 4: one pattern unit = 25 cm (1 m = 4 units).
-# Brick pitch 25 cm x 8.33 cm (12 courses per metre), 1 cm joints (0.04 units).
-# Offset 0.5 gives the running bond; 4 stretchers and 12 courses wrap seamlessly.
+# Red brick, running bond. One tile = 1 m x 1 m.
+# Real brick pitch 22.5 x 7.5 cm (21.5 x 6.5 brick + 1 cm joint). A seamless tile
+# needs whole periods, so the tile holds 4 columns x 12 rows: pitch 25 x 8.33 cm.
+# scale 12 puts 1 p unit = 1/12 m; mortar 0.12 p = 1 cm.
 size 1024 tile
-scale 4
+scale 12
 
-b = bricks(pos, w=1, h=0.33333, mortar=0.04, offset=0.5, bevel=0.06)
+b = bricks(pos, w=3, h=1, mortar=0.12, offset=0.5, jitter=0, bevel=0.06)
 
-# Per-brick colour variation (each brick gets its own tone)
-brick_tone = mix(#8f3a28, #b85a40, b.id)
-brick_mottle = 0.88 + 0.24 * fbm(pos * 6, oct=4)
-grain = perlin(pos * 120)
-brick_col = brick_tone * brick_mottle * (0.94 + 0.12 * grain)
+# per-brick colour variation (brick-to-brick), plus fine grain within the brick
+brick_tint = mix(#8a3a2b, #aa5a44, b.id)
+grain = 0.88 + 0.12 * perlin(pos * 24)
+brick_col = brick_tint * grain * (0.95 + 0.1 * b.local)
 
-# Light grey mortar
-mortar_col = #b9b6ae * (0.9 + 0.15 * grain)
+# light grey mortar with slight speckle
+mortar_col = #b9b6af * (0.92 + 0.08 * perlin(pos * 32))
 
 base = mix(mortar_col, brick_col, b.mask)
-rough = mix(0.95, 0.78, b.mask) + 0.04 * grain
+
+# brick faces are rougher than smooth-troweled mortar
+rough = mix(0.95, 0.8, b.mask)
 metal = 0
 
-# Recessed joints: brick face high, mortar low, soft edge at the arris
-height = clamp(0.2 + 0.7 * smoothstep(0.0, 0.06, b.edge) + 0.03 * grain, 0, 1)
+# joints recessed relative to brick faces
+height = mix(0.2, 0.6, b.mask) + 0.03 * perlin(pos * 24)

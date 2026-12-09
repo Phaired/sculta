@@ -2,147 +2,150 @@ import bpy
 
 
 def make_material():
-    mat = bpy.data.materials.new("RustedSteel")
-    mat.use_nodes = True
+    mat = bpy.data.materials.new("RustedSteelPlate")
+    try:
+        mat.use_nodes = True
+    except Exception:
+        pass
     nt = mat.node_tree
     nt.nodes.clear()
     N = nt.nodes
     L = nt.links
 
-    def node(t, x, y):
-        n = N.new(t)
+    def node(idname, x, y, **props):
+        n = N.new(idname)
         n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
         return n
 
-    def noise(vec, scale, detail, rough, x, y, distortion=0.0):
-        n = node("ShaderNodeTexNoise", x, y)
+    def noise(x, y, scale, detail=5.0, rough=0.55, distortion=0.0, w=None):
+        n = node("ShaderNodeTexNoise", x, y, noise_dimensions='3D')
         n.inputs["Scale"].default_value = scale
         n.inputs["Detail"].default_value = detail
         n.inputs["Roughness"].default_value = rough
         n.inputs["Distortion"].default_value = distortion
-        L.new(vec, n.inputs["Vector"])
+        if w is not None and "W" in n.inputs:
+            n.inputs["W"].default_value = w
+        L.new(mapping.outputs["Vector"], n.inputs["Vector"])
         return n
 
-    def ramp(fac_socket, stops, x, y):
+    def ramp(x, y, stops, src):
         r = node("ShaderNodeValToRGB", x, y)
-        r.color_ramp.interpolation = 'LINEAR'
-        els = r.color_ramp.elements
-        els[0].position = stops[0][0]
-        els[0].color = stops[0][1]
-        els[1].position = stops[-1][0]
-        els[1].color = stops[-1][1]
-        for pos, col in stops[1:-1]:
-            e = els.new(pos)
-            e.color = col
-        L.new(fac_socket, r.inputs["Fac"])
+        cr = r.color_ramp
+        # ensure enough elements
+        while len(cr.elements) < len(stops):
+            cr.elements.new(0.5)
+        for el, (pos, col) in zip(cr.elements, stops):
+            el.position = pos
+            el.color = col
+        L.new(src, r.inputs["Fac"])
         return r
 
-    def math(op, a, b, x, y, clamp=False):
-        m = node("ShaderNodeMath", x, y)
-        m.operation = op
-        m.use_clamp = clamp
-        if isinstance(a, (int, float)):
-            m.inputs[0].default_value = a
-        else:
-            L.new(a, m.inputs[0])
-        if isinstance(b, (int, float)):
-            m.inputs[1].default_value = b
-        else:
-            L.new(b, m.inputs[1])
+    def math(op, x, y, a, b=None, clamp=False):
+        m = node("ShaderNodeMath", x, y, operation=op, use_clamp=clamp)
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                m.inputs[i].default_value = v
+            else:
+                L.new(v, m.inputs[i])
         return m
 
-    # Coordinates (object space, metres)
-    tc = node("ShaderNodeTexCoord", -1800, 0)
-    mp = node("ShaderNodeMapping", -1600, 0)
-    mp.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
-    L.new(tc.outputs["Object"], mp.inputs["Vector"])
-    vec = mp.outputs["Vector"]
+    texco = node("ShaderNodeTexCoord", -1800, 0)
+    mapping = node("ShaderNodeMapping", -1600, 0)
+    mapping.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
+    L.new(texco.outputs["Object"], mapping.inputs["Vector"])
 
-    # Domain-warped large patches (~ 0.3 m features)
-    warp = noise(vec, 2.5, 3.0, 0.5, -1400, 400, 0.0)
-    wmix = node("ShaderNodeMixRGB", -1200, 400)
-    wmix.blend_type = 'ADD'
-    wmix.inputs["Fac"].default_value = 0.35
-    L.new(vec, wmix.inputs["Color1"])
-    L.new(warp.outputs["Color"], wmix.inputs["Color2"])
+    # ---- Rust mask -------------------------------------------------------
+    big = noise(-1400, 500, 3.0, detail=6.0, rough=0.6, distortion=0.6)
+    mid = noise(-1400, 250, 14.0, detail=5.0, rough=0.6, distortion=0.2)
+    fine = noise(-1400, 0, 60.0, detail=4.0, rough=0.6)
 
-    big = noise(wmix.outputs["Color"], 3.5, 6.0, 0.55, -1000, 400)
-    mid = noise(vec, 14.0, 5.0, 0.6, -1000, 150)
-    fine = noise(vec, 60.0, 4.0, 0.65, -1000, -100)
+    # combine: big dominant, mid and fine break up the edges
+    m1 = math('MULTIPLY', -1150, 450, big.outputs["Fac"], 0.75)
+    m2 = math('MULTIPLY', -1150, 300, mid.outputs["Fac"], 0.25)
+    s1 = math('ADD', -950, 400, m1.outputs[0], m2.outputs[0])
+    m3 = math('MULTIPLY', -950, 250, fine.outputs["Fac"], 0.12)
+    s2 = math('ADD', -750, 350, s1.outputs[0], m3.outputs[0])
+    s3 = math('SUBTRACT', -550, 350, s2.outputs[0], 0.06)
 
-    # Combine: big patches + mid breakup + fine edge ragged
-    s1 = math('MULTIPLY', big.outputs["Fac"], 0.7, -780, 400)
-    s2 = math('MULTIPLY', mid.outputs["Fac"], 0.2, -780, 200)
-    s3 = math('MULTIPLY', fine.outputs["Fac"], 0.1, -780, 0)
-    a1 = math('ADD', s1.outputs[0], s2.outputs[0], -600, 300)
-    a2 = math('ADD', a1.outputs[0], s3.outputs[0], -420, 250)
-
-    # Rust mask: sharpish threshold, ragged edges
-    mask_r = ramp(a2.outputs[0], [
-        (0.46, (0, 0, 0, 1)),
-        (0.54, (1, 1, 1, 1)),
-    ], -240, 250)
+    mask_r = ramp(-350, 350, [(0.40, (0, 0, 0, 1)), (0.52, (1, 1, 1, 1))],
+                  s3.outputs[0])
+    mask_r.color_ramp.interpolation = 'EASE'
     mask = mask_r.outputs["Color"]
+    # Math wrapper to get a float
+    mask_f = math('ADD', -150, 350, mask, 0.0, clamp=True)
+    mask_f.inputs[0].default_value = 0.0
+    L.new(mask, mask_f.inputs[0])
+    maskv = mask_f.outputs[0]
 
-    # Rust colour variation
-    rv = noise(vec, 9.0, 5.0, 0.6, -1000, -400)
-    rust_col = ramp(rv.outputs["Fac"], [
-        (0.30, (0.20, 0.07, 0.03, 1)),
-        (0.55, (0.45, 0.17, 0.05, 1)),
-        (0.80, (0.62, 0.27, 0.07, 1)),
-    ], -600, -400)
+    # ---- Colours ---------------------------------------------------------
+    rust_var = noise(-1400, -300, 9.0, detail=6.0, rough=0.65, distortion=0.3)
+    rust_col = ramp(-1100, -300, [
+        (0.0, (0.12, 0.035, 0.012, 1.0)),
+        (0.35, (0.34, 0.11, 0.03, 1.0)),
+        (0.7, (0.5, 0.2, 0.05, 1.0)),
+        (1.0, (0.58, 0.27, 0.07, 1.0)),
+    ], rust_var.outputs["Fac"])
 
-    # Steel colour variation (dark grey, slight streaking)
-    sv = noise(vec, 25.0, 3.0, 0.5, -1000, -650)
-    steel_col = ramp(sv.outputs["Fac"], [
-        (0.35, (0.14, 0.145, 0.15, 1)),
-        (0.65, (0.24, 0.245, 0.25, 1)),
-    ], -600, -650)
+    steel_var = noise(-1400, -600, 25.0, detail=4.0, rough=0.5)
+    steel_col = ramp(-1100, -600, [
+        (0.0, (0.16, 0.165, 0.17, 1.0)),
+        (1.0, (0.27, 0.275, 0.285, 1.0)),
+    ], steel_var.outputs["Fac"])
 
-    cmix = node("ShaderNodeMixRGB", -100, -300)
-    L.new(mask, cmix.inputs["Fac"])
-    L.new(steel_col.outputs["Color"], cmix.inputs["Color1"])
-    L.new(rust_col.outputs["Color"], cmix.inputs["Color2"])
+    mix_col = node("ShaderNodeMix", -300, -300, data_type='RGBA')
+    L.new(maskv, mix_col.inputs["Factor"])
+    L.new(steel_col.outputs["Color"], mix_col.inputs[6])
+    L.new(rust_col.outputs["Color"], mix_col.inputs[7])
 
-    # Roughness: steel smooth, rust rough
-    rr = ramp(rv.outputs["Fac"], [
-        (0.0, (0.80, 0.80, 0.80, 1)),
-        (1.0, (0.95, 0.95, 0.95, 1)),
-    ], -600, -900)
-    sr = ramp(sv.outputs["Fac"], [
-        (0.0, (0.28, 0.28, 0.28, 1)),
-        (1.0, (0.45, 0.45, 0.45, 1)),
-    ], -600, -1100)
-    rmix = node("ShaderNodeMixRGB", -100, -600)
-    L.new(mask, rmix.inputs["Fac"])
-    L.new(sr.outputs["Color"], rmix.inputs["Color1"])
-    L.new(rr.outputs["Color"], rmix.inputs["Color2"])
+    # ---- Roughness -------------------------------------------------------
+    steel_rough = ramp(-1100, -900, [
+        (0.0, (0.28, 0.28, 0.28, 1.0)),
+        (1.0, (0.45, 0.45, 0.45, 1.0)),
+    ], steel_var.outputs["Fac"])
+    rust_rough = ramp(-1100, -1200, [
+        (0.0, (0.78, 0.78, 0.78, 1.0)),
+        (1.0, (0.95, 0.95, 0.95, 1.0)),
+    ], fine.outputs["Fac"])
+    mix_r = node("ShaderNodeMix", -300, -900, data_type='RGBA')
+    L.new(maskv, mix_r.inputs["Factor"])
+    L.new(steel_rough.outputs["Color"], mix_r.inputs[6])
+    L.new(rust_rough.outputs["Color"], mix_r.inputs[7])
 
-    # Metallic: steel 1, rust ~0.05
-    mmix = math('SUBTRACT', 1.0, math('MULTIPLY', mask, 0.95, -300, -850).outputs[0], -100, -850, True)
+    # ---- Metallic --------------------------------------------------------
+    metal = math('SUBTRACT', -300, -1200, 1.0, maskv)
+    metal_f = math('MULTIPLY', -100, -1200, metal.outputs[0], 1.0, clamp=True)
+    # rust keeps a tiny residual metalness; steel fully metallic
+    metal_f2 = math('MULTIPLY_ADD', 100, -1200, metal_f.outputs[0], 0.92)
+    metal_f2.inputs[2].default_value = 0.05
 
-    # Height: rust raised above steel, plus rust grain and pitting
-    grain = noise(vec, 120.0, 3.0, 0.7, -1000, -900)
-    rough_h = math('MULTIPLY', rv.outputs["Fac"], 0.5, -600, -1300)
-    grain_h = math('MULTIPLY', grain.outputs["Fac"], 0.5, -600, -1450)
-    rust_h = math('ADD', rough_h.outputs[0], grain_h.outputs[0], -400, -1350)
-    rust_h2 = math('MULTIPLY', rust_h.outputs[0], mask, -250, -1350)
-    base_h = math('MULTIPLY', mask, 0.6, -250, -1500)
-    steel_grain = math('MULTIPLY', grain.outputs["Fac"], 0.08, -250, -1650)
-    h1 = math('ADD', rust_h2.outputs[0], base_h.outputs[0], -80, -1400)
-    h2 = math('ADD', h1.outputs[0], steel_grain.outputs[0], 80, -1450)
+    # ---- Bump ------------------------------------------------------------
+    # rust raised; rust is rough/pitted, steel has faint fine grain
+    grain = noise(-1400, -1500, 120.0, detail=3.0, rough=0.5)
+    pits = noise(-1400, -1750, 35.0, detail=6.0, rough=0.7, distortion=0.3)
+    h_mask = math('MULTIPLY', -300, -1500, maskv, 0.6)
+    h_pits = math('MULTIPLY', -300, -1650, pits.outputs["Fac"], 0.35)
+    h_pits_m = math('MULTIPLY', -100, -1650, h_pits.outputs[0], maskv)
+    h_grain = math('MULTIPLY', -300, -1800, grain.outputs["Fac"], 0.08)
+    h1 = math('ADD', 100, -1500, h_mask.outputs[0], h_pits_m.outputs[0])
+    h2 = math('ADD', 300, -1500, h1.outputs[0], h_grain.outputs[0])
 
-    bump = node("ShaderNodeBump", 250, -1200)
-    bump.inputs["Strength"].default_value = 0.6
+    bump = node("ShaderNodeBump", 500, -1400)
+    bump.inputs["Strength"].default_value = 0.8
     bump.inputs["Distance"].default_value = 0.01
     L.new(h2.outputs[0], bump.inputs["Height"])
 
-    bsdf = node("ShaderNodeBsdfPrincipled", 500, 0)
-    L.new(cmix.outputs["Color"], bsdf.inputs["Base Color"])
-    L.new(rmix.outputs["Color"], bsdf.inputs["Roughness"])
-    L.new(mmix.outputs[0], bsdf.inputs["Metallic"])
+    # ---- Shader ----------------------------------------------------------
+    bsdf = node("ShaderNodeBsdfPrincipled", 700, 0)
+    L.new(mix_col.outputs[2], bsdf.inputs["Base Color"])
+    L.new(mix_r.outputs[2], bsdf.inputs["Roughness"])
+    L.new(metal_f2.outputs[0], bsdf.inputs["Metallic"])
     L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    out = node("ShaderNodeOutputMaterial", 800, 0)
+    out = node("ShaderNodeOutputMaterial", 1000, 0)
     L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
     return mat

@@ -1,28 +1,21 @@
-# Red brick wall, running bond. One tile = 1 m x 1 m.
-# Real sizes: brick 0.215 x 0.065 m, joint 0.01 m -> cell 0.225 x 0.075 m,
-# half-bond offset. scale 1 makes pos run 0..1 over the tile, i.e. metres.
-# Caveat: 1 m is not a whole number of bricks (4.44) or courses (13.33), so
-# the bake's whole-period rounding will stretch one column and one course.
+# Red brick, running bond, 1 m x 1 m tile.
+# pos units: scale 14 means 1 m = 14 units (1 unit = 7.14 cm).
+# Brick pitch is 4 bricks per metre (25 cm; 24 cm brick + 1 cm joint).
+# Course pitch is 14 courses per metre (7.14 cm; 6.14 cm brick + 1 cm joint).
+# Joint width is 1 cm (0.14 units). Whole-period counts keep the tile seamless.
+# Brick sizes are approximate: 21.5 x 6.5 cm does not divide a 1 m tile exactly.
 size 1024 tile
-scale 1
-aa 2
-bump 1
+scale 14
 
-b = bricks(pos, w=0.225, h=0.075, mortar=0.01, offset=0.5, bevel=0.004)
+br = bricks(pos, w=3.5, h=1, mortar=0.14, offset=0.5)
 
-# Per-brick colour variation from the brick id (0..1 per brick)
-v = b.id
-brick_tint = mix(#7a2e20, #aa4a33, v)
-streak = fbm(pos*32, oct=4)
-grain = perlin(pos*256)
-bk = brick_tint * (0.85 + 0.25*streak) * (0.94 + 0.12*grain)
+# Colour varies per brick via br.id; fine grain adds surface noise.
+brick_tint = mix(#7d2e20, #b35a3e, br.id)
+grain = 0.85 + 0.25 * perlin(pos * 6)
+brick_col = brick_tint * grain
+mortar_col = #a8a6a0 * (0.9 + 0.15 * perlin(pos * 8))
 
-# Light grey recessed mortar
-mortar_col = #b9b6ae * (0.9 + 0.1*fbm(pos*64, oct=3))
-
-base = mix(mortar_col, bk, b.mask)
-rough = mix(0.95, 0.8, b.mask)
+base = mix(mortar_col, brick_col, br.mask)
+rough = mix(0.95, 0.8, br.mask)
 metal = 0
-
-# Joints sit 0.3 of bump below the brick face (about 1 cm at bump 1)
-height = mix(0.7, 0.98, b.mask) + 0.02*(perlin(pos*256) - 0.5)
+height = mix(0.1, 0.85, br.mask) * (0.95 + 0.05 * perlin(pos * 10))

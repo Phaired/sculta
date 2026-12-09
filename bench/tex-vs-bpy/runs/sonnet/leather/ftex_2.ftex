@@ -1,41 +1,34 @@
 size 1024 tile
-# Dark brown aged leather: fine pebbled grain, lighter worn patches, semi-matte
+aa 2
+bump 0.6
 
-p = pos * 1
-# distort the cell layout so pebbles are irregular
-q = warp(p * 8, amount=0.25, oct=2, freq=1)
-v = voronoi(q * 28, jitter=0.9)
-v2 = voronoi(p * 90, jitter=1)
-
-# pebble dome and creases between cells
-dome = smoothstep(0.0, 0.28, v.edge)
+# pebbled grain: ~6 mm cells (160 per metre), plus finer secondary grain
+q = uv * 160
+v = voronoi(q, jitter=0.85)
+pebble = smoothstep(0.0, 0.22, v.edge)
+dome = pebble * (0.85 + 0.15 * (1 - v.f1))
+v2 = voronoi(uv * 320, jitter=1)
 fine = smoothstep(0.0, 0.2, v2.edge)
-cellvar = hash(v.id * 97)
+micro = perlin(uv * 512)
+creases = fbm(uv * 8, oct=4)
 
-# worn patches: low-frequency mask
-wn = fbm(p * 4, oct=5)
-wn2 = fbm(p * 12 + 3, oct=3)
-worn = smoothstep(0.52, 0.68, wn * 0.8 + wn2 * 0.2)
+# worn patches (whole periods so it tiles)
+wn = fbm(uv * 4, oct=5, gain=0.55)
+wear = smoothstep(0.52, 0.72, wn * 0.8 + 0.2 * fbm(uv * 16, oct=3))
 
-# large soft creases / wrinkles
-crease = ridged(p * 6, oct=4)
-wr = smoothstep(0.6, 0.95, crease)
-
-# height: pebbles flattened where worn
-pebble = dome * (1 - 0.45 * worn) * 0.7 + fine * 0.15
-h = 0.25 + pebble * 0.5 + 0.1 * fbm(p * 40, oct=2) - 0.08 * wr
+h = 0.62 * dome + 0.2 * fine + 0.1 * micro + 0.08 * creases
+h = h * (1 - 0.35 * wear * (1 - pebble))
 height = clamp(h, 0, 1)
 
-dark = rgb(0.16, 0.085, 0.05)
-mid = rgb(0.27, 0.15, 0.08)
-light = rgb(0.45, 0.29, 0.17)
+dark = #2b1a10
+mid = #3d2616
+light = #6a4a30
+cell_var = 0.85 + 0.3 * v.id
+col = mix(dark, mid, pebble) * cell_var
+col = col * (0.92 + 0.16 * micro)
+col = mix(col, light * (0.9 + 0.2 * v.id), 0.55 * wear * (0.5 + 0.5 * pebble))
+col = col * (1 - 0.3 * (1 - pebble))
+base = col
 
-c = mix(dark, mid, dome * 0.8 + 0.2 * cellvar)
-c = c * (0.85 + 0.3 * fbm(p * 6, oct=4))
-c = mix(c, light, worn * (0.5 + 0.4 * dome))
-# darker grime in creases between pebbles and wrinkles
-c = c * (1 - 0.35 * (1 - dome)) * (1 - 0.2 * wr)
-base = c
-
-# semi-matte, slightly smoother/shinier on worn high spots, rougher in crevices
-rough = clamp(0.62 - 0.12 * worn * dome + 0.12 * (1 - dome) + 0.04 * (cellvar - 0.5), 0.35, 0.85)
+rough = clamp(0.55 + 0.1 * (1 - pebble) + 0.12 * wear + 0.05 * micro, 0, 1)
+metal = 0

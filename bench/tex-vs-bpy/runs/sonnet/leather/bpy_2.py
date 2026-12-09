@@ -2,145 +2,181 @@ import bpy
 
 
 def make_material():
-    mat = bpy.data.materials.new("DarkAgedLeather")
+    mat = bpy.data.materials.new("AgedBrownLeather")
     mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
+    N = nt.nodes
+    L = nt.links
 
-    def node(kind, x, y):
-        n = nt.nodes.new(kind)
+    def node(t, x, y, **props):
+        n = N.new(t)
         n.location = (x, y)
+        for k, v in props.items():
+            setattr(n, k, v)
         return n
 
-    def link(a, out, b, inp):
-        nt.links.new(a.outputs[out], b.inputs[inp])
-
-    def ramp(x, y, stops):
-        r = node("ShaderNodeValToRGB", x, y)
-        r.color_ramp.interpolation = 'LINEAR'
-        el = r.color_ramp.elements
-        while len(el) > 2:
-            el.remove(el[-1])
-        el[0].position, el[0].color = stops[0][0], stops[0][1]
-        el[1].position, el[1].color = stops[1][0], stops[1][1]
-        for p, c in stops[2:]:
-            e = el.new(p)
+    def ramp(x, y, stops, interp='LINEAR'):
+        r = node('ShaderNodeValToRGB', x, y)
+        r.color_ramp.interpolation = interp
+        cr = r.color_ramp
+        while len(cr.elements) > len(stops):
+            cr.elements.remove(cr.elements[-1])
+        while len(cr.elements) < len(stops):
+            cr.elements.new(0.5)
+        for e, (p, c) in zip(cr.elements, stops):
+            e.position = p
             e.color = c
         return r
 
-    out = node("ShaderNodeOutputMaterial", 1400, 0)
-    bsdf = node("ShaderNodeBsdfPrincipled", 1100, 0)
-    link(bsdf, "BSDF", out, "Surface")
+    def math(op, x, y, a=None, b=None, clamp=False):
+        m = node('ShaderNodeMath', x, y, operation=op, use_clamp=clamp)
+        if a is not None:
+            m.inputs[0].default_value = a
+        if b is not None:
+            m.inputs[1].default_value = b
+        return m
 
-    tc = node("ShaderNodeTexCoord", -1200, 0)
+    out = node('ShaderNodeOutputMaterial', 1800, 0)
+    bsdf = node('ShaderNodeBsdfPrincipled', 1500, 0)
+    L.new(bsdf.outputs['BSDF'], out.inputs['Surface'])
 
-    # Slight domain warp so the pebbles are irregular
-    warp = node("ShaderNodeTexNoise", -1000, 300)
-    warp.inputs["Scale"].default_value = 60.0
-    warp.inputs["Detail"].default_value = 2.0
-    link(tc, "Object", warp, "Vector")
-    wmix = node("ShaderNodeVectorMath", -800, 300)
-    wmix.operation = 'ADD'
-    link(tc, "Object", wmix, 0)
-    wscale = node("ShaderNodeVectorMath", -900, 450)
-    wscale.operation = 'SCALE'
-    wscale.inputs["Scale"].default_value = 0.004
-    link(warp, "Color", wscale, 0)
-    link(wscale, "Vector", wmix, 1)
+    tc = node('ShaderNodeTexCoord', -1400, 0)
+    obj = tc.outputs['Object']
 
-    # Fine pebble grain (cells ~4 mm)
-    vor = node("ShaderNodeTexVoronoi", -600, 200)
-    vor.feature = 'F1'
-    vor.distance = 'EUCLIDEAN'
-    vor.inputs["Scale"].default_value = 230.0
-    vor.inputs["Randomness"].default_value = 1.0
-    link(wmix, "Vector", vor, "Vector")
+    # Warp coordinates slightly so cells are irregular
+    warp = node('ShaderNodeTexNoise', -1200, 300, noise_dimensions='3D')
+    warp.inputs['Scale'].default_value = 120.0
+    warp.inputs['Detail'].default_value = 1.0
+    L.new(obj, warp.inputs['Vector'])
+    wmix = node('ShaderNodeVectorMath', -1000, 300, operation='MULTIPLY_ADD')
+    wmix.inputs[1].default_value = (0.0012, 0.0012, 0.0012)
+    L.new(warp.outputs['Color'], wmix.inputs[0])
+    L.new(obj, wmix.inputs[2])
 
-    # Second finer voronoi for secondary grain
-    vor2 = node("ShaderNodeTexVoronoi", -600, -100)
-    vor2.feature = 'F1'
-    vor2.inputs["Scale"].default_value = 520.0
-    link(wmix, "Vector", vor2, "Vector")
+    # Pebble grain: ~3 mm cells
+    vor = node('ShaderNodeTexVoronoi', -800, 300, voronoi_dimensions='3D',
+               feature='F1', distance='EUCLIDEAN')
+    vor.inputs['Scale'].default_value = 380.0
+    vor.inputs['Randomness'].default_value = 0.9
+    L.new(wmix.outputs['Vector'], vor.inputs['Vector'])
 
-    # Pebble height: dome (1 at centre, 0 at cell borders)
-    dome = ramp(-350, 200, [(0.0, (1, 1, 1, 1)), (0.55, (0.15, 0.15, 0.15, 1)),
+    # Second, smaller cell layer
+    vor2 = node('ShaderNodeTexVoronoi', -800, 0, voronoi_dimensions='3D',
+                feature='F1')
+    vor2.inputs['Scale'].default_value = 900.0
+    vor2.inputs['Randomness'].default_value = 1.0
+    L.new(obj, vor2.inputs['Vector'])
+
+    # cell height: dome (1 at centre, 0 at edges)
+    dome = ramp(-550, 300, [(0.0, (1, 1, 1, 1)), (0.45, (0.35, 0.35, 0.35, 1)),
                             (0.8, (0.0, 0.0, 0.0, 1))])
-    link(vor, "Distance", dome, "Fac")
-    dome2 = ramp(-350, -100, [(0.0, (1, 1, 1, 1)), (0.8, (0.0, 0.0, 0.0, 1))])
-    link(vor2, "Distance", dome2, "Fac")
+    L.new(vor.outputs['Distance'], dome.inputs['Fac'])
+    dome2 = ramp(-550, 0, [(0.0, (1, 1, 1, 1)), (0.9, (0.0, 0.0, 0.0, 1))])
+    L.new(vor2.outputs['Distance'], dome2.inputs['Fac'])
 
-    hmix = node("ShaderNodeMixRGB", -100, 100)
-    hmix.blend_type = 'MIX'
-    hmix.inputs[0].default_value = 0.2
-    link(dome, "Color", hmix, 1)
-    link(dome2, "Color", hmix, 2)
+    # fine creasing noise
+    fine = node('ShaderNodeTexNoise', -800, -300, noise_dimensions='3D')
+    fine.inputs['Scale'].default_value = 250.0
+    fine.inputs['Detail'].default_value = 6.0
+    fine.inputs['Roughness'].default_value = 0.6
+    L.new(obj, fine.inputs['Vector'])
 
-    # Wear mask: large-scale noise
-    wear_n = node("ShaderNodeTexNoise", -1000, -400)
-    wear_n.inputs["Scale"].default_value = 3.5
-    wear_n.inputs["Detail"].default_value = 5.0
-    wear_n.inputs["Roughness"].default_value = 0.6
-    link(tc, "Object", wear_n, "Vector")
-    wear_f = node("ShaderNodeTexNoise", -1000, -650)
-    wear_f.inputs["Scale"].default_value = 25.0
-    wear_f.inputs["Detail"].default_value = 4.0
-    link(tc, "Object", wear_f, "Vector")
-    wsum = node("ShaderNodeMixRGB", -750, -450)
-    wsum.inputs[0].default_value = 0.3
-    link(wear_n, "Fac", wsum, 1)
-    link(wear_f, "Fac", wsum, 2)
-    wear = ramp(-500, -450, [(0.50, (0, 0, 0, 1)), (0.68, (1, 1, 1, 1))])
-    link(wsum, "Color", wear, "Fac")
+    h1 = math('MULTIPLY', -300, 300, b=0.65)
+    L.new(dome.outputs['Color'], h1.inputs[0])
+    h2 = math('MULTIPLY', -300, 0, b=0.2)
+    L.new(dome2.outputs['Color'], h2.inputs[0])
+    h3 = math('MULTIPLY', -300, -300, b=0.15)
+    L.new(fine.outputs['Fac'], h3.inputs[0])
+    hs = math('ADD', -100, 200)
+    L.new(h1.outputs[0], hs.inputs[0])
+    L.new(h2.outputs[0], hs.inputs[1])
+    height = math('ADD', 100, 100)
+    L.new(hs.outputs[0], height.inputs[0])
+    L.new(h3.outputs[0], height.inputs[1])
 
-    # Per-cell tonal variation
-    cellvar = ramp(-350, -350, [(0.0, (0.85, 0.85, 0.85, 1)), (1.0, (1.15, 1.15, 1.15, 1))])
-    link(vor, "Color", cellvar, "Fac")  # Color is RGB; Fac uses its luminance
-    # (replaced below by a safe scalar path)
-    nt.links.remove(cellvar.inputs["Fac"].links[0])
-    sep = node("ShaderNodeSeparateRGB", -550, -250)
-    link(vor, "Color", sep, "Image")
-    link(sep, "R", cellvar, "Fac")
+    # Wear mask: large, soft, broken up
+    wear_lo = node('ShaderNodeTexNoise', -800, -650, noise_dimensions='3D')
+    wear_lo.inputs['Scale'].default_value = 3.5
+    wear_lo.inputs['Detail'].default_value = 5.0
+    wear_lo.inputs['Roughness'].default_value = 0.55
+    wear_lo.inputs['Distortion'].default_value = 0.4
+    L.new(obj, wear_lo.inputs['Vector'])
+    wear_hi = node('ShaderNodeTexNoise', -800, -950, noise_dimensions='3D')
+    wear_hi.inputs['Scale'].default_value = 40.0
+    wear_hi.inputs['Detail'].default_value = 4.0
+    L.new(obj, wear_hi.inputs['Vector'])
+    wsum = math('MULTIPLY_ADD', -550, -700, a=0.0, b=0.0)
+    # lo*0.8 + hi*0.2 via two nodes
+    wlo = math('MULTIPLY', -550, -650, b=0.8)
+    L.new(wear_lo.outputs['Fac'], wlo.inputs[0])
+    whi = math('MULTIPLY', -550, -850, b=0.2)
+    L.new(wear_hi.outputs['Fac'], whi.inputs[0])
+    N.remove(wsum)
+    wadd = math('ADD', -350, -750)
+    L.new(wlo.outputs[0], wadd.inputs[0])
+    L.new(whi.outputs[0], wadd.inputs[1])
+    wmask = ramp(-150, -750, [(0.52, (0, 0, 0, 1)), (0.66, (1, 1, 1, 1))])
+    L.new(wadd.outputs[0], wmask.inputs['Fac'])
 
-    # Colour
-    base = node("ShaderNodeMixRGB", 300, 200)
-    base.blend_type = 'MIX'
-    base.inputs[1].default_value = (0.055, 0.028, 0.015, 1)
-    base.inputs[2].default_value = (0.16, 0.095, 0.052, 1)
-    link(wear, "Color", base, 0)  # luminance of the mask as factor
+    # Per-cell colour variation
+    cellvar = node('ShaderNodeTexNoise', -800, -1200, noise_dimensions='3D')
+    cellvar.inputs['Scale'].default_value = 18.0
+    cellvar.inputs['Detail'].default_value = 3.0
+    L.new(obj, cellvar.inputs['Vector'])
 
-    shade = node("ShaderNodeMixRGB", 550, 200)
-    shade.blend_type = 'MULTIPLY'
-    shade.inputs[0].default_value = 1.0
-    link(base, "Color", shade, 1)
-    link(cellvar, "Color", shade, 2)
+    base_ramp = ramp(-300, -1100, [(0.0, (0.050, 0.025, 0.014, 1)),
+                                   (1.0, (0.085, 0.042, 0.022, 1))])
+    L.new(cellvar.outputs['Fac'], base_ramp.inputs['Fac'])
 
-    # Darker crevices between pebbles
-    crev = ramp(300, 0, [(0.0, (0.55, 0.55, 0.55, 1)), (0.4, (1, 1, 1, 1))])
-    link(hmix, "Color", crev, "Fac")
-    shade2 = node("ShaderNodeMixRGB", 800, 200)
-    shade2.blend_type = 'MULTIPLY'
-    shade2.inputs[0].default_value = 1.0
-    link(shade, "Color", shade2, 1)
-    link(crev, "Color", shade2, 2)
-    link(shade2, "Color", bsdf, "Base Color")
+    # darken crevices between pebbles
+    crev = math('MULTIPLY_ADD', 100, -500, b=0.35, a=0.0)
+    L.new(dome.outputs['Color'], crev.inputs[0])
+    crev.inputs[2].default_value = 0.65
+    cmul = node('ShaderNodeMix', 350, -600, data_type='RGBA', blend_type='MULTIPLY')
+    cmul.inputs['Factor'].default_value = 1.0
+    L.new(base_ramp.outputs['Color'], cmul.inputs['A'])
+    L.new(crev.outputs[0], cmul.inputs['B'])
+    # B expects colour; use a combine to feed gray
+    comb = node('ShaderNodeCombineColor', 200, -520)
+    for i in range(3):
+        L.new(crev.outputs[0], comb.inputs[i])
+    L.links.remove(cmul.inputs['B'].links[0]) if cmul.inputs['B'].links else None
+    L.new(comb.outputs['Color'], cmul.inputs['B'])
 
-    # Roughness: semi-matte, a bit rougher/flatter where worn
-    rough = ramp(550, -200, [(0.0, (0.48, 0.48, 0.48, 1)), (1.0, (0.68, 0.68, 0.68, 1))])
-    link(wear, "Color", rough, "Fac")
-    rsep = node("ShaderNodeSeparateRGB", 800, -200)
-    link(rough, "Color", rsep, "Image")
-    link(rsep, "R", bsdf, "Roughness")
+    # worn colour: lighter, warmer brown
+    worn_col = node('ShaderNodeMix', 650, -600, data_type='RGBA', blend_type='MIX')
+    worn_fac = math('MULTIPLY', 450, -800, b=0.85)
+    L.new(wmask.outputs['Color'], worn_fac.inputs[0])
+    L.new(worn_fac.outputs[0], worn_col.inputs['Factor'])
+    L.new(cmul.outputs['Result'], worn_col.inputs['A'])
+    worn_col.inputs['B'].default_value = (0.20, 0.115, 0.062, 1)
+    L.new(worn_col.outputs['Result'], bsdf.inputs['Base Color'])
 
-    bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular"].default_value = 0.4
+    # Roughness: semi-matte, rougher/lighter patches slightly
+    rough = ramp(850, -300, [(0.0, (0.50, 0.50, 0.50, 1)),
+                             (1.0, (0.68, 0.68, 0.68, 1))])
+    L.new(wmask.outputs['Color'], rough.inputs['Fac'])
+    rn = math('MULTIPLY_ADD', 1100, -300, b=0.0)
+    rj = node('ShaderNodeMath', 1100, -300, operation='ADD')
+    N.remove(rn)
+    jit = math('MULTIPLY', 900, -500, b=0.08)
+    L.new(fine.outputs['Fac'], jit.inputs[0])
+    L.new(rough.outputs['Color'], rj.inputs[0])
+    L.new(jit.outputs[0], rj.inputs[1])
+    rc = math('MINIMUM', 1250, -300, b=1.0)
+    L.new(rj.outputs[0], rc.inputs[0])
+    L.new(rc.outputs[0], bsdf.inputs['Roughness'])
 
-    # Relief
-    hsep = node("ShaderNodeSeparateRGB", 100, -50)
-    link(hmix, "Color", hsep, "Image")
-    bump = node("ShaderNodeBump", 850, -450)
-    bump.inputs["Strength"].default_value = 0.6
-    bump.inputs["Distance"].default_value = 0.002
-    link(hsep, "R", bump, "Height")
-    link(bump, "Normal", bsdf, "Normal")
+    bsdf.inputs['Metallic'].default_value = 0.0
+    if 'Specular IOR Level' in bsdf.inputs:
+        bsdf.inputs['Specular IOR Level'].default_value = 0.4
+
+    # Bump
+    bump = node('ShaderNodeBump', 1200, -50)
+    bump.inputs['Strength'].default_value = 0.6
+    bump.inputs['Distance'].default_value = 0.003
+    L.new(height.outputs[0], bump.inputs['Height'])
+    L.new(bump.outputs['Normal'], bsdf.inputs['Normal'])
 
     return mat

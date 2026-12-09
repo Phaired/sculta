@@ -1,0 +1,34 @@
+size 1024 tile
+aa 2
+bump 1
+
+# rust mask: warped fbm, thresholded, with ragged eaten edges
+q = warp(pos*2, amount=0.35, oct=3, freq=1)
+big = fbm(q*2, oct=5)
+fine = fbm(pos*14, oct=4)
+m = big*0.8 + fine*0.25 + 0.03*perlin(pos*60)
+rust = smoothstep(0.47, 0.55, m)
+deep = smoothstep(0.55, 0.72, m)
+
+# bare steel: grey, brushed-ish faint streaks
+streak = perlin(vec(pos.x*6, pos.y*90))
+steel = rgb(0.44, 0.45, 0.47) * (0.85 + 0.25*streak) * (0.9 + 0.2*fine)
+
+# rust colour: orange-brown with dark patches
+g = fbm(pos*30, oct=3)
+rc = mix(#b5521f, #7a3213, 0.6*deep + 0.35*g)
+rc = mix(rc, #d4742c, 0.35*smoothstep(0.55, 0.8, fine)*(1 - deep))
+rc = rc * (0.8 + 0.4*perlin(pos*50))
+
+# dark transition rim where rust meets steel
+rim = smoothstep(0.0, 0.5, rust) * (1 - smoothstep(0.5, 1.0, rust))
+col = mix(steel, rc, rust)
+base = col * (1 - 0.25*rim)
+
+# rough rust, smoother metallic steel
+grain = perlin(pos*80)
+rough = mix(0.32 + 0.1*streak, 0.88 + 0.1*grain, rust)
+metal = mix(0.95, 0.05, smoothstep(0.1, 0.7, rust))
+
+# rust raised, with pitted grain; steel flat
+height = 0.35 + 0.3*rust + 0.12*fine*rust + 0.08*grain*rust + 0.04*streak*(1 - rust)

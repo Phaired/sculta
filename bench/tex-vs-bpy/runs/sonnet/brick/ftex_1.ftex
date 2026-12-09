@@ -1,27 +1,24 @@
 size 1024 tile
 aa 2
 bump 1
-
-p = vec(uv.x*12, uv.y*13)
-b = bricks(p, w=3, h=1, mortar=0.12, offset=0.5, bevel=0.05)
+# 4 bricks x 14 courses per metre (even course count keeps running bond seamless)
+p = uv*14
+b = bricks(p, w=3.5, h=1, mortar=0.14, offset=0.5, jitter=0, bevel=0.08)
 m = b.mask
-v = hash(b.id*91.7 + 0.13)
-v2 = hash(b.id*37.3 + 0.71)
-
+id = b.id
 # per-brick colour variation
-brickc = mix(#8f3a28, #b5543a, v)
-brickc = mix(brickc, #6e2c22, 0.35*step(0.75, v2))
-brickc = mix(brickc, #c0714f, 0.3*step(v2, 0.2))
-
-# surface grain
-n = fbm(p*vec(2,5), oct=4)
-g = perlin(p*40)
-brickc = brickc * (0.82 + 0.3*n) * (0.93 + 0.12*g)
-
-# mortar
-mn = fbm(p*9, oct=4)
-mortar = mix(#9a9a96, #bdbcb6, mn) * (0.9 + 0.2*perlin(p*60))
-
-base = mix(mortar, brickc, m)
-rough = mix(0.95, 0.8 + 0.15*n, m)
-height = mix(0.2 + 0.05*mn, 0.7 + 0.12*n + 0.05*v + 0.04*g, m)
+t = hash(id*91.7 + 0.13)
+t2 = hash(id*37.3 + 0.71)
+brick = mix(#8f3a2a, #b4533a, t)
+brick = mix(brick, #6e3328, 0.35*t2)
+brick = mix(brick, #c4663f, 0.25*smoothstep(0.7, 1.0, t2))
+grain = fbm(p*vec(1.2,3)*2.5 + id*10, oct=4)
+speck = perlin(p*40)
+brick = brick*(0.85 + 0.3*grain)*(0.92 + 0.14*speck)
+mort = mix(#a9a9a5, #c3c2bc, fbm(p*14, oct=4))*(0.9 + 0.2*perlin(p*60))
+edgeDark = smoothstep(0.0, 0.12, b.edge)
+brick = brick*(0.8 + 0.2*edgeDark)
+base = mix(mort, brick, m)
+rough = mix(0.95, 0.8 + 0.15*grain, m)
+hb = 0.62 + 0.12*grain + 0.04*speck
+height = mix(0.2 + 0.05*perlin(p*30), hb, m)

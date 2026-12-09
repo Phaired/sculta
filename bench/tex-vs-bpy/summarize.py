@@ -3,10 +3,11 @@ the Markdown table of the README.
 
     python3 bench/tex-vs-bpy/summarize.py"""
 import json
+import sys
 import pathlib
 import statistics as st
 
-HERE = pathlib.Path(__file__).resolve().parent
+HERE = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent
 runs = json.loads((HERE / "results/runs.json").read_text())
 judge = json.loads((HERE / "results/judge.json").read_text())
 key = json.loads((HERE / "results/judge_key.json").read_text())

@@ -2,33 +2,37 @@ size 1024 tile
 aa 2
 bump 0.6
 
-# fine pebbled grain (~4 mm cells) with a second, finer irregular layer
-q = pos * 200
-w = warp(pos * 8, amount=0.02, oct=2, freq=1)
-v = voronoi(q + w * 40, jitter=0.9)
-pebble = smoothstep(0.0, 0.22, v.edge)
-v2 = voronoi(pos * 520, jitter=1)
-micro = smoothstep(0.0, 0.2, v2.edge)
+# pebbled grain: ~5 mm cells (200 per metre), second finer layer
+p = pos * 200
+v = voronoi(p, jitter=0.9)
+v2 = voronoi(pos * 340, jitter=1)
 
-# worn patches: large soft blotches
-wn = fbm(pos * 3, oct=5, gain=0.55)
-wear = smoothstep(0.52, 0.72, wn)
-fine = perlin(pos * 64)
-wear = clamp(wear * (0.7 + 0.5 * fine), 0, 1)
+# wear patches: large soft blotches
+wn = fbm(pos * 4, oct=5)
+wn2 = fbm(pos * 11, oct=4)
+wear = smoothstep(0.52, 0.72, wn * 0.75 + wn2 * 0.25)
 
-# colour
-dark = rgb(0.17, 0.095, 0.055)
-worn = rgb(0.31, 0.19, 0.11)
-var = 0.85 + 0.3 * v.id
-tint = 0.9 + 0.2 * fbm(pos * 6, oct=3)
-col = mix(dark, worn, wear) * var * tint
-# creases between pebbles darker, worn pebble tops slightly lighter
-col = col * (0.6 + 0.4 * pebble)
-col = col * (1 + 0.12 * wear * pebble)
-base = col
+# pebble dome profile, per-cell height variation
+dome = smoothstep(0.0, 0.3, v.edge)
+cellvar = 0.85 + 0.3 * hash(v.id)
+fine = perlin(pos * 400)
+sec = smoothstep(0.0, 0.25, v2.edge)
+wrinkle = fbm(pos * 7, oct=3)
+grain = dome * cellvar * 0.7 + sec * 0.15 + fine * 0.15
+# worn areas: grain flattened
+grain = mix(grain, 0.6 + 0.1 * fine, 0.55 * wear)
+height = clamp(grain * 0.9 + 0.1 * wrinkle, 0, 1)
 
-rough = clamp(0.58 + 0.12 * wear - 0.10 * pebble * (1 - wear) + 0.04 * (fine - 0.5), 0.3, 0.85)
+# colour: dark brown, per-hide mottling, darker in crevices, lighter worn
+mott = fbm(pos * 6, oct=4)
+dark = rgb(0.13, 0.075, 0.045)
+mid = rgb(0.21, 0.12, 0.07)
+worn = rgb(0.36, 0.23, 0.14)
+c = mix(dark, mid, smoothstep(0.3, 0.7, mott))
+c = c * (0.85 + 0.25 * hash(v.id))
+c = mix(c, worn, 0.7 * wear)
+cav = 0.55 + 0.45 * dome
+base = c * cav * (0.92 + 0.12 * fine)
 
-# height: pebbles flatten where worn
-amp = 1 - 0.45 * wear
-height = 0.35 + amp * (0.45 * pebble + 0.1 * micro) + 0.05 * fine
+# semi-matte; worn parts slightly smoother/shinier, crevices rougher
+rough = clamp(0.62 - 0.1 * wear * dome + 0.12 * (1 - dome) + 0.04 * fine, 0.3, 0.85)

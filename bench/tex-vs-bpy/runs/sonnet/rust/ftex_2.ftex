@@ -2,35 +2,33 @@ size 1024 tile
 aa 2
 bump 1
 
-# Rust mask: large warped patches plus fine breakup
-w = warp(pos*3, amount=0.25, oct=3, freq=1)
-patch = fbm(w*2, oct=5, gain=0.55)
-fine = fbm(pos*24, oct=4)
-grit = perlin(pos*80)
-m = patch + 0.18*(fine - 0.5) - 0.04
-rust = smoothstep(0.46, 0.56, m)
-core = smoothstep(0.54, 0.7, m)
+# rust patch mask: large warped blobs plus fine eaten edges
+p = warp(uv*4, amount=0.3, oct=3, freq=1)
+big = fbm(p, oct=5, gain=0.55)
+fine = fbm(uv*32, oct=4, gain=0.55)
+n = big + 0.18*(fine - 0.5)
+rust = smoothstep(0.47, 0.55, n)
+core = smoothstep(0.55, 0.68, n)
 
-# Bare steel: dark grey, faint brushed streaks and mottling
-streak = perlin(vec(pos.x*6, pos.y*160))
-mott = fbm(pos*8, oct=4)
-steel = rgb(0.30, 0.31, 0.33) * (0.85 + 0.3*mott) * (0.92 + 0.16*streak)
+# bare steel: dark grey, brushed streaks and mottling
+mott = fbm(uv*8, oct=4)
+streak = perlin(vec(uv.x*4, uv.y*128))
+steel = rgb(0.34, 0.35, 0.37) * (0.8 + 0.4*mott) * (0.93 + 0.14*streak)
 
-# Rust: orange-brown, darker in the core, with speckle
-r1 = rgb(0.62, 0.27, 0.09)
-r2 = rgb(0.42, 0.17, 0.06)
-r3 = rgb(0.74, 0.38, 0.12)
-rc = mix(r1, r2, core)
-rc = mix(rc, r3, smoothstep(0.55, 0.8, fine) * (1 - core))
-rc = rc * (0.8 + 0.4*grit)
+# rust: orange-brown with dark pits and bright orange flecks
+rn = fbm(uv*16, oct=5)
+fleck = smoothstep(0.62, 0.8, fbm(uv*48, oct=3))
+pit = smoothstep(0.6, 0.8, fbm(uv*24 + 7, oct=3))
+rcol = mix(#6b3014, #a8531f, rn)
+rcol = mix(rcol, #c9772e, 0.6*fleck)
+rcol = mix(rcol, #3d1a0c, 0.5*pit*core)
+rcol = rcol * (0.85 + 0.3*perlin(uv*128))
 
-# Dark edge halo where rust meets steel
-edge = rust * (1 - smoothstep(0.0, 0.5, core))
-base = mix(steel, rc, rust) * (1 - 0.15*edge)
+base = mix(steel, rcol, rust)
 
-# Rusty bare steel is smooth/metallic; rust is rough/non-metal
-rough = mix(0.35 + 0.1*mott, 0.88 + 0.1*grit, rust)
-metal = mix(0.9, 0.05, smoothstep(0.1, 0.9, rust))
+rough = mix(0.32 + 0.12*mott, 0.82 + 0.15*rn, rust)
+metal = mix(0.92, 0.08, smoothstep(0.0, 1.0, rust))
 
-# Rust raised slightly, with rough pitted surface
-height = 0.35 + 0.3*rust + 0.05*core + 0.06*(fine - 0.5)*rust + 0.02*(grit - 0.5)*rust + 0.01*streak*(1 - rust)
+# rust raised, rough grain; steel lower and smooth
+grain = fbm(uv*64, oct=3)
+height = 0.38 + 0.04*mott + rust*(0.2 + 0.14*rn + 0.06*grain - 0.06*pit*core)

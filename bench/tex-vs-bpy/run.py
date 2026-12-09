@@ -17,7 +17,7 @@ import tiktoken
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SCULTA = os.environ.get("SCULTA_BIN", str(ROOT / "target/release/sculta"))
-BLENDER = os.environ.get("BLENDER_BIN", "/Applications/Blender.app/Contents/MacOS/Blender")
+BLENDER = os.environ.get("BLENDER_BIN", os.path.expanduser("~/Applications/Blender-5.3.app/Contents/MacOS/Blender"))
 VALIDATOR = os.environ.get("GLTF_VALIDATOR_DIR", str(HERE))
 OUT = HERE / "out"
 CAM = "1.6,1.3,1.9:0,0,0:35"

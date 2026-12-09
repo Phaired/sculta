@@ -1,34 +1,33 @@
 size 1024 tile
 aa 2
+scale 4
 bump 1
 
-# rust mask: warped fbm, thresholded, with ragged eaten edges
-q = warp(pos*2, amount=0.35, oct=3, freq=1)
-big = fbm(q*2, oct=5)
-fine = fbm(pos*14, oct=4)
-m = big*0.8 + fine*0.25 + 0.03*perlin(pos*60)
-rust = smoothstep(0.47, 0.55, m)
-deep = smoothstep(0.55, 0.72, m)
+# rust coverage: large patches via warped fbm, ragged edges via ridged/fine noise
+q = warp(pos*0.5, amount=0.35, oct=3, freq=1)
+big = fbm(q*2.0, oct=5)
+mid = fbm(pos*0.9 + 7, oct=4)
+fine = perlin(pos*24)
+grain = fbm(pos*14, oct=3)
+pit = ridged(pos*5 + 3, oct=4)
 
-# bare steel: grey, brushed-ish faint streaks
-streak = perlin(vec(pos.x*6, pos.y*90))
-steel = rgb(0.44, 0.45, 0.47) * (0.85 + 0.25*streak) * (0.9 + 0.2*fine)
+cover = big*0.75 + mid*0.25 + (fine-0.5)*0.12
+rust = smoothstep(0.46, 0.60, cover)
+deep = smoothstep(0.58, 0.72, cover)
+rim = smoothstep(0.43, 0.50, cover) * (1 - rust)
 
-# rust colour: orange-brown with dark patches
-g = fbm(pos*30, oct=3)
-rc = mix(#b5521f, #7a3213, 0.6*deep + 0.35*g)
-rc = mix(rc, #d4742c, 0.35*smoothstep(0.55, 0.8, fine)*(1 - deep))
-rc = rc * (0.8 + 0.4*perlin(pos*50))
+# bare steel: dark grey, faint brushed streaks
+streak = perlin(vec(pos.x*3, pos.y*90))
+steel = rgb(0.36, 0.37, 0.39) * (0.85 + 0.25*grain + 0.08*streak)
+steel = mix(steel, rgb(0.22, 0.20, 0.19), 0.5*rim)
 
-# dark transition rim where rust meets steel
-rim = smoothstep(0.0, 0.5, rust) * (1 - smoothstep(0.5, 1.0, rust))
-col = mix(steel, rc, rust)
-base = col * (1 - 0.25*rim)
+# rust: orange-brown with dark and bright variation
+r1 = mix(rgb(0.55, 0.24, 0.09), rgb(0.78, 0.38, 0.12), grain)
+r2 = mix(r1, rgb(0.30, 0.13, 0.06), deep*0.7)
+r3 = mix(r2, rgb(0.85, 0.48, 0.17), smoothstep(0.7, 0.9, fine)*0.4)
+rustc = r3 * (0.85 + 0.3*mid)
 
-# rough rust, smoother metallic steel
-grain = perlin(pos*80)
-rough = mix(0.32 + 0.1*streak, 0.88 + 0.1*grain, rust)
-metal = mix(0.95, 0.05, smoothstep(0.1, 0.7, rust))
-
-# rust raised, with pitted grain; steel flat
-height = 0.35 + 0.3*rust + 0.12*fine*rust + 0.08*grain*rust + 0.04*streak*(1 - rust)
+base = mix(steel, rustc, rust)
+rough = mix(0.32 + 0.12*grain, 0.88 + 0.1*fine, rust)
+metal = mix(0.95, 0.08, smoothstep(0.1, 0.9, rust))
+height = 0.38 + rust*(0.2 + 0.1*pit + 0.1*grain) + 0.02*fine

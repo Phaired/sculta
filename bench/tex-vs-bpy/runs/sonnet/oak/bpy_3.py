@@ -1,25 +1,25 @@
 import bpy
 
+PLANK_W = 0.12
+
 
 def make_material():
     mat = bpy.data.materials.new("OakPlanks")
     mat.use_nodes = True
     nt = mat.node_tree
-    nodes, links = nt.nodes, nt.links
-    nodes.clear()
+    nt.nodes.clear()
+    N = nt.nodes
+    L = nt.links
 
-    def new(idname, x, y, **props):
-        n = nodes.new(idname)
+    def node(t, x, y, **props):
+        n = N.new(t)
         n.location = (x, y)
         for k, v in props.items():
             setattr(n, k, v)
         return n
 
-    def link(a, ao, b, bi):
-        links.new(a.outputs[ao], b.inputs[bi])
-
     def math(op, a=None, b=None, x=0, y=0, clamp=False):
-        n = new("ShaderNodeMath", x, y, operation=op)
+        n = node("ShaderNodeMath", x, y, operation=op)
         n.use_clamp = clamp
         for i, v in enumerate((a, b)):
             if v is None:
@@ -27,155 +27,177 @@ def make_material():
             if isinstance(v, (int, float)):
                 n.inputs[i].default_value = v
             else:
-                link(v[0], v[1], n, i)
-        return n
+                L.new(v, n.inputs[i])
+        return n.outputs[0]
 
-    def ramp(src, stops, x=0, y=0):
-        r = new("ShaderNodeValToRGB", x, y)
-        el = r.color_ramp.elements
-        while len(el) < len(stops):
-            el.new(0.5)
-        for e, (p, c) in zip(el, stops):
+    def combine(xv, yv, zv, x=0, y=0):
+        n = node("ShaderNodeCombineXYZ", x, y)
+        for i, v in enumerate((xv, yv, zv)):
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = v
+            else:
+                L.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    def ramp(fac, stops, x=0, y=0):
+        n = node("ShaderNodeValToRGB", x, y)
+        cr = n.color_ramp
+        while len(cr.elements) > len(stops):
+            cr.elements.remove(cr.elements[-1])
+        while len(cr.elements) < len(stops):
+            cr.elements.new(0.5)
+        for e, (p, c) in zip(cr.elements, stops):
             e.position = p
             e.color = c
-        link(src[0], src[1], r, "Fac")
-        return r
+        L.new(fac, n.inputs[0])
+        return n.outputs[0]
 
-    def mixrgb(fac, c1, c2, x=0, y=0, blend="MIX"):
-        m = new("ShaderNodeMixRGB", x, y, blend_type=blend)
-        if isinstance(fac, (int, float)):
-            m.inputs[0].default_value = fac
-        else:
-            link(fac[0], fac[1], m, 0)
-        for i, c in ((1, c1), (2, c2)):
-            if isinstance(c, tuple) and len(c) == 4 and not hasattr(c[0], "name"):
-                m.inputs[i].default_value = c
-            else:
-                link(c[0], c[1], m, i)
-        return m
+    def maprange(v, a, b, c=0.0, d=1.0, x=0, y=0):
+        n = node("ShaderNodeMapRange", x, y)
+        n.clamp = True
+        L.new(v, n.inputs[0])
+        n.inputs[1].default_value = a
+        n.inputs[2].default_value = b
+        n.inputs[3].default_value = c
+        n.inputs[4].default_value = d
+        return n.outputs[0]
 
-    # ---- coordinates ----
-    tc = new("ShaderNodeTexCoord", -2400, 0)
-    sep = new("ShaderNodeSeparateXYZ", -2200, 0)
-    link(tc, "Object", sep, "Vector")
-    X, Y, Z = (sep, "X"), (sep, "Y"), (sep, "Z")
+    # ---- coordinates
+    tc = node("ShaderNodeTexCoord", -2000, 0)
+    sep = node("ShaderNodeSeparateXYZ", -1800, 0)
+    L.new(tc.outputs["Object"], sep.inputs[0])
+    X, Y, Z = sep.outputs[0], sep.outputs[1], sep.outputs[2]
 
-    # ---- plank layout: planks stripe across Y, run along X ----
-    plank_w = 0.12
-    yn = math("DIVIDE", Y, plank_w, -2000, 300)
-    pid = math("FLOOR", (yn, 0), None, -1850, 300)
-    v = math("FRACT", (yn, 0), None, -1850, 150)
-    dv = math("SUBTRACT", (v, 0), 0.5, -1700, 150)
-    ad = math("ABSOLUTE", (dv, 0), None, -1550, 150)
-    # 0 inside plank, 1 inside gap (gap ~3 mm wide total)
-    gap = ramp((ad, 0), [(0.483, (0, 0, 0, 1)), (0.490, (1, 1, 1, 1))], -1400, 150)
+    # ---- plank layout (planks run along X, width across Y)
+    pf = math("DIVIDE", Y, PLANK_W, -1600, 300)
+    idx = math("FLOOR", pf, None, -1400, 300)
+    frac = math("SUBTRACT", pf, idx, -1200, 300)
+    inv = math("SUBTRACT", 1.0, frac, -1000, 300)
+    edge = math("MINIMUM", frac, inv, -800, 300)
+    # ~1.2 mm full gap, softened edge
+    wood = maprange(edge, 0.010, 0.022, 0.0, 1.0, -600, 300)
 
-    # per-plank random value
-    pvec = new("ShaderNodeCombineXYZ", -1700, 450)
-    link(pid, 0, pvec, "X")
-    pvec.inputs[1].default_value = 7.31
-    pvec.inputs[2].default_value = 2.17
-    rnd = new("ShaderNodeTexWhiteNoise", -1550, 450, noise_dimensions="3D")
-    link(pvec, "Vector", rnd, "Vector")
-    r = (rnd, "Value")
-    off = math("MULTIPLY", r, 40.0, -1350, 450)
-    tint = math("MULTIPLY", r, 0.25, -1350, 550)
-    tint2 = math("ADD", (tint, 0), 0.88, -1200, 550)
+    # per-plank random values
+    pv = combine(idx, 3.7, 1.3, -1400, 500)
+    wn = node("ShaderNodeTexWhiteNoise", -1200, 500, noise_dimensions='3D')
+    L.new(pv, wn.inputs[0])
+    rnd = wn.outputs[0]
+    pv2 = combine(idx, 11.1, 5.9, -1400, 700)
+    wn2 = node("ShaderNodeTexWhiteNoise", -1200, 700, noise_dimensions='3D')
+    L.new(pv2, wn2.inputs[0])
+    rnd2 = wn2.outputs[0]
 
-    # ---- grain ----
-    yz = math("ADD", Y, Z, -2000, -100)
-    xs = math("MULTIPLY", X, 0.35, -2000, -250)
-    xo = math("ADD", (xs, 0), (off, 0), -1850, -250)
-    gvec = new("ShaderNodeCombineXYZ", -1700, -150)
-    link(xo, 0, gvec, "X")
-    link(yz, 0, gvec, "Y")
-    gvec.inputs[2].default_value = 0.0
-    wave = new("ShaderNodeTexWave", -1500, -150, wave_type="BANDS",
-               bands_direction="X", wave_profile="SIN")
-    # bands_direction X -> variation measured along vector X; swap so rings run along length
-    wave.bands_direction = "Y"
-    wave.inputs["Scale"].default_value = 45.0
-    wave.inputs["Distortion"].default_value = 7.0
-    wave.inputs["Detail"].default_value = 3.0
-    wave.inputs["Detail Scale"].default_value = 1.5
-    wave.inputs["Detail Roughness"].default_value = 0.6
-    link(gvec, "Vector", wave, "Vector")
+    off = math("MULTIPLY", rnd, 40.0, -1000, 500)
+    off2 = math("MULTIPLY", rnd2, 40.0, -1000, 700)
 
-    # fine streaks, stretched along X
-    sx = math("MULTIPLY", (xo, 0), 4.0, -1850, -450)
-    syz = math("MULTIPLY", (yz, 0), 220.0, -1850, -600)
-    svec = new("ShaderNodeCombineXYZ", -1700, -500)
-    link(sx, 0, svec, "X")
-    link(syz, 0, svec, "Y")
-    svec.inputs[2].default_value = 0.0
-    streak = new("ShaderNodeTexNoise", -1500, -500, noise_dimensions="3D")
+    # ---- grain: stretched along X
+    gx = math("ADD", math("MULTIPLY", X, 1.2, -1600, -100), off, -1400, -100)
+    gy = math("MULTIPLY", Y, 55.0, -1400, -250)
+    gz = math("ADD", math("MULTIPLY", Z, 55.0, -1600, -400), off2, -1400, -400)
+    gvec = combine(gx, gy, gz, -1200, -250)
+    grain_n = node("ShaderNodeTexNoise", -1000, -250, noise_dimensions='3D')
+    grain_n.inputs["Scale"].default_value = 1.0
+    grain_n.inputs["Detail"].default_value = 6.0
+    grain_n.inputs["Roughness"].default_value = 0.6
+    grain_n.inputs["Distortion"].default_value = 0.4
+    L.new(gvec, grain_n.inputs["Vector"])
+
+    # fine long streaks
+    sx = math("ADD", math("MULTIPLY", X, 0.5, -1600, -600), off, -1400, -600)
+    sy = math("MULTIPLY", Y, 160.0, -1400, -750)
+    sz = math("MULTIPLY", Z, 160.0, -1400, -900)
+    svec = combine(sx, sy, sz, -1200, -750)
+    streak = node("ShaderNodeTexNoise", -1000, -750, noise_dimensions='3D')
     streak.inputs["Scale"].default_value = 1.0
-    streak.inputs["Detail"].default_value = 4.0
-    streak.inputs["Roughness"].default_value = 0.6
-    link(svec, "Vector", streak, "Vector")
+    streak.inputs["Detail"].default_value = 3.0
+    streak.inputs["Roughness"].default_value = 0.5
+    L.new(svec, streak.inputs["Vector"])
 
-    wave_r = ramp((wave, "Color"), [(0.25, (0, 0, 0, 1)), (0.75, (1, 1, 1, 1))], -1250, -150)
-    grain = mixrgb(0.35, (wave_r, "Color"), (streak, "Fac"), -1000, -250)
+    # growth-ring bands: wave across Y/Z distorted by noise
+    wvec = combine(math("MULTIPLY", X, 0.8, -1600, -1100),
+                   math("ADD", math("MULTIPLY", Y, 1.0, -1600, -1200), off2, -1400, -1200),
+                   math("MULTIPLY", Z, 1.0, -1400, -1300), -1200, -1150)
+    wave = node("ShaderNodeTexWave", -1000, -1150, wave_type='BANDS',
+                bands_direction='Y', wave_profile='SAW')
+    wave.inputs["Scale"].default_value = 22.0
+    wave.inputs["Distortion"].default_value = 5.0
+    wave.inputs["Detail"].default_value = 2.0
+    wave.inputs["Detail Scale"].default_value = 1.5
+    L.new(wvec, wave.inputs["Vector"])
 
-    # ---- knots: sparse voronoi blobs, slightly stretched along grain ----
-    kx = math("MULTIPLY", X, 0.6, -2000, -800)
-    kvec = new("ShaderNodeCombineXYZ", -1850, -800)
-    link(kx, 0, kvec, "X")
-    link(Y, 0, kvec, "Y")
-    link(Z, 0, kvec, "Z")
-    vor = new("ShaderNodeTexVoronoi", -1650, -800, voronoi_dimensions="3D", feature="F1")
-    vor.inputs["Scale"].default_value = 1.6
+    g_sum = math("ADD",
+                 math("MULTIPLY", grain_n.outputs["Fac"], 0.45, -800, -250),
+                 math("ADD",
+                      math("MULTIPLY", streak.outputs["Fac"], 0.25, -800, -750),
+                      math("MULTIPLY", wave.outputs["Fac"], 0.30, -800, -1150),
+                      -600, -900),
+                 -400, -500)
+    grain = maprange(g_sum, 0.25, 0.75, 0.0, 1.0, -200, -500)
+
+    # ---- knots
+    kx = math("ADD", math("MULTIPLY", X, 3.0, -1600, 900), off, -1400, 900)
+    ky = math("ADD", math("MULTIPLY", Y, 3.0, -1600, 1000), off2, -1400, 1000)
+    kz = math("MULTIPLY", Z, 3.0, -1400, 1100)
+    kvec = combine(kx, ky, kz, -1200, 1000)
+    vor = node("ShaderNodeTexVoronoi", -1000, 1000, voronoi_dimensions='3D',
+               feature='F1')
+    vor.inputs["Scale"].default_value = 1.0
     vor.inputs["Randomness"].default_value = 1.0
-    link(kvec, "Vector", vor, "Vector")
-    # keep only a fraction of cells having a knot
-    cellrnd = new("ShaderNodeTexWhiteNoise", -1650, -1000, noise_dimensions="3D")
-    link(vor, "Position", cellrnd, "Vector")
-    keep = ramp((cellrnd, "Value"), [(0.55, (0, 0, 0, 1)), (0.6, (1, 1, 1, 1))], -1450, -1000)
-    kmask = ramp((vor, "Distance"), [(0.0, (1, 1, 1, 1)), (0.07, (0.8, 0.8, 0.8, 1)),
-                                      (0.11, (0.25, 0.25, 0.25, 1)), (0.17, (0, 0, 0, 1))],
-                 -1450, -800)
-    knot = new("ShaderNodeMixRGB", -1200, -850, blend_type="MULTIPLY")
-    knot.inputs[0].default_value = 1.0
-    link(kmask, "Color", knot, 1)
-    link(keep, "Color", knot, 2)
-    kn = (knot, 0)
+    L.new(kvec, vor.inputs["Vector"])
+    kmask_n = node("ShaderNodeTexNoise", -1000, 1250, noise_dimensions='3D')
+    kmask_n.inputs["Scale"].default_value = 0.8
+    kmask_n.inputs["Detail"].default_value = 1.0
+    kv2 = combine(math("MULTIPLY", X, 0.9, -1400, 1250), math("ADD", Y, off, -1400, 1350), Z, -1200, 1300)
+    L.new(kv2, kmask_n.inputs["Vector"])
+    kkeep = maprange(kmask_n.outputs["Fac"], 0.55, 0.62, 0.0, 1.0, -800, 1250)
+    kdist = vor.outputs["Distance"]
+    kcore = maprange(kdist, 0.16, 0.06, 0.0, 1.0, -800, 1000)
+    kring = maprange(kdist, 0.40, 0.12, 0.0, 1.0, -800, 1100)
+    knot = math("MULTIPLY", kcore, kkeep, -600, 1000)
+    knot_halo = math("MULTIPLY", kring, kkeep, -600, 1150)
 
-    # ---- colour ----
-    light = (0.62, 0.40, 0.19, 1.0)
-    dark = (0.40, 0.22, 0.09, 1.0)
-    knotc = (0.16, 0.08, 0.03, 1.0)
-    gapc = (0.012, 0.007, 0.004, 1.0)
+    # ---- colour
+    plank_tone = math("MULTIPLY", math("SUBTRACT", rnd, 0.5, -800, 500), 0.25, -600, 500)
+    tone = math("ADD", grain, plank_tone, -400, 400)
+    tone = math("ADD", tone, math("MULTIPLY", knot_halo, 0.35, -300, 1150), -200, 400)
+    wood_col = ramp(tone, [(0.0, (0.60, 0.40, 0.20, 1.0)),
+                           (0.55, (0.52, 0.33, 0.15, 1.0)),
+                           (1.0, (0.36, 0.21, 0.09, 1.0))], 0, 400)
 
-    base = mixrgb((grain, 0), light, dark, -750, 0)
-    tinted = mixrgb(1.0, (base, 0), (tint2, 0), -550, 0, blend="MULTIPLY")
-    withknot = mixrgb(kn, (tinted, 0), knotc, -350, 0)
-    final = mixrgb((gap, "Color"), (withknot, 0), gapc, -150, 0)
+    mix_k = node("ShaderNodeMix", 200, 400, data_type='RGBA')
+    L.new(knot, mix_k.inputs[0])
+    L.new(wood_col, mix_k.inputs[6])
+    mix_k.inputs[7].default_value = (0.17, 0.09, 0.04, 1.0)
 
-    # ---- roughness ----
-    rg = mixrgb((grain, 0), (0.38, 0.38, 0.38, 1), (0.50, 0.50, 0.50, 1), -750, -300)
-    rg2 = mixrgb((gap, "Color"), (rg, 0), (0.85, 0.85, 0.85, 1), -350, -300)
+    mix_g = node("ShaderNodeMix", 400, 400, data_type='RGBA')
+    L.new(wood, mix_g.inputs[0])
+    mix_g.inputs[6].default_value = (0.02, 0.012, 0.008, 1.0)
+    L.new(mix_k.outputs[2], mix_g.inputs[7])
 
-    # ---- height ----
-    gh = math("MULTIPLY", (grain, 0), 0.25, -750, -650)
-    hk = math("MULTIPLY", kn, 0.3, -750, -750)
-    h1 = math("SUBTRACT", (gh, 0), (hk, 0), -550, -650)
-    h2 = math("ADD", (h1, 0), 0.7, -400, -650)
-    ginv = math("SUBTRACT", 1.0, (gap, "Color"), -550, -850)
-    height = math("MULTIPLY", (h2, 0), (ginv, 0), -250, -700)
+    # ---- roughness (satin ~0.4)
+    r_w = math("ADD", 0.36, math("MULTIPLY", grain, 0.10, 0, 100), 0, 150)
+    r_w = math("ADD", r_w, math("MULTIPLY", knot, 0.08, 0, 50), 100, 150)
+    rough = math("ADD", math("MULTIPLY", r_w, wood, 200, 150),
+                 math("MULTIPLY", math("SUBTRACT", 1.0, wood, 100, 0), 0.8, 200, 0),
+                 400, 100)
 
-    bump = new("ShaderNodeBump", 100, -600)
+    # ---- bump
+    h = math("ADD", math("MULTIPLY", grain, 0.12, 0, -200),
+             math("MULTIPLY", knot, -0.1, 0, -300), 200, -250)
+    h = math("ADD", h, 0.5, 300, -250)
+    h = math("MULTIPLY", h, wood, 500, -250)
+    bump = node("ShaderNodeBump", 700, -250)
     bump.inputs["Strength"].default_value = 0.6
-    bump.inputs["Distance"].default_value = 0.01
-    link(height, 0, bump, "Height")
+    bump.inputs["Distance"].default_value = 0.004
+    L.new(h, bump.inputs["Height"])
 
-    # ---- shader ----
-    bsdf = new("ShaderNodeBsdfPrincipled", 350, 0)
-    link(final, "Color", bsdf, "Base Color")
-    link(rg2, "Color", bsdf, "Roughness")
+    # ---- shader
+    bsdf = node("ShaderNodeBsdfPrincipled", 900, 200)
+    L.new(mix_g.outputs[2], bsdf.inputs["Base Color"])
+    L.new(rough, bsdf.inputs["Roughness"])
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Specular"].default_value = 0.5
-    link(bump, "Normal", bsdf, "Normal")
+    L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    out = node("ShaderNodeOutputMaterial", 1200, 200)
+    L.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
 
-    out = new("ShaderNodeOutputMaterial", 650, 0)
-    link(bsdf, "BSDF", out, "Surface")
     return mat
