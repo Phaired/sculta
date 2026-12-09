@@ -109,7 +109,7 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"],
+                        "enum": ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "tex-nature"],
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
@@ -529,6 +529,10 @@ fn handle_tool_call_result(scene: &mut Scene, name: &str, args: &Value) -> Resul
                 #[cfg(feature = "tex")]
                 if topic == "tex-mesh" {
                     return Ok(ToolOk::text(sculta_tex::SPEC_MESH.to_string()));
+                }
+                #[cfg(feature = "tex")]
+                if topic == "tex-nature" {
+                    return Ok(ToolOk::text(sculta_tex::SPEC_NATURE.to_string()));
                 }
                 let text = spec_topic(topic).map_err(|e| format!("ERR: {e}"))?;
                 // Feature `tex`: the `tex` topic also carries the full .ftex language reference.
@@ -1085,7 +1089,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh"])
+            json!(["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "tex-more", "tex-mesh", "tex-nature"])
         );
         assert!(topic_prop["description"].as_str().is_some());
 

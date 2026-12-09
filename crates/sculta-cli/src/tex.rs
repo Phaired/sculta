@@ -151,6 +151,7 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
                 let spec = match args.get(i + 1).map(String::as_str) {
                     Some("more") => sculta_tex::SPEC_MORE,
                     Some("mesh") => sculta_tex::SPEC_MESH,
+                    Some("nature") => sculta_tex::SPEC_NATURE,
                     _ => sculta_tex::SPEC,
                 };
                 println!("{spec}");

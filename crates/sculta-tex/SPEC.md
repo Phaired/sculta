@@ -2,7 +2,7 @@
 One .ftex = one material: base (sRGB), ORM, normal from `height`. A seed = a variant.
 
 ## Syntax
-- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4, default 1), relief `depth 0.3 mm` (real height 0→1) or `bump 1` (3% of tile).
+- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2`, `scale 4` (pos 0..4), relief `depth 0.3 mm` (real height 0→1) or `bump 1` (3% of tile).
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., wear=v)` / `--set`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1). Types float, vec2, vec3 (float applies per component); swizzles `.x .yx .rgb`…
@@ -36,7 +36,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, frequencies snap to whole periods, per axis too (`fbm(pos*vec(2,30))` streaks); `rot` snaps to an angle that repeats. Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, frequencies snap to whole periods, per axis too (`fbm(pos*vec(2,30))` streaks); `rot` snaps to an angle that repeats. Cracks `v.f2 - v.f1`, dirt `h - blur(h)`.
 
 ## Example
 ```
@@ -44,4 +44,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-More (text, shapes, placement): `tex-more` (`--spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (worn edges), `filter lossless unlit`, `hex herringbone chevron strands panels rosettes stitches dist outline shadow dither`, vec3 noise, matcap, layers `coat sheen subsurface`, fur `shells`…: `tex-mesh` (`--spec mesh`).
+Natural material recipes: `tex-nature`. More (text, shapes, placement): `tex-more` (`--spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (worn edges), `filter lossless unlit`, `hex herringbone chevron strands panels rosettes stitches dist outline shadow dither`, vec3 noise, matcap, layers `coat sheen subsurface`, fur `shells`…: `tex-mesh` (`--spec mesh`).

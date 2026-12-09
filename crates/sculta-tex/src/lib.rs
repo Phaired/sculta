@@ -56,6 +56,8 @@ pub use sculta_core::{TexRef, TexVal};
 pub const SPEC: &str = include_str!("../SPEC.md");
 /// Rarely needed details of [`SPEC`]: shape and text options, placement and UVs on Sculta parts.
 pub const SPEC_MORE: &str = include_str!("../SPEC_MORE.md");
+/// Recipes for natural materials (leather, rock, bark, marble, sand, grass), on demand.
+pub const SPEC_NATURE: &str = include_str!("../SPEC_NATURE.md");
 /// Topic `tex-mesh`: mesh inputs, low poly, look headers, layers, export settings.
 pub const SPEC_MESH: &str = include_str!("../SPEC_MESH.md");
 

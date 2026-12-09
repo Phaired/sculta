@@ -246,7 +246,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         // Served in full by `tex` builds (sculta-mcp, `sculta spec`), which hold the .ftex reference.
         "tex-more" => Ok("Sculta-Pipe // .ftex details (shapes, text, placement on parts): needs a build with feature `tex`."),
         "tex-mesh" => Ok("Sculta-Pipe // .ftex on the mesh (mesh inputs, low poly, look headers, layers, export settings): needs a build with feature `tex`."),
-        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh)")),
+        "tex-nature" => Ok("Sculta-Pipe // .ftex recipes for natural materials (leather, rock, bark, marble, sand, grass): needs a build with feature `tex`."),
+        other => Err(format!("unknown spec topic '{other}' (valid: deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, tex-nature)")),
     }
 }
 
