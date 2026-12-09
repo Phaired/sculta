@@ -3215,6 +3215,30 @@ fn apply_disjoint_group(
     if group.len() == 1 {
         return boolean_op(a, group[0], op, b_name, op_id);
     }
+    // Tools all clear of `a` (and of each other: the group is disjoint) change none of its faces:
+    // a union appends them as they are, a cut leaves `a`. Merged into one tool, their joint box
+    // would straddle `a` and the kernel would rebuild every face, dropping the per-face UVs a
+    // list of sweeps or tubes carries (three straps or more lost their metric UVs).
+    if op != BoolOp::Intersect && !a.faces.is_empty() {
+        let bb_a = a.aabb();
+        let mut all = bb_a;
+        for t in group {
+            let b = t.aabb();
+            all.include(b.min);
+            all.include(b.max);
+        }
+        let s = all.size();
+        let eps = 1e-5 * s.x.max(s.y).max(s.z).max(1e-9);
+        if group.iter().all(|t| !t.aabb().overlaps(&bb_a, eps)) {
+            let mut out = a.clone();
+            if op == BoolOp::Union {
+                for t in group {
+                    out.append_mesh(t);
+                }
+            }
+            return Ok(out);
+        }
+    }
     let mut merged = group[0].clone();
     for t in &group[1..] {
         merged.append_mesh(t);
@@ -4011,6 +4035,29 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_union_of_parts_clear_of_each_other_keeps_their_uvs() {
+        // four boxes around a gap: the last three, merged, would straddle the first
+        let part = |x: f64, y: f64| {
+            let mut m = crate::primitives::make_box(1.0, 1.0, 1.0, 0);
+            for v in &mut m.verts {
+                *v += Vec3::new(x, y, 0.0);
+            }
+            for f in &mut m.faces {
+                f.uvs = (0..f.verts.len()).map(|k| [k as f32, 0.5]).collect();
+            }
+            m
+        };
+        let a = part(-3.0, -3.0);
+        let tools = [part(3.0, -3.0), part(-3.0, 3.0), part(3.0, 3.0)];
+        let u = boolean_batch(&a, &tools, BoolOp::Union, None, 1).unwrap();
+        assert_eq!(u.faces.len(), 4 * a.faces.len());
+        assert!(u.faces.iter().all(|f| f.uvs.len() == f.verts.len()));
+        // a cut by tools that miss it leaves it as it was
+        let c = boolean_batch(&a, &tools, BoolOp::Difference, None, 1).unwrap();
+        assert_eq!(c.faces.len(), a.faces.len());
+    }
 
     #[test]
     fn point_in_tri_tolerance_is_a_distance_even_past_a_short_edge() {
