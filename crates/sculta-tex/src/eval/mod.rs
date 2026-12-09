@@ -396,8 +396,10 @@ pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 /// distance (m) to the nearest sharp edge of the facet, `curv` that edge's bend (1 = 90°
 /// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours),
 /// `bend` the surface's curvature (1/m, convex > 0: worn rounded edges), `ao` the share of
-/// the sky each point sees among the parts of its material (1 open, 0 enclosed: dirt in hollows).
-pub const MESH: [(&str, u8, u8); 9] = [
+/// the sky each point sees among the parts of its material (1 open, 0 enclosed: dirt in hollows),
+/// `opos`/`onrm` position and normal in the part's own frame (its centre, its main axes: the
+/// pattern follows a part moved or turned, and copies of it).
+pub const MESH: [(&str, u8, u8); 11] = [
     ("wpos", 0, 3),
     ("n", 3, 3),
     ("fid", 6, 1),
@@ -407,9 +409,11 @@ pub const MESH: [(&str, u8, u8); 9] = [
     ("fpos", 10, 3),
     ("bend", 13, 1),
     ("ao", 14, 1),
+    ("opos", 15, 3),
+    ("onrm", 18, 3),
 ];
 /// Mesh values per sample (see [`MESH`]).
-pub const MESH_W: usize = 15;
+pub const MESH_W: usize = 21;
 
 #[derive(Clone)]
 struct Var {
