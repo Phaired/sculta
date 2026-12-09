@@ -306,6 +306,8 @@ pub struct Compiled {
     pub uses_face: bool,
     /// The source reads a mesh input ([`MESH`]): the bake lays it out over the mesh surface.
     pub uses_mesh: bool,
+    /// The source reads the mesh input `ao` (baked by ray casting: only then).
+    pub uses_ao: bool,
     pub uses_aspect: bool,
     /// The source takes the `color` of the script's `mat()`: it reads the built-in input
     /// `color` or declares `param color`.
@@ -392,8 +394,9 @@ pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 /// metres), `n` surface normal, `fid` / `iid` random 0..1 per facet / per instance, `edge`
 /// distance (m) to the nearest sharp edge of the facet, `curv` that edge's bend (1 = 90°
 /// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours),
-/// `bend` the surface's smoothed mean curvature (1/m, convex > 0: worn rounded edges).
-pub const MESH: [(&str, u8, u8); 8] = [
+/// `bend` the surface's curvature (1/m, convex > 0: worn rounded edges), `ao` the share of
+/// the sky each point sees among the parts of its material (1 open, 0 enclosed: dirt in hollows).
+pub const MESH: [(&str, u8, u8); 9] = [
     ("wpos", 0, 3),
     ("n", 3, 3),
     ("fid", 6, 1),
@@ -402,9 +405,10 @@ pub const MESH: [(&str, u8, u8); 8] = [
     ("curv", 9, 1),
     ("fpos", 10, 3),
     ("bend", 13, 1),
+    ("ao", 14, 1),
 ];
 /// Mesh values per sample (see [`MESH`]).
-pub const MESH_W: usize = 14;
+pub const MESH_W: usize = 15;
 
 #[derive(Clone)]
 struct Var {
@@ -489,6 +493,8 @@ struct Cx {
     used: [bool; 3],
     /// A mesh input is read.
     mesh: bool,
+    /// The mesh input `ao` is read.
+    ao: bool,
 }
 
 type R = Result<(N, Ty, Lin), Error>;
@@ -922,6 +928,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         color,
         used: [false; 3],
         mesh: false,
+        ao: false,
     };
     for d in &p.defs {
         if reserved(&d.name) {
@@ -1136,6 +1143,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         look: p.look,
         uses_face: cx.used[0],
         uses_mesh: cx.mesh,
+        uses_ao: cx.ao,
         uses_aspect: cx.used[1],
         uses_color: cx.used[2] || p.params.iter().any(|q| q.name == "color"),
         has_text: cx.has_text,

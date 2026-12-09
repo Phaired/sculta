@@ -105,7 +105,11 @@ impl BakeOpts {
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|m| (16..=MAX_IMAGE).contains(m))
         {
-            let m = if self.draft { m.min(DRAFT_MAX_IMAGE) } else { m };
+            let m = if self.draft {
+                m.min(DRAFT_MAX_IMAGE)
+            } else {
+                m
+            };
             self.max_image = m;
             self.max_size = m;
         }
