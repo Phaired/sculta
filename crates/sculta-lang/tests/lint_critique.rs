@@ -354,3 +354,24 @@ fn heightfield_of_noise_is_a_closed_terrain_block() {
     };
     assert!(e.contains("lower base"), "{e}");
 }
+
+/// A loft whose sections have more points than `segs` says it rounds them off.
+#[test]
+fn loft_warns_when_it_resamples_sections() {
+    let ring = |r: f64| {
+        let pts: Vec<String> = (0..40)
+            .map(|k| {
+                let a = k as f64 / 40.0 * std::f64::consts::TAU;
+                format!("({:.4},{:.4})", r * a.cos(), r * a.sin())
+            })
+            .collect();
+        format!("[{}]", pts.join(","))
+    };
+    let src = format!("p = loft([(0, {}), (1, {})])", ring(1.0), ring(0.5));
+    let mut scene = Scene::new();
+    let obs = eval_script(&mut scene, Dialect::Pipe, &src).expect("loft");
+    assert!(obs.text.contains("resampled to segs=24") && obs.text.contains("pass segs=40"), "{}", obs.text);
+    let mut scene = Scene::new();
+    let obs = eval_script(&mut scene, Dialect::Pipe, &format!("{}, segs=40)", src.strip_suffix(')').unwrap())).expect("loft");
+    assert!(!obs.text.contains("resampled"), "{}", obs.text);
+}

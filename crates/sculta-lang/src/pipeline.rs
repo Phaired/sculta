@@ -3224,6 +3224,14 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(true);
                 warn_if_clamped(self.scene, "loft", "segs", segs, 8, 128);
+                let segs_given = pos.get(1).is_some() || kw.contains_key("segs") || kw.contains_key("segments");
+                let most = sections.iter().map(|s| s.1.len()).max().unwrap_or(0);
+                if !segs_given && most > segs {
+                    self.scene.push_warning(format!(
+                        "{ctx}: every section is resampled to segs={segs} points, a section has {most} (its corners round off): pass segs={}",
+                        most.min(128)
+                    ));
+                }
                 sculta_core::primitives::make_loft_ext(&sections, segs, thickness, align, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
@@ -3814,13 +3822,19 @@ impl<'a> Parser<'a> {
                     rgba[2].clamp(0.0, 1.0),
                     rgba[3].clamp(0.0, 1.0),
                 ];
+                // emissive above 1 (a light brighter than white): its largest channel becomes
+                // the strength (KHR_materials_emissive_strength), the colour keeps its hue
+                let mut emissive_boost = 1.0f32;
                 let emissive = if let Some(ev) = kw.get("emissive") {
                     let v = ev.as_vec3(&ctx)?;
-                    [
-                        (v.x as f32).clamp(0.0, 1.0),
-                        (v.y as f32).clamp(0.0, 1.0),
-                        (v.z as f32).clamp(0.0, 1.0),
-                    ]
+                    let e = [(v.x as f32).max(0.0), (v.y as f32).max(0.0), (v.z as f32).max(0.0)];
+                    let top = e[0].max(e[1]).max(e[2]);
+                    if top > 1.0 && top.is_finite() {
+                        emissive_boost = top;
+                        [e[0] / top, e[1] / top, e[2] / top]
+                    } else {
+                        [e[0].min(1.0), e[1].min(1.0), e[2].min(1.0)]
+                    }
                 } else {
                     [0.0, 0.0, 0.0]
                 };
@@ -3828,7 +3842,8 @@ impl<'a> Parser<'a> {
                     .get("emissive_strength")
                     .map(|v| v.as_num(&ctx))
                     .transpose()?
-                    .unwrap_or(1.0) as f32;
+                    .unwrap_or(1.0) as f32
+                    * emissive_boost;
                 let transmission = kw
                     .get("transmission")
                     .map(|v| v.as_num(&ctx))

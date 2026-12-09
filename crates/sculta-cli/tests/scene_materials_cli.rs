@@ -300,3 +300,18 @@ fn transmission_gets_an_alpha_fallback() {
     assert!((back.materials[0].color[3] - 1.0).abs() < 1e-6);
     assert!((back.materials[0].transmission - 1.0).abs() < 1e-6);
 }
+
+/// `emissive` above 1 is not clipped to white: its largest channel becomes the strength.
+#[test]
+fn bright_emissive_becomes_emissive_strength() {
+    let mut scene = Scene::new();
+    let obs = eval_script(&mut scene, Dialect::Pipe, "bulb = sphere(0.1) | mat(\"bulb\", color=(1,1,1), emissive=(8, 6, 2))")
+        .expect("eval bulb");
+    assert!(obs.ok, "{}", obs.text);
+    let j = parse_glb_json(&write_glb_bytes(scene.get_part("bulb").unwrap(), true).unwrap());
+    let m = &j["materials"][0];
+    let e = m["emissiveFactor"].as_array().unwrap();
+    assert!((e[0].as_f64().unwrap() - 1.0).abs() < 1e-5 && e[1].as_f64().unwrap() > 0.3 && e[1].as_f64().unwrap() < 0.9, "{m}");
+    let k = m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"].as_f64().unwrap();
+    assert!((k - 8.0).abs() < 1e-4, "{m}");
+}
