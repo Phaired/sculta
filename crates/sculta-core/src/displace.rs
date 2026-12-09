@@ -104,7 +104,7 @@ fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
             for (v, p, q, r) in [(a, pa, pb, pc), (b, pb, pc, pa), (c, pc, pa, pb)] {
                 let (e1, e2) = ((q - p).normalized(), (r - p).normalized());
                 let ang = e1.dot(e2).clamp(-1.0, 1.0).acos();
-                n[v] = n[v] + fnorm * ang;
+                n[v] += fnorm * ang;
             }
         }
     }
@@ -151,7 +151,7 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
         } else {
             fbm3(*v * (1.0 / o.size), o.oct, o.seed)
         };
-        *v = *v + n * (o.amount * k);
+        *v += n * (o.amount * k);
     }
     // the exact surfaces no longer describe the faces
     for f in &mut out.faces {

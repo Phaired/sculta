@@ -327,7 +327,7 @@ fn allow_declares_intended_findings_and_serious_ones_come_first() {
     let mut scene = Scene::new();
     let e = match eval_script(&mut scene, Dialect::Pipe, "x = box(1, 1, 1) | allow(\"nope\")\n") {
         Ok(obs) => obs.text,
-        Err(e) => e.to_string(),
+        Err(e) => e,
     };
     assert!(e.contains("valid: intersect, shells, thin, floating, gap"), "{e}");
 }
