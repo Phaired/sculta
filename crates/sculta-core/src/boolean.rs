@@ -3079,6 +3079,28 @@ fn boolean_op_unchecked(
             BoolOp::Intersect => PolyMesh::new(),
         });
     }
+    // `a` in pieces whose joint box holds `b` but none of which reaches it (the fourth of four
+    // seams joined round a bag): the kernel would rebuild every face and drop their UVs
+    if op != BoolOp::Intersect {
+        let groups = connected_face_groups(a);
+        if groups.len() > 1
+            && groups.iter().all(|g| {
+                let mut bb = Aabb::empty();
+                for &fi in g {
+                    for &vi in &a.faces[fi].verts {
+                        bb.include(a.verts[vi]);
+                    }
+                }
+                !bb.overlaps(&bb_b, rel_eps)
+            })
+        {
+            let mut out = a.clone();
+            if op == BoolOp::Union {
+                out.append_mesh(b);
+            }
+            return Ok(out);
+        }
+    }
 
     // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
     // be small against the smallest operand feature, not against the combined extent: a 2 mm

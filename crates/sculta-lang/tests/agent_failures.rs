@@ -94,3 +94,21 @@ fn a_bush_of_low_poly_spheres_takes_its_relief() {
         .expect("bush builds");
     assert!(obs.ok, "{}", obs.text);
 }
+
+#[test]
+fn four_seams_joined_round_a_bag_keep_their_uvs_along_the_thread() {
+    // four stitched seams, one per corner of a bag, joined in one list: the last one sits inside
+    // the box of the first three but touches none of them; it was rebuilt by the boolean kernel
+    // with every other seam, and the stitches drawn along `uv.x` ran around the thread instead
+    let mut s = Scene::new();
+    eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "def piq(sx, sy) = tube([(sx*0.17, sy*(0.03 + 0.07*sin(z*6)), z) for z in linspace(0.02, 0.24, 28)], r=0.0009)\n\
+         a = union([piq(sx, sy) for sx in [-1, 1] for sy in [-1, 1]])",
+    )
+    .expect("seams build");
+    let m = s.get_part("a").unwrap();
+    let with_uvs = m.faces.iter().filter(|f| f.uvs.len() == f.verts.len()).count();
+    assert!(with_uvs * 10 >= m.faces.len() * 9, "{with_uvs} of {} faces keep their UVs", m.faces.len());
+}
