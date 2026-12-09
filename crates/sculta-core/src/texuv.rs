@@ -2,12 +2,13 @@
 //! (`Material.tex`, see `contribute/sculta-tex.md`).
 //!
 //! Per face, in this order:
-//! 1. analytic `surface` (when the corners still lie on it): Plane → in-plane frame derived from
+//! 1. explicit `uvs` (from `unwrap()`, or the metric `u` along / `v` around of a tube or
+//!    sweep wall), scaled to metres by the mesh-wide 3D/UV area ratio (one factor per mesh
+//!    keeps UV islands continuous);
+//! 2. analytic `surface` (when the corners still lie on it): Plane → in-plane frame derived from
 //!    `ref_dir`; Cylinder → `(angle·r, axial)`; Cone → `(angle·r(z), slant)`; Sphere →
 //!    `(lon·R, lat·R)`; Torus → `(u·R, v·r)`. Angles are unwrapped around the face centroid, so a
 //!    face never straddles the ±π seam;
-//! 2. explicit `uvs` (from `unwrap()`), scaled to metres by the mesh-wide 3D/UV area ratio
-//!    (one factor per mesh keeps UV islands continuous);
 //! 3. triplanar projection on the dominant normal axis.
 //!
 //! Orientation (Sculta is Z-up): `u × v` is always the outward normal (textures are never
@@ -85,13 +86,13 @@ pub fn metric_uvs_scaled(mesh: &PolyMesh, face_idx: usize, meters_per_unit: f64,
     let k = meters_per_unit;
     let out = |uv: Vec<(f64, f64)>| uv.into_iter().map(|(u, v)| [(u * k) as f32, (v * k) as f32]).collect();
 
+    if f.uvs.len() == f.verts.len() && !f.uvs.is_empty() {
+        return out(f.uvs.iter().map(|uv| (uv[0] as f64 * explicit_scale, uv[1] as f64 * explicit_scale)).collect());
+    }
     if let Some((surf, sr)) = f.surface.and_then(|sr| mesh.surfaces.get(sr.id as usize).map(|s| (*s, sr))) {
         if let Some(uv) = analytic_uvs(&surf, sr.same_sense, &pts, n_out) {
             return out(uv);
         }
-    }
-    if f.uvs.len() == f.verts.len() && !f.uvs.is_empty() {
-        return out(f.uvs.iter().map(|uv| (uv[0] as f64 * explicit_scale, uv[1] as f64 * explicit_scale)).collect());
     }
     // Triplanar: axis-aligned frame of the dominant normal axis, world origin.
     let (ax, ay, az) = (n_out.x.abs(), n_out.y.abs(), n_out.z.abs());

@@ -432,6 +432,37 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
 
 /// Sweep a circular tube along a 3D polyline using twist-free parallel transport frames and miter
 /// joints (see `add_sweep_rings`).
+/// Cumulative length along `pts` at each point, plus the closing length when `closed`
+/// (index n): the `u` of a swept wall in metres.
+pub(crate) fn path_lengths(pts: &[Vec3], closed: bool) -> Vec<f64> {
+    let mut s = vec![0.0];
+    for w in pts.windows(2) {
+        s.push(s[s.len() - 1] + (w[1] - w[0]).len());
+    }
+    if closed {
+        s.push(s[s.len() - 1] + (pts[0] - pts[pts.len() - 1]).len());
+    }
+    s
+}
+
+/// Cumulative perimeter around a closed 2D loop at each point, plus the full perimeter (index
+/// n): the `v` of a swept wall in metres.
+pub(crate) fn loop_lengths(pts: &[(f64, f64)]) -> Vec<f64> {
+    let mut s = vec![0.0];
+    for i in 0..pts.len() {
+        let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+        s.push(s[i] + ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt());
+    }
+    s
+}
+
+/// UVs (metres) of the wall quad between rings i, i+1 and profile points j, j+1: `u` the
+/// length along the path, `v` the perimeter around the section (stitches, stripes, dashes).
+pub(crate) fn wall_uvs(along: &[f64], around: &[f64], i: usize, j: usize) -> Vec<[f32; 2]> {
+    let (u0, u1, v0, v1) = (along[i] as f32, along[i + 1] as f32, around[j] as f32, around[j + 1] as f32);
+    vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
+}
+
 pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, op_id: u32) -> Result<PolyMesh, String> {
     if !radius.is_finite() || radius <= 1e-9 {
         return Err(format!("tube requires radius > 0 (got {radius})"));
@@ -477,6 +508,7 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
         .collect();
     let mut m = PolyMesh::new();
     let rings = add_sweep_rings(&mut m, points, closed, Vec3::Y, "tube", &|_| circle.clone())?;
+    let (along, around) = (path_lengths(points, closed), loop_lengths(&circle));
 
     let seg_count = if closed { n } else { n - 1 };
     let mut seg_face_ranges: Vec<(usize, usize, Vec3, Vec3)> = Vec::with_capacity(seg_count);
@@ -485,11 +517,12 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
         let f_start = m.faces.len();
         for j in 0..ring_segs {
             let nj = (j + 1) % ring_segs;
-            m.add_face(
+            let fi = m.add_face(
                 smallvec![rings[i][j], rings[ni][j], rings[ni][nj], rings[i][nj]],
                 op_id,
                 Some("tube"),
             );
+            m.faces[fi].uvs = wall_uvs(&along, &around, i, j);
         }
         let axis = (points[ni] - points[i]).normalized();
         seg_face_ranges.push((f_start, m.faces.len(), points[i], axis));
@@ -1386,17 +1419,19 @@ pub fn make_sweep(
     let n = path.len();
     let mut m = PolyMesh::new();
     let rings = add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &|_| prof.clone())?;
+    let (along, around) = (path_lengths(path, closed), loop_lengths(&prof));
 
     let seg_count = if closed { n } else { n - 1 };
     for i in 0..seg_count {
         let ni = (i + 1) % n;
         for j in 0..np {
             let nj = (j + 1) % np;
-            m.add_face(
+            let fi = m.add_face(
                 smallvec![rings[i][j], rings[ni][j], rings[ni][nj], rings[i][nj]],
                 op_id,
                 Some("sweep"),
             );
+            m.faces[fi].uvs = wall_uvs(&along, &around, i, j);
         }
     }
     if !closed {
