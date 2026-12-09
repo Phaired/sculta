@@ -799,10 +799,13 @@ impl PolyMesh {
             let v2 = self.verts[fv[2]];
             let v3 = self.verts[fv[3]];
             let normal = self.face_normal(fi);
-            let split02_ok = (v1 - v0).cross(v2 - v0).dot(normal) >= 0.0
-                && (v2 - v0).cross(v3 - v0).dot(normal) >= 0.0;
-            let split13_ok = (v2 - v1).cross(v3 - v1).dot(normal) >= 0.0
-                && (v3 - v1).cross(v0 - v1).dot(normal) >= 0.0;
+            // a split whose triangle has no area (three corners in a line, as where a bevel ends
+            // on a face) is not ok either: that sliver later folds whatever moves its corners
+            let tiny = 1e-10 * (v2 - v0).len_sq().max((v3 - v1).len_sq());
+            let split02_ok = (v1 - v0).cross(v2 - v0).dot(normal) > tiny
+                && (v2 - v0).cross(v3 - v0).dot(normal) > tiny;
+            let split13_ok = (v2 - v1).cross(v3 - v1).dot(normal) > tiny
+                && (v3 - v1).cross(v0 - v1).dot(normal) > tiny;
             let use_02 = match (split02_ok, split13_ok) {
                 (true, false) => true,
                 (false, true) => false,

@@ -63,6 +63,10 @@ evals; per run 8/6 0 failed, 7.5/6.5 5 failed, 7/6 6 failed. Compare medians fro
 `fauteuil8` (three runs, binary a95c945: one-body rule in the spec, named tangent-union hint): 8.5/7,
 1.43M tokens, 5 failed evals; per run 8.5/7 6 failed, 9/7.5 5 failed, 6/5.5 1 failed. No tangent union
 left; the failures moved to `bevel`/`bulge` on the one body (`results/ember_fauteuil8.median.json`).
+`fauteuil9` (three runs, binary 2f394b8: "bevel boxes only", the bulge seam fix): 7/6, 1.41M tokens,
+2 failed evals (from 5). Scores within noise of `fauteuil8`; the run without `bulge` scored lowest (6/5,
+"rigid, cubic"). Of the failures replayed, one was the engine's (a zero-area triangle where a bevel ends on a
+face, fixed after this run); `results/ember_fauteuil9.median.json`.
 
 Files:
 

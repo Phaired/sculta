@@ -81,3 +81,10 @@ fn bulge_after_a_bevel_and_a_cut_does_not_fold_at_the_concave_corner() {
     // leaves vertices a hair from the held concave seam; they must not cross the other face.
     run("c = box(0.90, 0.85, 0.72, at=(0, 0, 0.44)) | bevel(all, 0.06, segs=3) | cut(box(1.05, 0.67, 0.50, at=(0, -0.15, 0.877), rot=(7, 0, 0))) | cut(box(0.48, 0.72, 0.55, at=(0, -0.15, 0.605))) | bulge(0.012)");
 }
+
+#[test]
+fn bulge_after_a_vertical_bevel_that_ends_on_the_seat_does_not_fold() {
+    // the arm's bevel ends on the seat front, leaving three corners in a line on that face: its
+    // triangulation must not keep the zero-area triangle, which any swell then folds
+    run("c = union([box(0.90, 0.80, 0.27, at=(0, 0, 0.245)), box(0.18, 0.80, 0.50, at=(-0.36, 0, 0.36)), box(0.18, 0.80, 0.50, at=(0.36, 0, 0.36)), box(0.90, 0.20, 0.57, at=(0, 0.30, 0.395))]) | bevel(vertical, 0.055, segs=3) | bulge(0.006)");
+}
