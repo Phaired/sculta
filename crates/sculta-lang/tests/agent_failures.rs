@@ -112,3 +112,9 @@ fn four_seams_joined_round_a_bag_keep_their_uvs_along_the_thread() {
     let with_uvs = m.faces.iter().filter(|f| f.uvs.len() == f.verts.len()).count();
     assert!(with_uvs * 10 >= m.faces.len() * 9, "{with_uvs} of {} faces keep their UVs", m.faces.len());
 }
+
+#[test]
+fn nested_unpacking_in_a_loop_says_how_to_write_it() {
+    let err = eval("GP = [(0, 0, 0.1), (1, 0, 0.2)]\na = union([sphere(r, at=(x, y, 0)) for (k, (x, y, r)) in enumerate(GP)])").unwrap_err();
+    assert!(err.contains("for (k, q) in enumerate(pts)"), "{err}");
+}

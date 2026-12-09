@@ -2406,6 +2406,10 @@ impl<'a> Parser<'a> {
             let name_at = |p: usize| -> Result<String, String> {
                 match &self.toks[p].0 {
                     Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def" | "if") && !is_reserved_constant(s) => Ok(s.clone()),
+                    // `for (k, (x, y)) in enumerate(pts)`: one level of unpacking only
+                    Tok::LParen if p > m + 1 => Err(format!(
+                        "{ctx}: nested unpacking is not supported: write `for (k, q) in enumerate(pts)` and read `q[0]`, `q[1]`"
+                    )),
                     other => Err(format!("{ctx}: expected loop variable name after 'for', got {}", other.describe())),
                 }
             };
