@@ -161,12 +161,12 @@ pub const SPEC_PIPE: &str = r#"Sculta-Pipe (Z-up, watertight, default m; scalars
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if c] (a mesh list pipes as its union; add/cut/union([..])); math +-*/% sqrt sin cos atan2 abs pi; more math/loops/logic: topic lang; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
-revolve([(r,z),...],segs=32) (open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02,closed=false) gear(z,m=,h=,bore=)
+revolve([(r,z),...],segs=32) (open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0) sheet([[(x,y,z),...],...],t=0.02 centred on the surface,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
 Ops (| or op(m,...); add/cut take at=):
 add(b,at=) cut(b,at=) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
-move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
+move(x,y,z) rot(rx,ry,rz) (degrees, right-hand: rot(0,0,90) takes +X to +Y; X then Y then Z, about the world origin; prim rot= turns about its own centre; sin/cos take radians: sin(rad(30))) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). First model: topic start.
 Topics (inspect): start(worked example) deform(solidify,deform) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
@@ -200,15 +200,15 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
             "Sculta-Pipe // Deform & Solidify:\n\
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
-             - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`)\n\
+             - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`, ≤256 points): the part's span along `axis` is stretched over the whole path (min end at the first point), its cross-section centred on the path whatever its position\n\
              - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage"
         ),
         "curves" => Ok(
             "Sculta-Pipe // Curves & Sketch Holes:\n\
              - `bezier([(x,y,z),...], segs=24)` -> returns 3D path list for `tube()`, `sweep()`, `deform(\"curve\")`\n\
              - `nurbs([(x,y,z),...], degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS 3D path\n\
-             - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
-             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep. Profile (x, y) at each path point: level path: x -> right of travel (outside of a CCW loop), y -> down (-Z); vertical path: x -> +Y, y -> -X. Sharp corners are mitred; closed=true rings a footprint (cornice: profile x out, y down).\n\
+             - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans): profile in the XY plane (either winding), extruded along Z from z0 to z1; `| rot()` it for another axis\n\
+             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep. The profile's (x, y) lie across the path in a frame that turns with it (path +Z: x->+Y, y->-X; +X: x->-Y, y->-Z; +Y: x->+X, y->-Z): centre the profile on (0,0) so the sweep stays centred on the path. `tube()`/`deform(\"curve\")` paths: ≤256 points. Sharp corners are mitred; closed=true rings a footprint (cornice).\n\
              - Helix path: `[(r*cos(t*0.2618), r*sin(t*0.2618), pitch*t/24) for t in range(24*turns+1)]` (24 points per turn) for tube()/sweep(); coils closer than the tube's diameter are reported with the segments."
         ),
         "uv" | "normals" => Ok(
@@ -263,6 +263,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         "lang" => Ok(
             "Sculta-Pipe // Language (values, loops, logic):\n\
              - Loops: `[e for x in range(a, b, step) for (u, v) in pts if c]` — clauses nest left to right (later ones may use earlier variables); iterate `range(...)` or any list; `(a, b)` unpacks tuples; `if` filters. Limits: 512 items per clause, 8192 iterations per script, 16 clauses.\n\
+             - Other limits (errors past them): 2048 def calls per script, def recursion 16, 512 meshes per `union/add/group([...])` and per `at=[...]`, 256 points per `tube`/`deform(\"curve\")` path, sphere rings ≤48 (clamped), 4096 statements, 200000 faces per part, 64 characters per `text3d`, expression nesting 128. `lint --report-disjoint` checks at most 4096 part pairs.\n\
              - Logic: `== != < <= > >=` (chain: `0 < x <= 1`), `x in xs`, `x not in xs`, `and or not` (right side skipped when the left decides), `a if c else b` (lazy: only the chosen branch runs, so a recursive def can stop).\n\
              - Macros: `def f(m, d=1) = m | move(0, 0, d)`; call `f(box(1,1,1), 2)` or pipe `box(1,1,1) | f(2)` (piped value is the first argument). Recursion depth 16.\n\
              - Lists: `xs[i]` (no space before `[`; negative from the end), `xs[a:b:step]`, `len concat(a, b) sum rev range(n) linspace(a, b, n) enumerate(xs) zip(a, b) min max` (`+` does not join lists).\n\

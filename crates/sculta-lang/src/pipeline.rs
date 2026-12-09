@@ -2808,7 +2808,10 @@ impl<'a> Parser<'a> {
             }
             // `group([m1, m2, ...])`: one mesh from a list, no base part needed (same as union([...])).
             "group" if kw.is_empty() && matches!(pos.as_slice(), [Val::List(xs)] if xs.first().is_some_and(|x| matches!(x, Val::Mesh(_)))) => {
-                return self.eval_call("union", pos, kw, arg_names, line);
+                // Name the call the script wrote, and keep the path/parts usage of group() out of it.
+                return self.eval_call("union", pos, kw, arg_names, line).map_err(|e| {
+                    format!("{} (usage: group([m1, m2, ...]) unions its list, like union([...]))", e.replacen("union()", "group([...])", 1))
+                });
             }
             "group" => {
                 let path = pos

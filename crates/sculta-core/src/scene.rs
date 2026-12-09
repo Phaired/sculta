@@ -1005,7 +1005,7 @@ impl Scene {
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(
-                    "overlapping/self-intersecting multi-shell {kind_label} ({} components overlap; use union=true or separate instances)",
+                    "overlapping/self-intersecting multi-shell {kind_label} ({} components overlap; fuse them with union([...]) or `| add()`, or `union=true` on mirror/array/radial; or make them separate parts)",
                     inv.components
                 ),
             });
@@ -1612,7 +1612,7 @@ impl Scene {
                 all_manifold = false;
                 part_has_issue = true;
                 warnings.push(format!(
-                    "part '{name}' has overlapping/self-intersecting shells ({} components; use union=true)",
+                    "part '{name}' has overlapping/self-intersecting shells ({} components; fuse them with union([...]) or `| add()`, or `union=true` on mirror/array/radial)",
                     inv.components
                 ));
             }
@@ -2156,7 +2156,7 @@ impl Scene {
                 severity: LintSeverity::Warn,
                 code: "CONTACT_CHECK_INCOMPLETE".into(),
                 part: "scene".into(),
-                message: "contact check reached its pair budget; some pairs were not checked".into(),
+                message: "contact check stopped at its fixed budget of 4096 part pairs; the pairs after it were not checked (lint fewer parts: del() helpers; parts consumed by a boolean are already left out)".into(),
             });
         }
 

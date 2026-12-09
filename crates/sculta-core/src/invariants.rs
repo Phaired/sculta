@@ -622,20 +622,63 @@ impl LintReport {
             }
         }
         if !self.contacts.is_empty() {
-            let summary: Vec<String> = self
-                .contacts
-                .iter()
-                .map(|c| {
-                    if c.min_distance > 0.0 {
-                        format!("{}<->{}={}({:.4})", c.a, c.b, c.kind.as_str(), c.min_distance)
-                    } else {
-                        format!("{}<->{}={}", c.a, c.b, c.kind.as_str())
-                    }
-                })
-                .collect();
-            lines.push(format!("contacts: {}", summary.join(", ")));
+            lines.extend(self.contact_lines());
         }
         lines.join("\n")
+    }
+
+    /// The contact graph, one pair per line. `DISJOINT` pairs (only present with
+    /// `report_disjoint`) are not listed one by one: they are counted, and each part that
+    /// touches nothing gets one `isolated:` line with its nearest part (`--json` keeps every
+    /// pair).
+    fn contact_lines(&self) -> Vec<String> {
+        use crate::spatial::ContactKind;
+        use std::collections::BTreeMap;
+        let mut out = Vec::new();
+        let touching: Vec<_> =
+            self.contacts.iter().filter(|c| c.kind != ContactKind::Disjoint).collect();
+        let disjoint = self.contacts.len() - touching.len();
+        out.push(format!(
+            "contacts: {} pair(s){}",
+            touching.len(),
+            if disjoint > 0 { format!(" + {disjoint} DISJOINT") } else { String::new() }
+        ));
+        for c in &touching {
+            if c.min_distance > 0.0 {
+                out.push(format!("  {} <-> {}: {} {:.4}", c.a, c.b, c.kind.as_str(), c.min_distance));
+            } else {
+                out.push(format!("  {} <-> {}: {}", c.a, c.b, c.kind.as_str()));
+            }
+        }
+        if disjoint == 0 {
+            return out;
+        }
+        // part -> (touches something, nearest other part and its distance)
+        let mut parts: BTreeMap<&str, (bool, Option<(&str, f64)>)> = BTreeMap::new();
+        for c in &self.contacts {
+            let touches = matches!(c.kind, ContactKind::Intersecting | ContactKind::FlushContact);
+            for (me, other) in [(c.a.as_str(), c.b.as_str()), (c.b.as_str(), c.a.as_str())] {
+                let e = parts.entry(me).or_insert((false, None));
+                e.0 |= touches;
+                if e.1.is_none_or(|(_, d)| c.min_distance < d) {
+                    e.1 = Some((other, c.min_distance));
+                }
+            }
+        }
+        let isolated: Vec<String> = parts
+            .iter()
+            .filter(|(_, (t, _))| !t)
+            .map(|(p, (_, n))| match n {
+                Some((o, d)) => format!("{p} (nearest {o}, {d:.4})"),
+                None => (*p).to_string(),
+            })
+            .collect();
+        if isolated.is_empty() {
+            out.push("isolated: none (every part touches another)".into());
+        } else {
+            out.push(format!("isolated: {} part(s) touch nothing: {}", isolated.len(), isolated.join(", ")));
+        }
+        out
     }
 }
 
