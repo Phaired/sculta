@@ -253,6 +253,73 @@ pub(super) fn wire(
         put(&mut e, &tr, "transmissionFactor", "transmissionTexture", t);
         glb.set_material_extension(mi, "KHR_materials_transmission", Value::Object(e));
     }
+    // volume: the body under a transmissive surface absorbs light over its thickness
+    // (KHR_materials_volume); colour and distance are material constants in glTF
+    let (ith, iac, iad) = (
+        extra("thickness"),
+        extra("attenuation_color"),
+        extra("attenuation_distance"),
+    );
+    if set(ith) || set(iac) || set(iad) {
+        let mean = |i: usize, v: Val, what: &str, warn: &mut Vec<String>| -> [f32; 3] {
+            match v {
+                Val::Fixed(x) => x,
+                Val::Map(p) => {
+                    let mut m = [0.0f32; 3];
+                    for px in p.chunks(3) {
+                        for c in 0..3 {
+                            m[c] += dq(i, px[c]);
+                        }
+                    }
+                    let m = m.map(|x| x / n.max(1) as f32);
+                    warn.push(format!(
+                        "{name}: {what} varies over the texture; its mean is used"
+                    ));
+                    m
+                }
+            }
+        };
+        let mut e = Map::new();
+        let th = val(ith);
+        if set(ith) {
+            let t = match th {
+                Val::Map(_) => {
+                    // thicknessTexture reads G
+                    let data = (0..n).flat_map(|k| [0, byte(&th, ith, k), 0]).collect();
+                    Some(image(glb, 3, data, "thickness")?)
+                }
+                Val::Fixed(_) => None,
+            };
+            match t {
+                Some(t) => {
+                    e.insert("thicknessFactor".into(), json!(EXTRAS[ith].range.1));
+                    e.insert("thicknessTexture".into(), json!({ "index": t }));
+                }
+                None => {
+                    e.insert(
+                        "thicknessFactor".into(),
+                        json!(mean(ith, th, "thickness", &mut warn)[0]),
+                    );
+                }
+            }
+        }
+        if set(iac) {
+            let c = mean(iac, val(iac), "attenuation_color", &mut warn);
+            e.insert("attenuationColor".into(), json!(c.map(srgb_lin)));
+        }
+        if set(iad) {
+            let d = mean(iad, val(iad), "attenuation_distance", &mut warn)[0];
+            if d > 0.0 {
+                e.insert("attenuationDistance".into(), json!(d));
+            }
+        }
+        if !set(extra("transmission")) && !set(extra("subsurface")) {
+            warn.push(format!(
+                "{name}: thickness/attenuation need `transmission` (or `subsurface`) to show"
+            ));
+        }
+        glb.set_material_extension(mi, "KHR_materials_volume", Value::Object(e));
+    }
     // subsurface: diffuse light through the surface, tinted (factor 1 × colour)
     let is = extra("subsurface");
     let ss = val(is);

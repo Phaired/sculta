@@ -2058,6 +2058,13 @@ fn shells_close_over_sharp_edges_and_lean_with_comb() {
     assert!(mats[1..]
         .iter()
         .all(|m| &m["pbrMetallicRoughness"]["baseColorTexture"]["index"] == img));
+    // the layers shade with the skin's own normals: averaged ones point apart in a concave
+    // crease and light the layer from behind (Preview, verifier: wound against its normals)
+    let prims = g.json["meshes"][0]["primitives"].as_array().unwrap();
+    let skin_n = &prims[0]["attributes"]["NORMAL"];
+    assert!(prims[1..]
+        .iter()
+        .all(|p| &p["attributes"]["NORMAL"] == skin_n));
     // top layer: the copies of a corner (one per face) stay together, 2 cm out diagonally
     let top = prim_positions(&g, 4);
     let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
@@ -2250,4 +2257,32 @@ fn a_tile_that_reads_face_says_it_stretches() {
         "{:?}",
         rep.warnings
     );
+}
+
+/// `thickness`, `attenuation_color`, `attenuation_distance` export as KHR_materials_volume
+/// (tinted glass, water); without transmission they warn.
+#[test]
+fn volume_outputs_export_khr_materials_volume() {
+    let src = "size 32 tile\nbase = rgb(0.9)\ntransmission = 1\nthickness = 0.02\nattenuation_color = rgb(0.2, 0.6, 0.3)\nattenuation_distance = 0.05";
+    let (g, r) = bake(&textured(bevelled_slab(), tex(src)));
+    let v = &g.json["materials"][0]["extensions"]["KHR_materials_volume"];
+    assert!(
+        (v["thicknessFactor"].as_f64().unwrap() - 0.02).abs() < 1e-6,
+        "{v}"
+    );
+    assert!((v["attenuationDistance"].as_f64().unwrap() - 0.05).abs() < 1e-6);
+    let c = v["attenuationColor"].as_array().unwrap();
+    assert!(c[1].as_f64().unwrap() > c[0].as_f64().unwrap(), "{v}");
+    assert!(!format!("{r:?}").contains("need `transmission`"));
+    // a varying thickness: a map in G, the factor scales it
+    let src = "size 32 tile\nbase = rgb(0.9)\ntransmission = 1\nthickness = 0.05*uv.x";
+    let (g, _) = bake(&textured(bevelled_slab(), tex(src)));
+    let v = &g.json["materials"][0]["extensions"]["KHR_materials_volume"];
+    assert!(v["thicknessTexture"]["index"].is_u64(), "{v}");
+    // alone, volume has no effect: say so
+    let (_, r) = bake(&textured(
+        bevelled_slab(),
+        tex("size 32 tile\nbase = rgb(0.9)\nthickness = 0.01"),
+    ));
+    assert!(format!("{r:?}").contains("need `transmission`"), "{r:?}");
 }
