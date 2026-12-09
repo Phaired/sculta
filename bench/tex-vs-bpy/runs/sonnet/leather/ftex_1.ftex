@@ -1,0 +1,34 @@
+size 1024 tile
+aa 2
+bump 0.6
+
+# fine pebbled grain (~4 mm cells) with a second, finer irregular layer
+q = pos * 200
+w = warp(pos * 8, amount=0.02, oct=2, freq=1)
+v = voronoi(q + w * 40, jitter=0.9)
+pebble = smoothstep(0.0, 0.22, v.edge)
+v2 = voronoi(pos * 520, jitter=1)
+micro = smoothstep(0.0, 0.2, v2.edge)
+
+# worn patches: large soft blotches
+wn = fbm(pos * 3, oct=5, gain=0.55)
+wear = smoothstep(0.52, 0.72, wn)
+fine = perlin(pos * 64)
+wear = clamp(wear * (0.7 + 0.5 * fine), 0, 1)
+
+# colour
+dark = rgb(0.17, 0.095, 0.055)
+worn = rgb(0.31, 0.19, 0.11)
+var = 0.85 + 0.3 * v.id
+tint = 0.9 + 0.2 * fbm(pos * 6, oct=3)
+col = mix(dark, worn, wear) * var * tint
+# creases between pebbles darker, worn pebble tops slightly lighter
+col = col * (0.6 + 0.4 * pebble)
+col = col * (1 + 0.12 * wear * pebble)
+base = col
+
+rough = clamp(0.58 + 0.12 * wear - 0.10 * pebble * (1 - wear) + 0.04 * (fine - 0.5), 0.3, 0.85)
+
+# height: pebbles flatten where worn
+amp = 1 - 0.45 * wear
+height = 0.35 + amp * (0.45 * pebble + 0.1 * micro) + 0.05 * fine

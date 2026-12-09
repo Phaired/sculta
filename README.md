@@ -460,6 +460,22 @@ The loop that produced the palette:
 3. **Check.** `sculta tex m.ftex --check` names the line of each error and suggests a fix (`did you mean 'fbm'?`).
 4. **Look.** `--seeds 1..4` writes a contact sheet; `sculta tex preview scene.glb out.png` renders a baked GLB, PBR-lit, without a GPU.
 
+## Benchmark: .ftex vs Blender nodes
+
+The same model wrote each of four materials (leather, brick, oak, rust) twice: once as `.ftex`, once as a bpy script that builds Blender shader nodes. Each case had three independent trials and identical prompts. Every file was run to a GLB and checked with the Khronos validator; a blind judge then scored the renders. These are our own measurements (M1 Max, Blender 3.0), not an independent audit. Protocol, scripts, every generated file and raw JSON: [`bench/tex-vs-bpy`](bench/tex-vs-bpy).
+
+| Model | Tool | Pass@3 | Runs passed | Code tokens | Script → GLB | Blind judge /10 |
+|---|---|---|---|---|---|---|
+| Sonnet | .ftex | 100% | 12/12 | 471 | 0.61 s | 6.3 |
+| Sonnet | bpy nodes | 100% | 11/12 | 2012 | 4.90 s | 5.8 |
+| Haiku (brick) | .ftex | 100% | 3/3 | 397 | 0.27 s | 7.3 |
+| Haiku (brick) | bpy nodes | 0% | 0/3 | 1777 | – | – |
+
+- **Where Blender wins:** leather and brick (brick 8/10 vs 6/10).
+- **Where `.ftex` wins:** oak and rust (oak 7.7 vs 3.5).
+- **Size:** a `.ftex` is about 4× shorter than the bpy script that does the same job.
+- **Haiku's failures:** all three bpy scripts called a node operation that does not exist.
+
 ## Limits
 
 - **Procedural, not scanned.** Wood, stone and cloth hold up at furniture scale, not next to a photographed PBR set in a close-up.

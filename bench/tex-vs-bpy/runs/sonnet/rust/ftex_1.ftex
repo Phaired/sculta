@@ -1,0 +1,32 @@
+size 1024 tile
+aa 2
+bump 1
+
+# Rust mask: large warped patches with fine breakup
+q = warp(pos*2, amount=0.25, oct=3, freq=1)
+big = fbm(q*2, oct=5, gain=0.55)
+fine = fbm(pos*16, oct=4)
+pit = ridged(pos*10, oct=3)
+m = big*0.75 + fine*0.25 + 0.1*(pit - 0.5)
+rust = smoothstep(0.46, 0.58, m)
+deep = smoothstep(0.58, 0.72, m)
+
+# Bare steel: dark grey with brushed streak variation
+streak = perlin(vec(pos.x*3, pos.y*90))
+grain = fbm(pos*24, oct=3)
+steel = rgb(0.30, 0.31, 0.33) * (0.85 + 0.25*grain) * (0.94 + 0.12*streak)
+
+# Rust colour: orange-brown with dark and bright variation
+rn = fbm(pos*12, oct=4)
+rcol = mix(#9a4a1c, #c86a26, rn)
+rcol = mix(rcol, #4e2410, 0.55*deep)
+rcol = rcol * (0.8 + 0.4*fine)
+
+# Thin orange halo at rust edges over steel
+edge = smoothstep(0.42, 0.50, m) * (1 - rust)
+steel2 = mix(steel, #6a3a1e, 0.5*edge)
+
+base = mix(steel2, rcol, rust)
+rough = mix(0.32 + 0.1*grain, 0.88 + 0.1*fine, rust)
+metal = mix(0.95, 0.05, smoothstep(0.1, 0.9, rust))
+height = 0.42 + 0.2*rust + 0.1*fine*rust + 0.03*grain*(1 - rust)

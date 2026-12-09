@@ -1,0 +1,20 @@
+size 1024 tile
+aa 2
+bump 1
+# 8 planks per 1 m tile (~12 cm each), grain along x
+p = vec(uv.x*3, uv.y*8)
+w = wood(p, rings=14, cut=0, pores=80, rays=0, knots=0.5, irr=0.6, early=0.3, diffuse=0.2)
+fy = fract(uv.y*8)
+d = min(fy, 1 - fy)
+gap = 1 - smoothstep(0.012, 0.03, d)
+pid = hash(floor(uv.y*8) + 3)
+fine = fbm(vec(uv.x*6, uv.y*80), oct=4)
+light = #c99a62
+dark = #94683a
+c = mix(light, dark, 0.65*smoothstep(0.3, 1.0, w.ring))
+c = c * (0.88 + 0.22*pid) * (0.92 + 0.16*fine)
+c = c * (1 - 0.3*w.pore)
+c = mix(c, #4a2c14, 0.8*clamp(w.knot, 0, 1))
+base = mix(c, #1c1109, gap)
+rough = mix(0.42 + 0.12*fine + 0.1*w.pore, 0.9, gap)
+height = clamp(0.62 - 0.45*gap - 0.05*w.pore + 0.03*w.ring - 0.04*clamp(w.knot,0,1), 0, 1)

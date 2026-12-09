@@ -1,0 +1,22 @@
+size 1024 tile
+# oak planks, 8 per tile along y (~12 cm), grain along x
+id = floor(uv.y*8)
+f = fract(uv.y*8)
+ed = min(f, 1-f)
+gap = 1 - smoothstep(0.012, 0.04, ed)
+pv = hash(id)
+p = vec(uv.x*3 + pv*3, uv.y*8)
+w = wood(p, rings=14, cut=0, pores=140, rays=0, knots=2, irr=0.6, early=0.3)
+fine = perlin(vec(uv.x*96, uv.y*8*6))
+streak = fbm(vec(uv.x*6 + pv*5, uv.y*8*40), oct=4)
+light = #c99a62
+dark = #8f5f32
+g = smoothstep(0.3, 0.95, w.ring)
+c = mix(light, dark, 0.55*g + 0.25*streak)
+c = c * (0.88 + 0.2*fine) * (0.92 + 0.14*pv) * (1 - 0.3*w.pore)
+k = smoothstep(0.1, 0.9, w.knot)
+c = mix(c, #4a2c14, 0.7*k)
+base = mix(c, #1c1109, gap)
+rough = mix(0.42 + 0.12*w.pore + 0.06*fine, 0.9, gap)
+h = 0.62 + 0.08*(1-g) - 0.06*w.pore - 0.05*k + 0.03*fine
+height = mix(h, 0.05, gap)

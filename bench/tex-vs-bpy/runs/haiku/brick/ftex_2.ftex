@@ -1,0 +1,24 @@
+# Red brick, running bond, 1 m x 1 m tile.
+# Scale 4: one pattern unit = 25 cm (1 m = 4 units).
+# Brick pitch 25 cm x 8.33 cm (12 courses per metre), 1 cm joints (0.04 units).
+# Offset 0.5 gives the running bond; 4 stretchers and 12 courses wrap seamlessly.
+size 1024 tile
+scale 4
+
+b = bricks(pos, w=1, h=0.33333, mortar=0.04, offset=0.5, bevel=0.06)
+
+# Per-brick colour variation (each brick gets its own tone)
+brick_tone = mix(#8f3a28, #b85a40, b.id)
+brick_mottle = 0.88 + 0.24 * fbm(pos * 6, oct=4)
+grain = perlin(pos * 120)
+brick_col = brick_tone * brick_mottle * (0.94 + 0.12 * grain)
+
+# Light grey mortar
+mortar_col = #b9b6ae * (0.9 + 0.15 * grain)
+
+base = mix(mortar_col, brick_col, b.mask)
+rough = mix(0.95, 0.78, b.mask) + 0.04 * grain
+metal = 0
+
+# Recessed joints: brick face high, mortar low, soft edge at the arris
+height = clamp(0.2 + 0.7 * smoothstep(0.0, 0.06, b.edge) + 0.03 * grain, 0, 1)
