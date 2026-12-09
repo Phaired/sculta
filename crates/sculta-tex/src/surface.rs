@@ -780,7 +780,12 @@ impl Surface {
         let t = &self.tris[ti as usize];
         let b1 = t.inv[0][0] * x + t.inv[0][1] * y + t.inv[0][2];
         let b2 = t.inv[1][0] * x + t.inv[1][1] * y + t.inv[1][2];
-        let w = [1.0 - b1 - b2, b1, b2];
+        // texels of the margin (and the rare hole between sliver triangles) borrow a nearby
+        // triangle: clamp to it instead of extrapolating, which on a sliver throws the mesh
+        // values (wpos...) far off and shows as a stray dash
+        let w = [1.0 - b1 - b2, b1, b2].map(|v| v.max(0.0));
+        let sw = (w[0] + w[1] + w[2]).max(1e-12);
+        let w = w.map(|v| v / sw);
         let mix3 = |v: &[[f32; 3]; 3]| -> [f32; 3] {
             [0, 1, 2].map(|k| w[0] * v[0][k] + w[1] * v[1][k] + w[2] * v[2][k])
         };
