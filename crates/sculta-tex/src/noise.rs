@@ -667,7 +667,7 @@ pub struct Strata {
     pub h: f32,
     /// Crack under the ledges and at chip ends, 0..1.
     pub line: f32,
-    /// Random 0..1 per first-level layer.
+    /// Random 0..1 per first-level flake (layer and chip).
     pub id: f32,
     /// Position 0..1 across the first-level layer (0 at its ledge).
     pub t: f32,
@@ -723,7 +723,8 @@ pub fn strata(x: f32, y: f32, per: [i32; 2], seed: u32, k: StrataP) -> Strata {
         let end = if k.shift > 0.0 && t < 0.5 { 0.5 * (1.0 - cdx / w).max(0.0) } else { 0.0 };
         out.line = out.line.max(near.max(end).powi(2) * amp);
         if l == 0 {
-            out.id = u01(lid);
+            // one value per flake: layer and chip
+            out.id = if k.chips > 0.0 { u01(hash_u32(cid ^ lid)) } else { u01(lid) };
             out.t = t;
             out.chip = u01(cid);
         }
@@ -2393,6 +2394,11 @@ mod ros_density_tests {
             let d = strata(x, y, per, 7, StrataP { levels: 1, ..k });
             steps += ((c.h - d.h).abs() > 0.1) as i32;
         }
+        // with chips, each flake of a layer has its own id
+        let row: std::collections::BTreeSet<u32> = (0..40)
+            .map(|i| (strata(i as f32 * 0.1, 3.5, per, 7, k).id * 1e6) as u32)
+            .collect();
+        assert!(row.len() >= 4, "{}", row.len());
         assert!(ids.len() >= 5, "{}", ids.len());
         assert!(steps > 20, "{steps}");
     }
