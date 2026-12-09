@@ -242,8 +242,9 @@ pub(super) fn bake_material(
     let (mut maps, uvs, wrap, info, text_px, consts, flat): Baked = if c0.uses_mesh {
         if n_var > 1 {
             return Err(
-                "a .ftex reading mesh inputs (wpos, n, fid, iid, edge, curv) has one \
-                        variant per material: vary it per instance with iid"
+                "a .ftex reading mesh inputs (wpos, n, fid, iid, edge, curv) bakes one \
+                        set of params per material: give each its own material name \
+                        (mat(\"wood_b\", tex=\"wood.ftex\", tint=...)), or vary it per instance with iid"
                     .into(),
             );
         }

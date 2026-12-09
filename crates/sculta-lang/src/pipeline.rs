@@ -733,7 +733,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "box" => 3,
         "cyl" | "cylinder" | "prism" => 4,
         "cone" | "frustum" => 4,
-        "sphere" => 2,
+        "sphere" => 3,
         "torus" => 3,
         "revolve" => 2,
         "arc_tube" => 7,
@@ -3551,7 +3551,7 @@ impl<'a> Parser<'a> {
                 warn_if_clamped(self.scene, "sphere", "segs", segs, 4, 96);
                 // rings= sets the latitude bands explicitly, so a low-poly ball
                 // (e.g. segs=6, rings=4) is possible; the default keeps at least 12.
-                let rings = match kw.get("rings") {
+                let rings = match kw.get("rings").or_else(|| pos.get(2)) {
                     Some(v) => {
                         let n = whole_count(v.as_num(&ctx)?, &ctx)?;
                         warn_if_clamped(self.scene, "sphere", "rings", n, 3, 48);

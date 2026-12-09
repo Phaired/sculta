@@ -118,3 +118,13 @@ fn nested_unpacking_in_a_loop_says_how_to_write_it() {
     let err = eval("GP = [(0, 0, 0.1), (1, 0, 0.2)]\na = union([sphere(r, at=(x, y, 0)) for (k, (x, y, r)) in enumerate(GP)])").unwrap_err();
     assert!(err.contains("for (k, q) in enumerate(pts)"), "{err}");
 }
+
+#[test]
+fn a_low_poly_sphere_takes_its_rings_third_like_the_spec_lists_them() {
+    // `sphere(r, segs=32, rings=)`: three city scenes wrote `sphere(0.2, 8, 6)` for a bush
+    let obs = eval("a = sphere(0.2, 8, 6)").expect("positional rings");
+    assert!(obs.ok, "{}", obs.text);
+    let mut s = Scene::new();
+    eval_script(&mut s, Dialect::Pipe, "a = sphere(0.2, 8, 6)").unwrap();
+    assert_eq!(s.get_part("a").unwrap().faces.len(), 48);
+}
