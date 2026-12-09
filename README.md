@@ -493,6 +493,7 @@ One agent per object models it from scratch with the `sculta` CLI, renders it an
 
 - **The free model is level with Opus** on this set. Opus is about twice as fast per object.
 - **Give the goal, not the steps.** The same model used 35% fewer tokens with a brief that states the goal and when it is done, plus the one-line `eval --verdict` loop, for the same scores. That brief is the default in [`AGENTS.md`](AGENTS.md#3-agent-brief-and-loop) and [`SKILL.md`](SKILL.md).
+- **How far to trust the judge:** re-scoring the same 10 final renders moved its notes by 0.35 (fidelity) and 0.20 (quality) on average, at most 1 point. Adding an automatic close-up of the most detailed area (`juge3`) moved some objects beyond that: the slot machine 6.3 → 9 (its text becomes readable), the teapot's quality 7.8 → 6 (facets visible up close). Means 7.9/7.3 → 8.2/7.3. Later replays use `juge3`.
 - **Tapered, smooth tubes** (`tube(r=[...], smooth=true)`), replayed on the 4 objects with stems, roots, a spout and springs (4 objects, judge ±1): fidelity 8.5 → 9.1, quality 7.5 → 7.9, tokens +25% (longer, more detailed scripts; no new error).
 
 ## Limits

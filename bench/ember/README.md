@@ -28,6 +28,13 @@ How to read it, honestly:
   for yourself.
 - Opus needed fewer requests (median 168 s per object vs 335–380 s for Ember) but cost money.
 
+Judge noise and close-up (`ember_goal_verdict.judge_rerun.jsonl`, `.judge3.jsonl`): re-running `juge2` on the
+same renders moves a score by 0.35 (fidelity) / 0.20 (quality) on average, 1.0 at most. `juge3` shows the
+judge, with each view, a 600 px close-up of the densest small-detail area (`tools/vue_detail.py`: 1800 px
+render, square with the most fine edges). It changed the slot machine (6.3/6.0 → 9/8, text readable), the
+teapot quality (7.8 → 6, facets up close), the camera fidelity (6.8 → 6) and the armchair quality
+(6.3 → 5.5); means 7.9/7.3 → 8.2/7.3. Replays from here on are scored with `juge3`.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
