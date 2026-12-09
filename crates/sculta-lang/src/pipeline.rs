@@ -708,6 +708,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "clearance" | "section" => 2,
+        "zat" => 3,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "undo" => 0,
@@ -813,7 +814,7 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
-    "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "joint", "socket", "inst", "instance", "sqrt", "sin",
+    "bspline", "clearance", "zat", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "joint", "socket", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "cushion", "str",
 ];
 
@@ -925,6 +926,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
+        "zat" => &["part", "x", "y"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
@@ -2856,6 +2858,17 @@ impl<'a> Parser<'a> {
                 let pts = sculta_core::curves::eval_nurbs_3d(&ctrl, weights.as_deref(), degree, segs)
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 return Ok(Val::List(pts.into_iter().map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect()));
+            }
+            "zat" => {
+                // the top of a surface at (x, y): where to seat a button, a bead, a rivet on
+                // a padded or displaced part (on() only knows the bounding box)
+                let m = pos.first().or_else(|| kw.get("part")).ok_or(format!("{ctx}: missing part"))?.as_mesh(&ctx)?;
+                let x = get_num(1, "x", None)?;
+                let y = get_num(2, "y", None)?;
+                return match sculta_core::spatial::top_z(&m, x, y) {
+                    Some(z) => finite_result(z, &ctx),
+                    None => Err(format!("{ctx}: no surface of the part above or below ({x}, {y})")),
+                };
             }
             "clearance" => {
                 let (ma, a_name) = if let Some(v) = pos.first() {
