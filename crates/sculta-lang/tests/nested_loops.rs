@@ -291,6 +291,9 @@ fn list_and_math_helpers() {
     assert!(close(size(&s, "p").0, 4.0));
     let s = run("p = box(clamp(5, 0, 2), lerp(0, 10, 0.3), hypot(3, 4) + sign(-3) + pow(2, 2) - log(exp(1)))");
     assert!(close(size(&s, "p").0, 2.0) && close(size(&s, "p").1, 3.0) && (size(&s, "p").2 - 7.0).abs() < 1e-9);
+    // smoothstep as in .ftex: 0, ramp, 1
+    let s = run("p = box(1 + smoothstep(0, 2, -1), 1 + smoothstep(0, 2, 1), 1 + smoothstep(0, 2, 9))");
+    assert_eq!(size(&s, "p"), (1.0, 1.5, 2.0));
     let s = run("P = lerp((0, 0, 0), (10, 20, 30), 0.5)\nq = rev([1, 2, 3])\np = box(P[0], P[1], q[0])");
     assert_eq!(size(&s, "p"), (5.0, 10.0, 3.0));
     assert!(err("x = clamp(1, 3, 2)").contains("greater than"));

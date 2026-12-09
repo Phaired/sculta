@@ -270,7 +270,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Macros: `def f(m, d=1) = m | move(0, 0, d)`; call `f(box(1,1,1), 2)` or pipe `box(1,1,1) | f(2)` (piped value is the first argument). Recursion depth 16.\n\
              - Lists: `xs[i]` (no space before `[`; negative from the end), `xs[a:b:step]`, `len concat(a, b) sum rev range(n) linspace(a, b, n) enumerate(xs) zip(a, b) min max` (`+` does not join lists).\n\
              - Text: `\"N\" + str(7)`, `len(s)`, `s[0]`.\n\
-             - Math: `+ - * / % **` (`%` takes the divisor's sign as in Python, `-2**2 == -4`), `sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp(x, lo, hi) pow(b, e) rand(i, seed) lerp(a, b, t) sign exp log(x[, base]) hypot pi`; a def cannot reuse these names (it can reuse `len`, `sum`, …), `min(xs)` takes a list.\n\
+             - Math: `+ - * / % **` (`%` takes the divisor's sign as in Python, `-2**2 == -4`), `sqrt sin cos tan asin acos atan atan2 abs deg rad floor ceil round min max clamp(x, lo, hi) pow(b, e) rand(i, seed) lerp(a, b, t) smoothstep(e0, e1, x) sign exp log(x[, base]) hypot pi`; a def cannot reuse these names (it can reuse `len`, `sum`, …), `min(xs)` takes a list.\n\
              - Meshes from lists: `union([m1, m2])` / `add([...])` / `group([...])` (no base part), `m | add([...])`, `m | cut([...])`.\n\
              - Example: `ROUGE = [1, 3, 5]` then `rouge = union([box(1,1,1) | move(2 * i, 0, 0) for i in range(37) if i in ROUGE])`.",
         ),

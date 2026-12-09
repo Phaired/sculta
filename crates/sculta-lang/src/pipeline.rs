@@ -2584,6 +2584,15 @@ impl<'a> Parser<'a> {
                     _ => Err(format!("{ctx}: expected a list or string")),
                 };
             }
+            "smoothstep" if kw.is_empty() && pos.len() == 3 => {
+                // as in shaders and .ftex: 0 below e0, 1 above e1, a smooth ramp between
+                let (e0, e1, x) = (pos[0].as_num(&ctx)?, pos[1].as_num(&ctx)?, pos[2].as_num(&ctx)?);
+                if e0 == e1 {
+                    return Ok(Val::Num(if x < e0 { 0.0 } else { 1.0 }));
+                }
+                let t = ((x - e0) / (e1 - e0)).max(0.0).min(1.0);
+                return finite_result(t * t * (3.0 - 2.0 * t), &ctx);
+            }
             "lerp" if kw.is_empty() && pos.len() == 3 => {
                 let tt = pos[2].as_num(&ctx)?;
                 return match (&pos[0], &pos[1]) {
