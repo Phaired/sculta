@@ -60,6 +60,9 @@ pub struct MeshInvariants {
     pub non_manifold_edges: usize,
     #[serde(default)]
     pub non_manifold_verts: usize,
+    /// Position of the first non-manifold ("pinched") vertex, for error messages.
+    #[serde(skip)]
+    pub first_pinched_vert: Option<[f64; 3]>,
     pub boundary_edges: usize,
     pub degenerate_faces: usize,
     pub nan_verts: usize,
@@ -271,6 +274,7 @@ impl MeshInvariants {
         }
 
         let mut non_manifold_verts = 0usize;
+        let mut first_pinched: Option<usize> = None;
         let mut last_corner: Vec<u32> = vec![u32::MAX; verts];
         let mut touched_nbrs: Vec<u32> = Vec::with_capacity(32);
         let mut v_parent: Vec<u32> = Vec::with_capacity(32);
@@ -287,6 +291,7 @@ impl MeshInvariants {
                 let (a1, b1) = slice[1];
                 if a0 != a1 && a0 != b1 && b0 != a1 && b0 != b1 {
                     non_manifold_verts += 1;
+                    first_pinched.get_or_insert(v);
                 }
                 continue;
             }
@@ -311,6 +316,7 @@ impl MeshInvariants {
             let r0 = dsu_find(&mut v_parent, 0);
             if (1..deg).any(|ci| dsu_find(&mut v_parent, ci as u32) != r0) {
                 non_manifold_verts += 1;
+                first_pinched.get_or_insert(v);
             }
         }
 
@@ -352,6 +358,7 @@ impl MeshInvariants {
             consistent_winding,
             non_manifold_edges,
             non_manifold_verts,
+            first_pinched_vert: first_pinched.map(|v| mesh.verts[v].to_array()),
             boundary_edges,
             degenerate_faces,
             nan_verts,

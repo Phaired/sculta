@@ -969,9 +969,17 @@ impl Scene {
             || inv.non_manifold_verts > 0
             || inv.nan_verts > 0
         {
-            let diag = crate::boolean::diagnose_bad_edges(mesh)
+            let mut diag = crate::boolean::diagnose_bad_edges(mesh)
                 .map(|d| format!("; {d}"))
                 .unwrap_or_default();
+            // a pinched vertex: two solids meet at a single point (or along a line), the edges
+            // around it are fine, so say where it is
+            if let (true, Some(p)) = (diag.is_empty(), inv.first_pinched_vert) {
+                diag = format!(
+                    "; pinched vertex at ({:.4}, {:.4}, {:.4}): two solids touch at a point or along an edge there, overlap them or move one apart",
+                    p[0], p[1], p[2]
+                );
+            }
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(
