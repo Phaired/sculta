@@ -804,6 +804,9 @@ mod tests {
                 a.iter().chain(&b).chain(&c).any(|w| w == f),
                 "SPEC lacks `{f}`"
             );
+            // and named in SPEC.md itself, the page agents read, if only in its list of what
+            // `tex-more` / `tex-mesh` explain
+            assert!(a.iter().any(|w| w == f), "SPEC.md does not name `{f}`");
         }
     }
 
