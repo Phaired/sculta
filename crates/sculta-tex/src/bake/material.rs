@@ -894,6 +894,11 @@ pub(super) fn bake_material(
         }
     }
     let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
+    if c0.look.coat_bumpy && !glb.coat_follows_normal(mi) {
+        warn.push(format!(
+            "`coat bumpy` of '{name}' ignored: it needs a coat (`coat = …` > 0) and a relief (`height` or `normal`)"
+        ));
+    }
     let mut fur = String::new();
     if c0.comb.is_some() && c0.look.shells.is_none() {
         warn.push(format!(

@@ -9,7 +9,7 @@ Not with `tile`, `blur`, `grad`, `dist`, `shadow`. `uv` still runs over each reg
 Low poly (`| flat()`): `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges: `mix(paint, steel, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`.
 Solid noise: `noise perlin fbm ridged` take a vec3 (`fbm(wpos*6)`), no seams. Triplanar: weights `pow(abs(n), vec(4,4,4))` on `f(wpos.yz)`, `f(wpos.xz)`, `f(wpos.xy)`.
 Matcap (tile, no normals): `ramp(posterize(0.6 + 0.04*dot(grad(h), vec(1,1)), 3), …)`.
-Ball (`n` points out from the centre): seams `1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))`, 6 gores `sel(fract(atan2(n.y, n.x)/6.283)*6, …)`. Glazed ceramic: `rough = 0.1`, `coat = 1`, glaze edge `smoothstep(0.1, 0.11, wpos.z + 0.005*fbm(wpos*40))`.
+Ball: seams `1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))`, 6 gores `sel(fract(atan2(n.y, n.x)/6.283)*6, …)`. Glazed ceramic: `rough = 0.1`, `coat = 1`, glaze edge `smoothstep(0.1, 0.11, wpos.z + 0.005*fbm(wpos*40))`.
 
 ## Stylised patterns
 - `ramp(t, c0, c1, …)`: colour stops evenly over t 0..1; toon: `ramp(posterize(t, 4), …)`.
@@ -28,7 +28,7 @@ Ball (`n` points out from the centre): seams `1 - smoothstep(0.01, 0.02, min(abs
 `shells 24 0.02 0.4`: fur, 24 alpha-tested layers 0.02 m out, droop 0.4; `alpha` = hair height (`s.mask*(1 - 0.5*s.t)`), `comb = 0.8*s.dir`.
 
 ## Layers
-glTF extensions: `coat` (0..1), `coat_rough`, `specular`, `ior` (1.5), `sheen` (rgb cloth), `sheen_rough`, `aniso` (0..1), `aniso_rot` (deg), `transmission` (glass), `subsurface` (rgb: skin, wax, leaves), `emit` > 1 glows.
+glTF extensions: `coat` (0..1; header `coat bumpy`: follows relief), `coat_rough`, `specular`, `ior` (1.5), `sheen` (rgb cloth), `sheen_rough`, `aniso` (0..1), `aniso_rot` (deg), `transmission` (glass), `subsurface` (rgb: skin, wax, leaves), `emit` > 1 glows.
 Chrome `rough=0.03 metal=1`, velvet `rough=0.9 sheen=#888`.
 
 ## Export

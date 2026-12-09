@@ -2166,3 +2166,35 @@ fn bake_origin_starts_every_face_at_one_point() {
         }
     }
 }
+
+#[test]
+fn coat_bumpy_puts_the_relief_under_the_varnish() {
+    // the coat follows the normal map: same texture as normalTexture
+    let src =
+        "size 32 tile\ncoat bumpy\nbase = rgb(0.5)\nheight = uv.x\ncoat = 1\ncoat_rough = 0.1";
+    let (g, w) = bake(&textured(bevelled_slab(), tex(src)));
+    let m = &g.json["materials"][0];
+    let cc = &m["extensions"]["KHR_materials_clearcoat"];
+    assert_eq!(cc["clearcoatNormalTexture"], m["normalTexture"], "{w:?}");
+    // without it the coat lies smooth
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex(&src.replace("coat bumpy\n", "")),
+    ));
+    let cc = &g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"];
+    assert!(cc.get("clearcoatNormalTexture").is_none());
+    // no relief: warned, nothing written
+    let (g, w) = bake(&textured(
+        bevelled_slab(),
+        tex(&src.replace("height = uv.x\n", "")),
+    ));
+    assert!(
+        w.warnings.iter().any(|s| s.contains("`coat bumpy`")),
+        "{w:?}"
+    );
+    assert!(
+        g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"]
+            .get("clearcoatNormalTexture")
+            .is_none()
+    );
+}

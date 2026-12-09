@@ -226,6 +226,9 @@ pub struct Look {
     pub unlit: bool,
     /// Fur shells (prototype): layers, hair length in µm, droop in % of the length.
     pub shells: Option<[u32; 3]>,
+    /// `coat bumpy`: the clear coat follows the relief (clearcoatNormalTexture = the normal
+    /// map) instead of lying smooth over it.
+    pub coat_bumpy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -796,7 +799,8 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
                             | "lossless"
                             | "unlit"
                             | "shells"
-                    ) && t != Some(&Tok::Eq) =>
+                    ) && t != Some(&Tok::Eq)
+                        || k == "coat" && matches!(t, Some(Tok::Id(_))) =>
                 {
                     header(&mut p, k, &toks[1..], line)?;
                 }
@@ -964,6 +968,10 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
             _ => return err(line, "`filter` expects `nearest` or `linear`"),
         },
         "lossless" => p.look.lossless = true,
+        "coat" => match rest {
+            [Tok::Id(b)] if b == "bumpy" => p.look.coat_bumpy = true,
+            _ => return err(line, "`coat` as a header line is `coat bumpy` (the coat follows the relief); set the coat amount with `coat = …`"),
+        },
         "unlit" => p.look.unlit = true,
         // `shells N LEN [DROOP]`: N layers, hair LEN metres long, tips droop by DROOP × LEN
         "shells" => {
