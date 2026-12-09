@@ -60,3 +60,17 @@ fn a_union_of_bulged_parts_that_pinches_says_to_bulge_the_union() {
     // the advised form works
     run("c = union([box(0.6,0.6,0.3), box(0.2,0.6,0.5, at=(-0.2,0,0.1))]) | bulge(0.02)");
 }
+
+#[test]
+fn a_tangent_union_of_named_bulged_parts_names_them() {
+    let script = "seat = box(0.6,0.6,0.3) | bulge(0.02)\narm = box(0.2,0.6,0.5, at=(-0.2,0,0.1)) | bulge(0.02)\nc = union([seat, arm])";
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let named = |t: &str| t.contains("union([") && t.contains("seat") && t.contains("arm") && t.contains("| bulge(d)");
+    match eval_script(&mut s, Dialect::Pipe, script) {
+        // the boolean may succeed on another platform's rounding: then there is nothing to say
+        Ok(obs) if obs.ok => {}
+        Ok(obs) => assert!(named(&obs.text), "{}", obs.text),
+        Err(e) => assert!(named(&e), "{e}"),
+    }
+}

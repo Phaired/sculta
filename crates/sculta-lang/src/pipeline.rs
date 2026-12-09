@@ -855,6 +855,41 @@ pub(crate) const PIPE_OP_NAMES: &[&str] = &[
 
 /// Merges the shortest segment of a tube path: an end point of an open path stays put (its
 /// neighbour is dropped), an inner pair becomes its midpoint.
+/// A union that failed where swollen parts meet almost tangent: names the bulged operands whose
+/// boxes hold the failure point and spells out the rewrite (`union([a, b]) | bulge(d)`).
+fn tangent_pair_hint(reason: &str, reads: &[(String, sculta_core::math::Aabb)]) -> Option<String> {
+    const GENERIC: &str = "; parts swollen by bulge() meet almost tangent: join the boxes first, then bulge the union (union([...]) | bulge(d))";
+    if !reason.contains(GENERIC) {
+        return None;
+    }
+    let at = reason.find(" at (").or_else(|| reason.find(" near ("))?;
+    let rest = &reason[at..];
+    let open = rest.find('(')?;
+    let close = rest.find(')')?;
+    let p: Vec<f64> = rest[open + 1..close].split(',').filter_map(|t| t.trim().parse().ok()).collect();
+    let [x, y, z] = p[..] else { return None };
+    // the two bulged operands whose boxes come closest to the point, both within a tenth of
+    // their size (the point is on one bad edge of the seam, not always inside both boxes)
+    let mut by_dist: Vec<(f64, &str, f64)> = reads
+        .iter()
+        .map(|(n, bb)| {
+            let d = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
+            let dist = d(x, bb.min.x, bb.max.x).hypot(d(y, bb.min.y, bb.max.y)).hypot(d(z, bb.min.z, bb.max.z));
+            (dist, n.as_str(), (bb.max - bb.min).len())
+        })
+        .collect();
+    by_dist.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let near: Vec<&str> = by_dist.iter().take(2).filter(|(d, _, size)| *d <= 0.1 * size).map(|(_, n, _)| *n).collect();
+    if near.len() < 2 {
+        return None;
+    }
+    let list = near.join(", ");
+    Some(reason.replace(
+        GENERIC,
+        &format!("; {list} are each swollen by bulge() and meet almost tangent there: build them without `| bulge()`, then swell the union once: `union([{list}]) | bulge(d)`"),
+    ))
+}
+
 /// Rounds the corners of a polyline with circular arcs of radius `r`, tangent to both
 /// segments (`per90` points per quarter turn). A corner whose neighbours are too close takes
 /// the largest radius that fits (half of each adjacent segment). `keep(p)` leaves a corner
@@ -1191,6 +1226,9 @@ struct Parser<'a> {
     auto_inst: HashMap<String, usize>,
     bool_read_depth: usize,
     consumed_reads: Vec<String>,
+    /// Swollen (`| bulge()`) parts and variables the current statement reads, with their boxes:
+    /// a failed union then names the pair that met almost tangent.
+    bulged_reads: Vec<(String, sculta_core::math::Aabb)>,
     refined_reads: Vec<String>,
     /// Named parts assigned by this script, in order, for the duplicate-part check.
     assigned_parts: Vec<String>,
@@ -1359,6 +1397,11 @@ impl<'a> Parser<'a> {
                 reason.push_str(&format!("; revolve: open profile{tail}"));
             }
         }
+        if let crate::LangError::InvariantViolation { reason, .. } = &mut typed {
+            if let Some(named) = tangent_pair_hint(reason, &self.bulged_reads) {
+                *reason = named;
+            }
+        }
         let msg = typed.to_string();
         if typed.is_invariant_violation() {
             self.invariant_err = Some(typed);
@@ -1371,6 +1414,7 @@ impl<'a> Parser<'a> {
         self.last_stmt_bare_selector = None;
         self.pending_group = None;
         self.consumed_reads.clear();
+        self.bulged_reads.clear();
         self.refined_reads.clear();
         // Check `def name(p1, p2=default) = expr`
         if matches!(self.peek(), Tok::Ident(s) if s == "def")
@@ -2210,6 +2254,11 @@ impl<'a> Parser<'a> {
                         if let Some(v) = self.vars.get(&id) {
                             if self.bool_read_depth > 0 && self.scene.get_part(&id).is_ok() {
                                 self.consumed_reads.push(id.clone());
+                            }
+                            if let Val::Mesh(m) = v {
+                                if m.faces.iter().any(|f| f.tags.iter().any(|t| t == "bulge")) && !self.bulged_reads.iter().any(|(n, _)| *n == id) {
+                                    self.bulged_reads.push((id.clone(), m.aabb()));
+                                }
                             }
                             Ok(v.clone())
                         } else if let Ok(m) = self.scene.get_part(&id) {
@@ -4814,6 +4863,7 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         auto_inst: HashMap::new(),
         bool_read_depth: 0,
         consumed_reads: Vec::new(),
+        bulged_reads: Vec::new(),
         refined_reads: Vec::new(),
         assigned_parts: Vec::new(),
         comp_scopes: Vec::new(),
@@ -4838,4 +4888,27 @@ fn hex_rgba(s: &str) -> Option<[f32; 4]> {
         _ => return None,
     };
     Some([v[0], v[1], v[2], v.get(3).copied().unwrap_or(1.0)])
+}
+
+#[cfg(test)]
+mod tangent_hint_tests {
+    use super::tangent_pair_hint;
+    use sculta_core::math::{Aabb, Vec3};
+
+    #[test]
+    fn names_the_two_bulged_operands_nearest_the_failure() {
+        let bb = |a: [f64; 3], b: [f64; 3]| Aabb { min: Vec3::new(a[0], a[1], a[2]), max: Vec3::new(b[0], b[1], b[2]) };
+        let reads = vec![
+            ("seat".to_string(), bb([-0.4, -0.4, 0.0], [0.4, 0.4, 0.3])),
+            ("arm".to_string(), bb([-0.5, -0.4, 0.0], [-0.3, 0.4, 0.6])),
+            ("lamp".to_string(), bb([3.0, 3.0, 0.0], [3.2, 3.2, 1.0])),
+        ];
+        let r = "non-manifold result; at (-0.350, 0.100, 0.300) [3 bad edges]; nudge seam slightly; parts swollen by bulge() meet almost tangent: join the boxes first, then bulge the union (union([...]) | bulge(d))";
+        let h = tangent_pair_hint(r, &reads).expect("named");
+        assert!(h.contains("union([seat, arm]) | bulge(d)") || h.contains("union([arm, seat]) | bulge(d)"), "{h}");
+        assert!(!h.contains("lamp"));
+        // one bulged operand only, or no generic hint: left as it is
+        assert!(tangent_pair_hint(r, &reads[..1]).is_none());
+        assert!(tangent_pair_hint("non-manifold result; at (0, 0, 0)", &reads).is_none());
+    }
 }
