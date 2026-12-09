@@ -29,7 +29,7 @@ Ball seams `1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))`. Glaze: `coat =
 `shells 24 0.02 0.4`: fur, 24 alpha-tested layers 0.02 m out, droop 0.4; `alpha` = hair height (`s.mask*(1 - 0.5*s.t)`), `comb = 0.8*s.dir`.
 
 ## Layers
-glTF extensions: `coat` (0..1; header `coat bumpy`: follows relief), `coat_rough`, `specular`, `ior` (1.5), `sheen` (rgb cloth), `sheen_rough`, `aniso` (0..1), `aniso_rot` (deg), `transmission` (glass), `subsurface` (rgb: skin, wax, leaves), `emit` > 1 glows.
+glTF extensions: `coat` (0..1; header `coat bumpy`: follows relief), `coat_rough`, `specular`, `ior` (1.5), `sheen` (rgb cloth), `sheen_rough`, `aniso` (0..1), `aniso_rot` (deg), `transmission` (glass; tint: `thickness`, `attenuation_color`, `attenuation_distance` in m), `subsurface` (rgb: skin, wax, leaves), `emit` > 1 glows.
 Velvet `rough=0.9 sheen=#888`.
 
 ## Export

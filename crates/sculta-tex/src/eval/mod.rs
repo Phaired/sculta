@@ -701,8 +701,10 @@ pub struct Extra {
 /// usual 4 % reflection of dielectrics), `ior` (KHR_materials_ior, constant), `sheen`/`sheen_rough`
 /// (KHR_materials_sheen, cloth), `aniso`/`aniso_rot` (KHR_materials_anisotropy: strength, and the
 /// direction in degrees CCW from the image x axis), `transmission` (KHR_materials_transmission),
-/// `subsurface` (KHR_materials_diffuse_transmission: colour of the light through, skin, leaves).
-pub const EXTRAS: [Extra; 10] = [
+/// `subsurface` (KHR_materials_diffuse_transmission: colour of the light through, skin, leaves),
+/// `thickness` (m), `attenuation_color`, `attenuation_distance` (m) (KHR_materials_volume:
+/// tinted glass, water, wax).
+pub const EXTRAS: [Extra; 13] = [
     Extra {
         name: "coat",
         color: false,
@@ -763,6 +765,24 @@ pub const EXTRAS: [Extra; 10] = [
         default: 0.0,
         range: (0.0, 1.0),
     },
+    Extra {
+        name: "thickness",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "attenuation_color",
+        color: true,
+        default: 1.0,
+        range: (0.0, 1.0),
+    },
+    Extra {
+        name: "attenuation_distance",
+        color: false,
+        default: 0.0,
+        range: (0.0, 1000.0),
+    },
 ];
 
 /// Index of the extension output `name` in [`EXTRAS`].
@@ -774,7 +794,7 @@ pub fn extra(name: &str) -> usize {
 }
 
 /// The outputs a `.ftex` can set.
-pub const OUTPUTS: [&str; 17] = [
+pub const OUTPUTS: [&str; 20] = [
     "base",
     "rough",
     "metal",
@@ -791,6 +811,9 @@ pub const OUTPUTS: [&str; 17] = [
     "aniso_rot",
     "transmission",
     "subsurface",
+    "thickness",
+    "attenuation_color",
+    "attenuation_distance",
     "comb",
 ];
 
