@@ -35,6 +35,12 @@ render, square with the most fine edges). It changed the slot machine (6.3/6.0 �
 teapot quality (7.8 → 6, facets up close), the camera fidelity (6.8 → 6) and the armchair quality
 (6.3 → 5.5); means 7.9/7.3 → 8.2/7.3. Replays from here on are scored with `juge3`.
 
+Replays scored with `juge3`, against `runs_final` scored the same way (`results/ember_bulge.judge3.jsonl`,
+`ember_plus.judge3.jsonl`, `ember_goal_verdict.judge3.jsonl`): `bulge` (armchair, stump, delivery
+rider) 8/6.8 → 7.3/6 with no `bulge(` in any script; `+` on lists (roulette, slot machine)
+8/7.5 → 7.8/6.3, tokens −42%, failed evals 5 → 0 on the roulette. Two or three objects each: within
+the judge's noise except where the main README says otherwise.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
