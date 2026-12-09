@@ -1530,9 +1530,7 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                     Some("image/png") => {
                         if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
                             e!("image {i}: signature != image/png");
-                        } else if let Err(err) =
-                            png::Decoder::new(std::io::Cursor::new(bytes)).read_info()
-                        {
+                        } else if let Err(err) = crate::codec::png::decode(bytes) {
                             e!("image {i}: unreadable PNG ({err})");
                         }
                     }
@@ -1541,6 +1539,8 @@ pub fn validate_bytes(data: &[u8]) -> Vec<String> {
                             e!("image {i}: signature != image/jpeg");
                         } else if !bytes.ends_with(b"\xff\xd9") {
                             e!("image {i}: JPEG without end marker");
+                        } else if let Err(err) = crate::codec::jpeg::decode(bytes) {
+                            e!("image {i}: unreadable JPEG ({err})");
                         }
                     }
                     Some(other) => e!("image {i}: unsupported mimeType {other}"),
@@ -2021,15 +2021,8 @@ mod tests {
     }
 
     fn tiny_png() -> Vec<u8> {
-        let mut buf = Vec::new();
-        let mut enc = png::Encoder::new(&mut buf, 4, 4);
-        enc.set_color(png::ColorType::Rgb);
-        enc.set_depth(png::BitDepth::Eight);
-        let mut w = enc.write_header().unwrap();
         let px: Vec<u8> = (0..48).map(|i| (i * 5) as u8).collect();
-        w.write_image_data(&px).unwrap();
-        w.finish().unwrap();
-        buf
+        crate::util::png(4, 4, 3, &px).unwrap()
     }
 
     fn textured() -> Glb {

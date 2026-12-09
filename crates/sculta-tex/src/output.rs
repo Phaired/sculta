@@ -1,6 +1,5 @@
 //! Outputs: normal map, PNG files, contact sheet.
 
-use rayon::prelude::*;
 use std::io;
 
 /// Images of a rendered texture, `res`x`res`, row 0 = top of the image (v = 0).
@@ -54,7 +53,7 @@ pub fn normals(img: &Images) -> Vec<[f32; 3]> {
     };
     let [tx, ty] = img.wrap;
     let mut out = vec![[0.0f32, 0.0, 1.0]; res * res];
-    out.par_chunks_mut(res).enumerate().for_each(|(y, row)| {
+    crate::par::rows(&mut out, res, |y, row| {
         let (yu, yd) = (prev(y, ty), next(y, ty)); // yu = row above (smaller v = +Y)
         for (x, n) in row.iter_mut().enumerate() {
             let sx = (h[y * res + next(x, tx)] - h[y * res + prev(x, tx)]) * k;
@@ -89,29 +88,29 @@ pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> s
     let (base, ch): (Vec<u8>, u8) = match &img.alpha {
         Some(a) => (
             img.base
-                .par_iter()
-                .zip(a.par_iter())
-                .flat_map_iter(|(c, &a)| [q8(c[0]), q8(c[1]), q8(c[2]), q8(a)])
+                .iter()
+                .zip(a.iter())
+                .flat_map(|(c, &a)| [q8(c[0]), q8(c[1]), q8(c[2]), q8(a)])
                 .collect(),
             4,
         ),
         None => (
             img.base
-                .par_iter()
-                .flat_map_iter(|c| [q8(c[0]), q8(c[1]), q8(c[2])])
+                .iter()
+                .flat_map(|c| [q8(c[0]), q8(c[1]), q8(c[2])])
                 .collect(),
             3,
         ),
     };
     let orm: Vec<u8> = img
         .rough
-        .par_iter()
-        .zip(img.metal.par_iter())
-        .flat_map_iter(|(&r, &m)| [255u8, q8(r), q8(m)])
+        .iter()
+        .zip(img.metal.iter())
+        .flat_map(|(&r, &m)| [255u8, q8(r), q8(m)])
         .collect();
     let nrm: Vec<u8> = normal
-        .par_iter()
-        .flat_map_iter(|v| {
+        .iter()
+        .flat_map(|v| {
             [
                 q8(v[0] * 0.5 + 0.5),
                 q8(v[1] * 0.5 + 0.5),
@@ -121,10 +120,10 @@ pub fn write_maps(img: &Images, normal: &[[f32; 3]], dir: &std::path::Path) -> s
         .collect();
 
     // The three PNG encodings are independent: run them in parallel.
-    let (a, (b, c)) = rayon::join(
+    let (a, (b, c)) = crate::par::join(
         || write_png(&dir.join("base.png"), res, res, ch, &base),
         || {
-            rayon::join(
+            crate::par::join(
                 || write_png(&dir.join("orm.png"), res, res, 3, &orm),
                 || write_png(&dir.join("normal.png"), res, res, 3, &nrm),
             )
@@ -191,7 +190,7 @@ fn lit_thumb(img: &Images, normal: &[[f32; 3]]) -> (usize, Vec<u8>) {
     };
     let t = res.min(THUMB_MAX);
     let mut out = vec![0u8; t * t * 3];
-    out.par_chunks_mut(t * 3).enumerate().for_each(|(ty, row)| {
+    crate::par::rows(&mut out, t * 3, |ty, row| {
         let y0 = ty * res / t;
         let y1 = ((ty + 1) * res / t).max(y0 + 1);
         for tx in 0..t {
@@ -286,10 +285,10 @@ pub fn contact_sheet(
     items: &[(u32, &Images, &[[f32; 3]])],
     path: &std::path::Path,
 ) -> std::io::Result<()> {
-    let thumbs: Vec<(usize, Vec<u8>)> = items
-        .par_iter()
-        .map(|(_, img, nrm)| lit_thumb(img, nrm))
-        .collect();
+    let thumbs: Vec<(usize, Vec<u8>)> = crate::par::map(items.len(), |i| {
+        let (_, img, nrm) = items[i];
+        lit_thumb(img, nrm)
+    });
     // Cell = largest thumbnail (resolutions may differ), at least as wide as the longest number
     // so the next thumbnail does not cover it.
     let cell = thumbs.iter().map(|t| t.0).max().unwrap_or(0).max(1);
@@ -323,7 +322,7 @@ pub fn write_png(
     data: &[u8],
 ) -> std::io::Result<()> {
     let bytes =
-        crate::util::png(w, h, ch, data, false).map_err(|e| invalid(&format!("write_png: {e}")))?;
+        crate::util::png(w, h, ch, data).map_err(|e| invalid(&format!("write_png: {e}")))?;
     std::fs::write(path, bytes)
 }
 
@@ -414,21 +413,12 @@ mod tests {
         rgba.alpha = Some((0..32 * 32).map(|i| (i % 32) as f32 / 31.0).collect());
         let n32 = normals(&rgba);
         write_maps(&rgba, &n32, &dir.join("maps_rgba")).unwrap();
-        let file =
-            std::io::BufReader::new(std::fs::File::open(dir.join("maps_rgba/base.png")).unwrap());
-        let mut rd = png::Decoder::new(file).read_info().unwrap();
-        let mut px = vec![0u8; 32 * 32 * 4];
-        let info = rd.next_frame(&mut px).unwrap();
-        assert_eq!(
-            (info.width, info.height, info.color_type),
-            (32, 32, png::ColorType::Rgba)
-        );
+        let file = std::fs::read(dir.join("maps_rgba/base.png")).unwrap();
+        assert_eq!(crate::codec::png::header(&file), Some((32, 32, 6)));
+        let (_, _, px) = crate::codec::png::decode(&file).unwrap();
         let i = 5 * 32 + 9;
         let c = rgba.base[i];
-        assert_eq!(
-            px[i * 4..i * 4 + 4],
-            [q8(c[0]), q8(c[1]), q8(c[2]), q8(9.0 / 31.0)]
-        );
+        assert_eq!(px[i], [q8(c[0]), q8(c[1]), q8(c[2]), q8(9.0 / 31.0)]);
         // Greyscale.
         write_png(&dir.join("gray.png"), 2, 2, 1, &[0, 85, 170, 255]).unwrap();
         assert!(write_png(&dir.join("bad.png"), 2, 2, 2, &[0; 8]).is_err());

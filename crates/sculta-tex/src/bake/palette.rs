@@ -4,7 +4,6 @@
 //! (i - 0.5)/n). Snapping it to the centre of its layer step, i/n, keeps every texel in the
 //! same layers, so it can be quantised without changing which hairs exist. Each step then
 //! gets its own colours (k-means in RGB), in proportion to its texels and their spread.
-use rayon::prelude::*;
 
 /// Alpha byte -> layer step 0..=n (how many of the n layers keep the texel).
 fn step(a: u8, n: u32) -> usize {
@@ -116,16 +115,13 @@ pub(super) fn shell_png(
             None => break,
         }
     }
-    let pals: Vec<Vec<[f32; 3]>> = (0..by.len())
-        .into_par_iter()
-        .map(|l| {
-            if k[l] > 0 {
-                kmeans(&by[l], k[l])
-            } else {
-                vec![]
-            }
-        })
-        .collect();
+    let pals: Vec<Vec<[f32; 3]>> = crate::par::map(by.len(), |l| {
+        if k[l] > 0 {
+            kmeans(&by[l], k[l])
+        } else {
+            vec![]
+        }
+    });
     let mut first = vec![0usize; by.len()];
     let mut plte = Vec::with_capacity(768);
     let mut trns = Vec::with_capacity(256);
@@ -141,23 +137,15 @@ pub(super) fn shell_png(
             trns.push(a);
         }
     }
-    let idx: Vec<u8> = px
-        .par_iter()
-        .zip(steps.par_iter())
-        .map(|(p, &l)| (first[l] + nearest(&pals[l], p.map(f32::from))) as u8)
-        .collect();
-    let mut out = Vec::new();
-    {
-        let mut e = png::Encoder::new(&mut out, w, h);
-        e.set_color(png::ColorType::Indexed);
-        e.set_depth(png::BitDepth::Eight);
-        e.set_palette(plte);
-        e.set_trns(trns);
-        let mut wr = e.write_header().map_err(|e| e.to_string())?;
-        wr.write_image_data(&idx).map_err(|e| e.to_string())?;
-        wr.finish().map_err(|e| e.to_string())?;
-    }
-    Ok(Some(out))
+    let idx: Vec<u8> = crate::par::map(px.len(), |i| {
+        let l = steps[i];
+        (first[l] + nearest(&pals[l], px[i].map(f32::from))) as u8
+    });
+    let color = crate::codec::png::Color::Indexed {
+        plte: &plte,
+        trns: &trns,
+    };
+    crate::codec::png::encode(w, h, color, &idx).map(Some)
 }
 
 #[cfg(test)]
@@ -181,11 +169,8 @@ mod tests {
             alpha.push(((x + y) * 2) as u8);
         }
         let png = shell_png(w, h, &rgb, &alpha, n).unwrap().unwrap();
-        let mut d = png::Decoder::new(std::io::Cursor::new(&png));
-        d.set_transformations(png::Transformations::EXPAND);
-        let mut r = d.read_info().unwrap();
-        let mut buf = vec![0; r.output_buffer_size().unwrap()];
-        r.next_frame(&mut buf).unwrap();
+        let (_, _, px) = crate::codec::png::decode(&png).unwrap();
+        let buf: Vec<u8> = px.concat();
         assert_eq!(buf.len(), (w * h * 4) as usize);
         let mut err = 0u32;
         for (i, p) in buf.chunks_exact(4).enumerate() {

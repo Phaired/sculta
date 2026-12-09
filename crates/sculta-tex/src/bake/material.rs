@@ -6,12 +6,10 @@ use super::{
     atlas_grid, auto_size, bake_detail, chart_info, charts, fit_cells, grid_of, instance_indices,
     jpeg_bytes, layout_charts, load_source, output, parse_layout, png_bytes, pot_size, q8,
     read_geo, script_order, tex_set, tex_value, text_fraction, text_warning, uvgen, BakeOpts,
-    ChartStat, Geo, Glb, HashMap, IntoParallelRefIterator, Layout, Maps, Path, PrimRef, TexRef,
-    Value, AUTO_SIZE_MAX, CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q, REPEAT,
-    TEXT_PX_MIN,
+    ChartStat, Geo, Glb, HashMap, Layout, Maps, Path, PrimRef, TexRef, Value, AUTO_SIZE_MAX,
+    CLAMP_TO_EDGE, MAT_BYTES_WARN, MAX_IMAGE, NORMAL_JPEG_Q, REPEAT, TEXT_PX_MIN,
 };
 use crate::surface::{SurfTri, Surface};
-use rayon::prelude::*;
 use serde_json::json;
 
 #[expect(clippy::too_many_arguments, reason = "internal step of bake_glb")]
@@ -519,21 +517,21 @@ pub(super) fn bake_material(
         let n_cells = cells.len();
         // atlas: grid of square cells, one per cell, power-of-two sides
         let (cols, rows) = grid_of(n_cells);
-        let compiled: Result<Vec<crate::Compiled>, String> = cells
-            .par_iter()
-            .map(|&(v, kind, aspect)| {
-                let (over, sv) = &variants[v];
-                let mut s = set.clone();
-                s.extend(over.iter().cloned());
-                if by_face {
-                    s.push(("face".into(), Value::Num(kind as f32)));
-                }
-                if by_aspect {
-                    s.push(("aspect".into(), Value::Num(aspect)));
-                }
-                build_set(seed.wrapping_add(*sv), &s)
-            })
-            .collect();
+        let compiled: Result<Vec<crate::Compiled>, String> = crate::par::map(cells.len(), |i| {
+            let (v, kind, aspect) = cells[i];
+            let (over, sv) = &variants[v];
+            let mut s = set.clone();
+            s.extend(over.iter().cloned());
+            if by_face {
+                s.push(("face".into(), Value::Num(kind as f32)));
+            }
+            if by_aspect {
+                s.push(("aspect".into(), Value::Num(aspect)));
+            }
+            build_set(seed.wrapping_add(*sv), &s)
+        })
+        .into_iter()
+        .collect();
         let compiled = compiled?;
         if auto {
             // a non-tile texture also follows the size of the largest face showing it
@@ -592,13 +590,10 @@ pub(super) fn bake_material(
             .map(|(i, c)| *first.entry(c.render_key()).or_insert(i))
             .collect();
         let uniq: Vec<usize> = (0..compiled.len()).filter(|&i| src[i] == i).collect();
-        let done: Vec<cache::Cell> = uniq
-            .par_iter()
-            .map(|&i| {
-                let c = &compiled[i];
-                cache::cell(c, size, c.aa, &xs, opts.cache.as_deref())
-            })
-            .collect();
+        let done: Vec<cache::Cell> = crate::par::map(uniq.len(), |k| {
+            let c = &compiled[uniq[k]];
+            cache::cell(c, size, c.aa, &xs, opts.cache.as_deref())
+        });
         let at: HashMap<usize, usize> = uniq.iter().enumerate().map(|(k, &i)| (i, k)).collect();
         let imgs: Vec<&cache::Cell> = src.iter().map(|i| &done[at[i]]).collect();
         let text_px = compiled
@@ -798,7 +793,7 @@ pub(super) fn bake_material(
     // base colour JPEG (RGBA PNG with `alpha`: JPEG has no alpha, blended material); ORM and
     // normals PNG: JPEG bends the normals and leaks metalness into dielectrics (both go JPEG
     // only past a size budget, see below)
-    let (b, (o, n)) = rayon::join(
+    let (b, (o, n)) = crate::par::join(
         || match &maps.alpha {
             None if c0.look.lossless => png_bytes(maps.w, maps.h, 3, &maps.base),
             None => jpeg_bytes(maps.w, maps.h, &maps.base, q),
@@ -813,7 +808,7 @@ pub(super) fn bake_material(
             }
         },
         || {
-            rayon::join(
+            crate::par::join(
                 || {
                     if rough_only {
                         let g: Vec<u8> = maps.orm.chunks_exact(3).map(|p| p[1]).collect();

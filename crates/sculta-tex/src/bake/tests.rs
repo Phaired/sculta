@@ -591,10 +591,7 @@ fn tint_prim(g: &Glb, prim: usize, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f3
     let bytes = g
         .blob(img["bufferView"].as_u64().unwrap() as usize)
         .unwrap();
-    let mut dec = jpeg_decoder::Decoder::new(bytes);
-    let px = dec.decode().unwrap();
-    let info = dec.info().unwrap();
-    let (w, h) = (info.width as usize, info.height as usize);
+    let (w, h, px) = crate::codec::jpeg::decode(bytes).unwrap();
     let (mut acc, mut n) = ([0.0f32; 3], 0.0f32);
     for (i, t) in uv.iter().enumerate() {
         if keep(&p[i * 3..i * 3 + 3], &nrm[i * 3..i * 3 + 3]) {
@@ -603,7 +600,7 @@ fn tint_prim(g: &Glb, prim: usize, keep: impl Fn(&[f32], &[f32]) -> bool) -> [f3
                 ((t[1] * h as f32) as usize).min(h - 1),
             );
             for k in 0..3 {
-                acc[k] += px[(px_y * w + px_x) * 3 + k] as f32 / 255.0;
+                acc[k] += px[px_y * w + px_x][k] as f32 / 255.0;
             }
             n += 1.0;
         }
@@ -846,13 +843,9 @@ fn bake_alpha_gives_rgba_png_and_blend() {
         let b = g
             .blob(img["bufferView"].as_u64().unwrap() as usize)
             .unwrap();
-        let mut r = png::Decoder::new(std::io::Cursor::new(b))
-            .read_info()
-            .unwrap();
-        assert_eq!(r.info().color_type, png::ColorType::Rgba, "{src}");
-        let mut buf = vec![0; r.output_buffer_size().unwrap()];
-        r.next_frame(&mut buf).unwrap();
-        let alphas: Vec<u8> = buf.chunks_exact(4).map(|p| p[3]).collect();
+        assert_eq!(crate::codec::png::header(b).map(|h| h.2), Some(6), "{src}");
+        let (_, _, px) = crate::codec::png::decode(b).unwrap();
+        let alphas: Vec<u8> = px.iter().map(|p| p[3]).collect();
         assert!(alphas.iter().any(|&a| a < 200), "{src}: alpha lost");
     }
 }
@@ -899,14 +892,10 @@ fn bake_emit_gives_an_emissive_texture() {
             let b = g
                 .blob(img["bufferView"].as_u64().unwrap() as usize)
                 .unwrap();
-            let px = jpeg_decoder::Decoder::new(std::io::Cursor::new(b))
-                .decode()
-                .unwrap();
+            let (_, _, px) = crate::codec::jpeg::decode(b).unwrap();
             // glyph lit (yellow), background dark
-            assert!(px
-                .chunks_exact(3)
-                .any(|p| p[0] > 200 && p[1] > 150 && p[2] < 80));
-            assert!(px.chunks_exact(3).filter(|p| p[0] < 30).count() > px.len() / 6);
+            assert!(px.iter().any(|p| p[0] > 200 && p[1] > 150 && p[2] < 80));
+            assert!(px.iter().filter(|p| p[0] < 30).count() > px.len() / 2);
         }
     }
     // values above 1: the map is scaled to its brightest texel, the rest is the strength
@@ -967,17 +956,7 @@ fn bake_many_variants_by_face_and_aspect_stays_within_max_image() {
         let b = g
             .blob(img["bufferView"].as_u64().unwrap() as usize)
             .unwrap();
-        let (w, h) = if img["mimeType"] == "image/png" {
-            let r = png::Decoder::new(std::io::Cursor::new(b))
-                .read_info()
-                .unwrap();
-            (r.info().width, r.info().height)
-        } else {
-            let mut d = jpeg_decoder::Decoder::new(b);
-            d.read_info().unwrap();
-            let i = d.info().unwrap();
-            (i.width as u32, i.height as u32)
-        };
+        let (w, h) = image_size(b);
         assert!(w <= MAX_IMAGE && h <= MAX_IMAGE, "{w}x{h}: {:?}", rep.lines);
     }
     assert!(
@@ -1188,13 +1167,11 @@ fn mapping(g: &Glb) -> Vec<(f64, f64, f64, f64)> {
     let (pos, _, idx) = g.read_primitive(p).unwrap();
     let uv = uvs(g);
     let img = &g.json["images"][0];
-    let mut dec = jpeg_decoder::Decoder::new(
+    let (w, h) = image_size(
         g.blob(img["bufferView"].as_u64().unwrap() as usize)
             .unwrap(),
     );
-    dec.decode().unwrap();
-    let info = dec.info().unwrap();
-    let (w, h) = (info.width as f64, info.height as f64);
+    let (w, h) = (w as f64, h as f64);
     idx.chunks_exact(3)
         .map(|t| {
             let q = |i: u32| {
@@ -1461,20 +1438,14 @@ fn baked_images_are_powers_of_two_with_valid_tangents() {
                 .blob(img["bufferView"].as_u64().unwrap() as usize)
                 .unwrap();
             let (w, h) = if img["mimeType"] == "image/png" {
-                let r = png::Decoder::new(std::io::Cursor::new(b))
-                    .read_info()
-                    .unwrap();
-                let i = r.info();
+                use crate::codec::png::has_chunk;
                 assert!(
-                    i.source_gamma.is_none() && i.srgb.is_none() && i.icc_profile.is_none(),
+                    !has_chunk(b, b"gAMA") && !has_chunk(b, b"sRGB") && !has_chunk(b, b"iCCP"),
                     "{what}: linear data maps carry no colour-space chunk"
                 );
-                (i.width, i.height)
+                image_size(b)
             } else {
-                let mut d = jpeg_decoder::Decoder::new(b);
-                d.read_info().unwrap();
-                let i = d.info().unwrap();
-                (i.width as u32, i.height as u32)
+                image_size(b)
             };
             assert!(
                 w.is_power_of_two() && h.is_power_of_two() && w <= MAX_IMAGE && h <= MAX_IMAGE,
@@ -1735,10 +1706,7 @@ fn bake_keeps_lossless_maps_light() {
     assert_eq!(p["roughnessFactor"], 1.0);
     let (mime, b) = img(&g, &p["metallicRoughnessTexture"]);
     assert_eq!(mime, "image/png");
-    let r = png::Decoder::new(std::io::Cursor::new(b))
-        .read_info()
-        .unwrap();
-    assert_eq!(r.info().color_type, png::ColorType::Grayscale);
+    assert_eq!(crate::codec::png::header(&b).map(|h| h.2), Some(0));
     // white-noise relief at 1024 px: well over the PNG budget
     let (g, rep) = bake(&textured(
         bevelled_slab(),
@@ -1804,13 +1772,9 @@ fn bake_keeps_script_roughness_and_metalness() {
     let b = g
         .blob(img["bufferView"].as_u64().unwrap() as usize)
         .unwrap();
-    let mut r = png::Decoder::new(std::io::Cursor::new(b))
-        .read_info()
-        .unwrap();
-    let mut px = vec![0; r.output_buffer_size().unwrap()];
-    r.next_frame(&mut px).unwrap();
-    assert!(px.chunks_exact(3).all(|c| c[0] == 255 && c[2] == 255));
-    assert!(px.chunks_exact(3).any(|c| c[1] < 64) && px.chunks_exact(3).any(|c| c[1] > 192));
+    let (_, _, px) = crate::codec::png::decode(b).unwrap();
+    assert!(px.iter().all(|c| c[0] == 255 && c[2] == 255));
+    assert!(px.iter().any(|c| c[1] < 64) && px.iter().any(|c| c[1] > 192));
 }
 
 /// A .ftex reading mesh inputs is laid out over the surface: valid GLB, UVs in the atlas,
@@ -2233,14 +2197,9 @@ fn detail_blends_into_a_tile_with_its_own_relief() {
     let b = g
         .blob(img["bufferView"].as_u64().unwrap() as usize)
         .unwrap();
-    let mut r = png::Decoder::new(std::io::Cursor::new(b))
-        .read_info()
-        .unwrap();
-    assert!(r.info().width >= 160, "{}", r.info().width);
-    let mut buf = vec![0; r.output_buffer_size().unwrap()];
-    r.next_frame(&mut buf).unwrap();
+    let (w, _, px) = crate::codec::png::decode(b).unwrap();
+    assert!(w >= 160, "{w}");
     // the joints (tile relief) and the grain (detail) both bend the normals
-    let px: Vec<&[u8]> = buf.chunks_exact(3).collect();
     let flat = px
         .iter()
         .filter(|p| p[0].abs_diff(128) < 3 && p[1].abs_diff(128) < 3)
@@ -2359,4 +2318,13 @@ fn heavy_textures_name_the_image_and_a_size_that_fits() {
         .and_then(|t| t.parse().ok())
         .unwrap_or_else(|| panic!("{w}"));
     assert!(fit < 2048 && fit.is_power_of_two(), "{w}");
+}
+
+/// Width and height of a PNG or JPEG.
+fn image_size(b: &[u8]) -> (u32, u32) {
+    if let Some((w, h, _)) = crate::codec::png::header(b) {
+        return (w, h);
+    }
+    let (w, h, _) = crate::codec::jpeg::decode(b).unwrap();
+    (w as u32, h as u32)
 }

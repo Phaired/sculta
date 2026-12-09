@@ -63,26 +63,14 @@ pub(crate) fn uf_find<I: UfIndex>(p: &mut [I], mut a: I) -> I {
     a
 }
 
-/// An 8-bit PNG of `ch` channels (1 grey, 3 RGB, 4 RGBA); `fast` trades size for speed.
-pub(crate) fn png(w: u32, h: u32, ch: u8, data: &[u8], fast: bool) -> Result<Vec<u8>, String> {
+/// An 8-bit PNG of `ch` channels (1 grey, 3 RGB, 4 RGBA).
+pub(crate) fn png(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
+    use crate::codec::png::{encode, Color};
     let color = match ch {
-        1 => png::ColorType::Grayscale,
-        3 => png::ColorType::Rgb,
-        4 => png::ColorType::Rgba,
+        1 => Color::Gray,
+        3 => Color::Rgb,
+        4 => Color::Rgba,
         _ => return Err(format!("png: {ch} channels (1, 3 or 4)")),
     };
-    if w == 0 || h == 0 || data.len() != w as usize * h as usize * ch as usize {
-        return Err("png: zero dimensions or data size mismatch".into());
-    }
-    let mut out = Vec::new();
-    let mut e = png::Encoder::new(&mut out, w, h);
-    e.set_color(color);
-    e.set_depth(png::BitDepth::Eight);
-    if fast {
-        e.set_compression(png::Compression::Fast);
-    }
-    let mut wr = e.write_header().map_err(|e| e.to_string())?;
-    wr.write_image_data(data).map_err(|e| e.to_string())?;
-    wr.finish().map_err(|e| e.to_string())?;
-    Ok(out)
+    encode(w, h, color, data)
 }

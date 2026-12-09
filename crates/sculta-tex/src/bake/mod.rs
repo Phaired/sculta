@@ -4,7 +4,6 @@ use crate::glb::{Glb, PrimRef, CLAMP_TO_EDGE, REPEAT};
 use crate::output::{self, Images};
 use crate::parse::Value;
 use crate::uvgen;
-use rayon::prelude::*;
 use sculta_core::{TexRef, TexVal};
 use std::collections::HashMap;
 use std::path::Path;
@@ -151,13 +150,17 @@ pub fn auto_size(size: u32, text: Option<f32>, extent: f32, limit: u32) -> u32 {
 
 /// Probes the smallest text of compiled variants (cap height / image side) with a small render.
 pub(crate) fn text_fraction(cs: &[crate::Compiled]) -> Option<f32> {
-    cs.par_iter()
-        .filter(|c| c.has_text)
-        .filter_map(|c| {
-            crate::render(c, 96, 1);
-            c.text_px(1)
-        })
-        .reduce_with(f32::min)
+    crate::par::map(cs.len(), |i| {
+        let c = &cs[i];
+        if !c.has_text {
+            return None;
+        }
+        crate::render(c, 96, 1);
+        c.text_px(1)
+    })
+    .into_iter()
+    .flatten()
+    .reduce(f32::min)
 }
 
 pub(crate) fn text_warning(name: &str, px: f32) -> Option<String> {
