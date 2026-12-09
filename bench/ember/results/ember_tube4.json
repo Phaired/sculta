@@ -1,0 +1,62 @@
+[
+ {
+  "id": "lampe",
+  "arret": "fini",
+  "req": 28,
+  "t": 319.6,
+  "tok": 1208957,
+  "prompt": 1158677,
+  "cached": 1094576,
+  "out": 50280,
+  "evals": 6,
+  "echecs": 1,
+  "rendus": 4,
+  "glb": true,
+  "final": true
+ },
+ {
+  "id": "theiere",
+  "arret": "fini",
+  "req": 24,
+  "t": 254.7,
+  "tok": 628999,
+  "prompt": 603197,
+  "cached": 565344,
+  "out": 25802,
+  "evals": 5,
+  "echecs": 1,
+  "rendus": 4,
+  "glb": true,
+  "final": true
+ },
+ {
+  "id": "souche",
+  "arret": "fini",
+  "req": 40,
+  "t": 564.0,
+  "tok": 2000106,
+  "prompt": 1933522,
+  "cached": 1848608,
+  "out": 66584,
+  "evals": 7,
+  "echecs": 1,
+  "rendus": 6,
+  "glb": true,
+  "final": true
+ },
+ {
+  "id": "cactus",
+  "arret": "fini",
+  "req": 19,
+  "t": 161.3,
+  "tok": 455421,
+  "prompt": 427589,
+  "cached": 234408,
+  "out": 27832,
+  "evals": 3,
+  "echecs": 0,
+  "rendus": 3,
+  "glb": true,
+  "final": true
+ }
+]

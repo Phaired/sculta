@@ -11,6 +11,8 @@ its own folder, one attempt per object, export and final render required.
 | `ember_goal` | Muse Ember 1.1 | goal + done criteria | 12.63 M (−24 %) | 8.10 | 7.25 | $0 |
 | `ember_goal_verdict` | Muse Ember 1.1 | goal + done criteria + `--verdict` | 10.84 M (−35 %) | 7.95 | 7.25 | $0 |
 
+Replay after `tube(r=[...], smooth=true)` and 1024-point paths (`ember_tube4`, goal + verdict brief, cactus, lampe, souche, theiere only): fidelity 8.50 → 9.13, quality 7.50 → 7.88, tokens 3.43 M → 4.29 M (+25 %). Cactus 8.5 → 10 with half the tokens; souche and lampe kept their scores with longer scripts (per-point radii, dense springs). Their failed evals were an existing `+` on lists and one pinched union, nothing from the new options. Four objects, one run each, judge ±1.
+
 Tokens are prompt + output summed over every request (most prompt tokens are cache reads). Scores are
 means over the 10 objects, 0–10, from `tools/juge2.py`: one vision judge (Muse Spark 1.3), two
 independent gradings per object (two views, temperature 0.7), averaged.
