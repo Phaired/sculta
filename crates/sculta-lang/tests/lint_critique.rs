@@ -375,3 +375,12 @@ fn loft_warns_when_it_resamples_sections() {
     let obs = eval_script(&mut scene, Dialect::Pipe, &format!("{}, segs=40)", src.strip_suffix(')').unwrap())).expect("loft");
     assert!(!obs.text.contains("resampled"), "{}", obs.text);
 }
+
+/// A tufted cushion is a closed solid, plump in the middle.
+#[test]
+fn cushion_with_tufts_is_a_closed_pillow() {
+    let mut scene = Scene::new();
+    let obs = eval_script(&mut scene, Dialect::Pipe, "c = cushion(0.6, 0.5, 0.16, tufts=(3, 2))").expect("cushion");
+    let line = obs.text.lines().find(|l| l.starts_with("- c:")).unwrap();
+    assert!(line.contains("WT=ok") && line.contains("size=[0.60,0.50,0.16]"), "{line}");
+}

@@ -724,6 +724,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "loft" => 3,
         "sheet" => 3,
         "heightfield" => 2,
+        "cushion" => 3,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
@@ -809,7 +810,7 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
-    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "str",
+    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "cushion", "str",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -892,6 +893,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "rand" => &["i", "seed"],
         "noise" => &["x", "y", "z", "seed", "oct"],
         "heightfield" => &["h", "heights", "size", "base", "rot", "rotate", "at", "center", "z0"],
+        "cushion" => &["w", "d", "h", "seam", "tufts", "depth", "tuft_r", "rot", "rotate", "at", "center", "z0"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -3234,6 +3236,27 @@ impl<'a> Parser<'a> {
                 }
                 sculta_core::primitives::make_loft_ext(&sections, segs, thickness, align, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "cushion" => {
+                let w = get_num_any(0, &["w"], None)?;
+                let d = get_num_any(1, &["d"], Some(w))?;
+                let h = get_num_any(2, &["h"], Some(w.min(d) * 0.25))?;
+                let seam = kw.get("seam").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.15);
+                let tufts = match kw.get("tufts") {
+                    None => (0, 0),
+                    Some(Val::List(v)) if v.len() == 2 => (whole_count(v[0].as_num(&ctx)?, &ctx)?, whole_count(v[1].as_num(&ctx)?, &ctx)?),
+                    Some(v) => {
+                        let n = whole_count(v.as_num(&ctx)?, &ctx)?;
+                        (n, n)
+                    }
+                };
+                if tufts.0 * tufts.1 > 400 {
+                    return Err(format!("{ctx}: at most 400 tufts (got {} x {})", tufts.0, tufts.1));
+                }
+                let tuft_depth = kw.get("depth").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.4);
+                let tuft_r = kw.get("tuft_r").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.3);
+                let o = sculta_core::cushion::CushionOpts { w, d, h, seam, tufts, tuft_depth, tuft_r };
+                sculta_core::cushion::make_cushion(o, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "heightfield" => {
                 let hv = kw.get("h").or_else(|| kw.get("heights")).or_else(|| pos.first())
