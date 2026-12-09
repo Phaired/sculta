@@ -307,6 +307,99 @@ pub fn displace_mesh_report(
     Ok((out, notes))
 }
 
+/// `pinch`: the surface pulled in around attachment points (a button, a rivet, a tack, a
+/// cloth peg): within `r` of each point it sinks along the normal by up to `depth` (all of it
+/// at the point, nothing at `r`), and `folds` > 0 raises that many gathers radiating from it,
+/// strongest half way out. The mesh is refined so the hollow gets a few vertices across.
+pub fn pinch_mesh(
+    mesh: &PolyMesh,
+    at: &[Vec3],
+    r: f64,
+    depth: f64,
+    folds: u32,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if at.is_empty() {
+        return Err("at= needs at least one point".into());
+    }
+    if !r.is_finite() || r <= 0.0 || !depth.is_finite() || depth <= 0.0 {
+        return Err(format!("r and depth must be > 0 (got {r}, {depth})"));
+    }
+    let mut out = crate::deform::subdivide_to_length(mesh, r / 6.0, 6, op_id);
+    let normals = vertex_normals(&out);
+    // one frame per point: the mean normal of the surface around it
+    let frames: Vec<(Vec3, Vec3, Vec3)> = at
+        .iter()
+        .map(|p| {
+            let mut n = Vec3::ZERO;
+            for (i, v) in out.verts.iter().enumerate() {
+                let d = (*v - *p).len();
+                if d < r {
+                    n = n + normals[i] * (1.0 - d / r);
+                }
+            }
+            let n = if n.len_sq() > 1e-24 {
+                n.normalized()
+            } else {
+                Vec3::new(0.0, 0.0, 1.0)
+            };
+            let a = if n.x.abs() < 0.9 {
+                Vec3::new(1.0, 0.0, 0.0)
+            } else {
+                Vec3::new(0.0, 1.0, 0.0)
+            };
+            let u = n.cross(a).normalized();
+            (n, u, n.cross(u))
+        })
+        .collect();
+    let base = out.verts.clone();
+    for (i, v) in out.verts.iter_mut().enumerate() {
+        let n = normals[i];
+        if n.len_sq() < 0.5 {
+            continue;
+        }
+        let mut off = 0.0f64;
+        for (p, (pn, u, w)) in at.iter().zip(&frames) {
+            let d = base[i] - *p;
+            // the side of the surface facing the point's normal only (not a thin part's back)
+            if n.dot(*pn) < 0.3 {
+                continue;
+            }
+            let t = d.len() / r;
+            if t >= 1.0 {
+                continue;
+            }
+            let s = 1.0 - t * t * (3.0 - 2.0 * t);
+            let mut k = s;
+            if folds > 0 {
+                let th = d.dot(*w).atan2(d.dot(*u));
+                let ring = (std::f64::consts::PI * t).sin();
+                k += 0.35 * ring * ring * (f64::from(folds) * th).cos();
+            }
+            off = off.max(k);
+        }
+        *v = base[i] - n * (depth * off);
+    }
+    for f in &mut out.faces {
+        f.surface = None;
+    }
+    out.surfaces.clear();
+    out.lint_allow = mesh.lint_allow;
+    let (check, at) = crate::boolean::check_self_intersections_with_witness(
+        &out,
+        crate::boolean::SELF_INTERSECTION_BUDGET,
+    );
+    if check == crate::boolean::OverlapCheck::Overlap {
+        let at = at.map_or(String::new(), |p| {
+            format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)
+        });
+        return Err(format!(
+            "the hollow folds the surface through itself{at}: lower depth or raise r"
+        ));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +414,35 @@ mod tests {
             jitter,
             dir: None,
         }
+    }
+
+    #[test]
+    fn pinch_sinks_the_surface_around_each_point_and_stays_closed() {
+        let b = crate::primitives::make_box(1.0, 1.0, 0.2, 1);
+        let top = b.aabb().max.z;
+        let at = [Vec3::new(0.2, 0.0, top), Vec3::new(-0.2, 0.0, top)];
+        let p = pinch_mesh(&b, &at, 0.15, 0.03, 6, 2).unwrap();
+        let inv = MeshInvariants::compute(&p);
+        assert!(inv.watertight, "{inv:?}");
+        // the lowest point of each hollow is close to depth below the top
+        let near = |q: Vec3| {
+            p.verts
+                .iter()
+                .filter(|v| (**v - q).len() < 0.04)
+                .map(|v| v.z)
+                .fold(f64::INFINITY, f64::min)
+        };
+        assert!((near(at[0]) - (top - 0.03)).abs() < 3e-3, "{}", near(at[0]));
+        assert!((near(at[1]) - (top - 0.03)).abs() < 3e-3, "{}", near(at[1]));
+        // far from the points, and on the bottom, nothing moves
+        let far: Vec<&Vec3> = p
+            .verts
+            .iter()
+            .filter(|v| v.y.abs() > 0.4 && v.z > top - 1e-3)
+            .collect();
+        assert!(!far.is_empty() && far.iter().all(|v| (v.z - top).abs() < 1e-9));
+        assert!((p.aabb().min.z - b.aabb().min.z).abs() < 1e-9);
+        assert!(pinch_mesh(&b, &[], 0.1, 0.01, 0, 2).is_err());
     }
 
     #[test]

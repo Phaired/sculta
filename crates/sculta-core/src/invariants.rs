@@ -572,7 +572,7 @@ impl Default for LintOptions {
 
 /// What `| allow(...)` can declare intended, with the lint codes each one silences.
 pub const LINT_ALLOW_KINDS: &[(&str, u8, &[&str])] = &[
-    ("intersect", 1, &["PART_INTERSECTION"]),
+    ("intersect", 1, &["PART_INTERSECTION", "PART_SEATED"]),
     ("shells", 2, &["FLOATING_SHELL", "OVERLAPPING_SHELLS"]),
     ("thin", 4, &["THIN_WALL", "EXTREME_ASPECT"]),
     ("floating", 8, &["FLOATING_PART"]),
@@ -600,6 +600,7 @@ fn lint_rank(code: &str) -> usize {
         "FLOATING_PART",
         "PART_INTERSECTION",
         "SELF_INTERSECTION",
+        "PART_SEATED",
         "OVERLAPPING_SHELLS",
         "GRAZING_GAP",
         "FLOATING_SHELL",

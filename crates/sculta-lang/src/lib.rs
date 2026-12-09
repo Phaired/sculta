@@ -176,6 +176,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
     match name {
         "solidify" => Some("solidify(t, offset=-1.0, open_top=false)"),
         "deform" => Some("deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0) | deform(\"curve\", path=[(x,y,z),...], axis=x|y|z) | deform(\"lattice\", corners=[8 pts])"),
+        "pinch" => Some("pinch(at=[(x,y,z),...], r, depth, folds=0)"),
         "displace" => Some("displace(amount, size=diag/4, seed=0, oct=3, jitter=false, dir=(x,y,z))"),
         "bezier" => Some("bezier([(x,y,z),...], segs=24)"),
         "nurbs" | "bspline" => Some("nurbs([(x,y,z),...], degree=3, segs=32, weights=)"),
@@ -203,7 +204,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `deform(\"bend\"|\"twist\"|\"taper\", axis=x|y|z, angle=45, factor=0.5, subdivs=0)` — auto-subdivides & deforms\n\
              - `deform(\"curve\", path=[(x,y,z),...], axis=x|y|z)` — parallel-transport curve warp (accepts `bezier()`/`nurbs()`, ≤256 points): the part's span along `axis` is stretched over the whole path (min end at the first point), its cross-section centred on the path whatever its position\n\
              - `deform(\"lattice\", corners=[8 Vec3 points in (x,y,z) bit order: 000,100,010,110,001,101,011,111])` — trilinear 3D FFD cage\n\
-             - `displace(amount, size=diag/4, seed=0, oct=3, jitter=false, dir=, faces=)` — organic relief (rock, dents, cloth): refines the mesh, then moves each vertex along its normal by 3D fractal noise in -amount..amount (`size` = bump width, more `oct` = finer detail). `jitter=true`: one random offset per vertex, no refinement (low poly, then `flat()`). `dir=(0,0,1)`: all move along z (a thin sheet waves instead of folding). `faces=\"top|sides\"`: only those move (eased at the border). Where it would fold a thin rim the relief is lowered locally (WARN)."
+             - `displace(amount, size=diag/4, seed=0, oct=3, jitter=false, dir=, faces=)` — organic relief (rock, dents, cloth): refines the mesh, then moves each vertex along its normal by 3D fractal noise in -amount..amount (`size` = bump width, more `oct` = finer detail). `jitter=true`: one random offset per vertex, no refinement (low poly, then `flat()`). `dir=(0,0,1)`: all move along z (a thin sheet waves instead of folding). `faces=\"top|sides\"`: only those move (eased at the border). Where it would fold a thin rim the relief is lowered locally (WARN).\n\
+             - `pinch(at=[(x,y,z),...], r, depth, folds=0)` — the surface pulled in around attachment points (button, rivet, tack): a hollow of radius `r`, `depth` deep at the point; `folds=6` adds gathers radiating from it. Seat the button with `zat()`."
         ),
         "curves" => Ok(
             "Sculta-Pipe // Curves & Sketch Holes:\n\

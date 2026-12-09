@@ -356,7 +356,12 @@ impl SpatialBvh {
 
     /// Branch-and-bound closest triangle search against `ta`, updating `best` in place.
     /// Returns `true` if exact contact (`d2 == 0.0`) is found.
-    fn closest_to_tri(&self, tris_b: &[FastTri], ta: &FastTri, best: &mut (f64, Vec3, Vec3)) -> bool {
+    fn closest_to_tri(
+        &self,
+        tris_b: &[FastTri],
+        ta: &FastTri,
+        best: &mut (f64, Vec3, Vec3),
+    ) -> bool {
         if self.nodes.is_empty() {
             return false;
         }
@@ -381,7 +386,9 @@ impl SpatialBvh {
                         continue;
                     }
                     if lb == 0.0 {
-                        if let Some(p) = piercing_point(&ta.v, &tb.v).or_else(|| piercing_point(&tb.v, &ta.v)) {
+                        if let Some(p) =
+                            piercing_point(&ta.v, &tb.v).or_else(|| piercing_point(&tb.v, &ta.v))
+                        {
                             *best = (0.0, p, p);
                             return true;
                         }
@@ -517,7 +524,9 @@ fn closest_surfaces_with_bvh(
                 continue;
             }
             if lower_bound == 0.0 {
-                if let Some(p) = piercing_point(&ta.v, &tb.v).or_else(|| piercing_point(&tb.v, &ta.v)) {
+                if let Some(p) =
+                    piercing_point(&ta.v, &tb.v).or_else(|| piercing_point(&tb.v, &ta.v))
+                {
                     return (0.0, p, p);
                 }
             }
@@ -545,7 +554,9 @@ fn has_contained_component(mesh: &PolyMesh, other: &[FastTri], bounds: &Aabb) ->
     }
     let mut checked = vec![false; parents.len()];
     for face in &mesh.faces {
-        let Some(&vertex) = face.verts.first() else { continue };
+        let Some(&vertex) = face.verts.first() else {
+            continue;
+        };
         let id = dsu_find(&mut parents, vertex as u32) as usize;
         if !std::mem::replace(&mut checked[id], true) {
             let p = mesh.verts[vertex];
@@ -606,7 +617,11 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     };
 
     ClearanceReport {
-        min_distance: if intersecting || flush_contact { 0.0 } else { d2.sqrt() },
+        min_distance: if intersecting || flush_contact {
+            0.0
+        } else {
+            d2.sqrt()
+        },
         intersecting,
         flush_contact,
         closest_a: pa.to_array(),
@@ -646,7 +661,12 @@ pub struct PartContact {
 
 /// Returns an inward-side witness point along an edge of `edges` if that edge strictly pierces
 /// the interior of `face` (rejecting coplanar or boundary-edge grazes such as a flush pin in a bore).
-fn strict_piercing_witness(edges: &[Vec3; 3], face: &[Vec3; 3], eps: f64, nudge: f64) -> Option<Vec3> {
+fn strict_piercing_witness(
+    edges: &[Vec3; 3],
+    face: &[Vec3; 3],
+    eps: f64,
+    nudge: f64,
+) -> Option<Vec3> {
     let normal = (face[1] - face[0]).cross(face[2] - face[0]);
     let nlen = normal.len();
     if nlen < 1e-14 {
@@ -692,12 +712,13 @@ fn has_deep_penetration(
     let eps = (1e-4 * scale).max(1e-9);
     let nudge = (2e-4 * scale).max(1e-7);
     let min_clear_sq = (eps * 0.25) * (eps * 0.25);
-    let is_strictly_inside = |p: Vec3, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
-        if !dst_bb.overlaps(&Aabb { min: p, max: p }, 0.0) || !point_inside_tris(dst, p) {
-            return false;
-        }
-        !dst_bvh.point_within_dist_sq(dst, p, min_clear_sq)
-    };
+    let is_strictly_inside =
+        |p: Vec3, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
+            if !dst_bb.overlaps(&Aabb { min: p, max: p }, 0.0) || !point_inside_tris(dst, p) {
+                return false;
+            }
+            !dst_bvh.point_within_dist_sq(dst, p, min_clear_sq)
+        };
 
     // 1. BVH-accelerated overlap: only test triangle pairs whose AABBs actually touch.
     let mut cands: Vec<u32> = Vec::with_capacity(32);
@@ -724,24 +745,25 @@ fn has_deep_penetration(
         }
     }
     // 2. Check whether any inward-nudged face centroid of A is strictly inside B (catches full containment).
-    let check_centroids = |src: &[FastTri], dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
-        for t in src {
-            if aabb_dist_sq(&t.aabb, dst_bb) > 0.0 {
-                continue;
+    let check_centroids =
+        |src: &[FastTri], dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
+            for t in src {
+                if aabb_dist_sq(&t.aabb, dst_bb) > 0.0 {
+                    continue;
+                }
+                let c = (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0);
+                let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
+                let nl = n.len();
+                if nl < 1e-14 {
+                    continue;
+                }
+                let p_in = c - n * (nudge / nl);
+                if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
+                    return true;
+                }
             }
-            let c = (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0);
-            let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
-            let nl = n.len();
-            if nl < 1e-14 {
-                continue;
-            }
-            let p_in = c - n * (nudge / nl);
-            if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
-                return true;
-            }
-        }
-        false
-    };
+            false
+        };
     check_centroids(tris_a, tris_b, bvh_b, bbb) || check_centroids(tris_b, tris_a, bvh_a, bba)
 }
 
@@ -785,7 +807,8 @@ pub fn classify_contact(
     let intersecting = d2 < contact_eps * contact_eps
         || (d2.is_finite()
             && bba.overlaps(&bbb, 0.0)
-            && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
+            && (has_contained_component(a, &tris_b, &bbb)
+                || has_contained_component(b, &tris_a, &bba)));
 
     if !intersecting {
         let min_dist = d2.sqrt();
@@ -975,7 +998,11 @@ pub fn align_mesh(mesh: &mut PolyMesh, axis: char, mode: &str, target: f64) -> R
         "min" | "bottom" | "left" | "front" | "lo" => mn,
         "max" | "top" | "right" | "back" | "hi" => mx,
         "center" | "mid" | "middle" => 0.5 * (mn + mx),
-        _ => return Err(format!("invalid align mode '{mode}' (use min, center, max)")),
+        _ => {
+            return Err(format!(
+                "invalid align mode '{mode}' (use min, center, max)"
+            ))
+        }
     };
     let delta = target - cur;
     match axis.to_ascii_lowercase() {
@@ -1016,4 +1043,135 @@ pub fn top_z(m: &PolyMesh, x: f64, y: f64) -> Option<f64> {
         }
     }
     best
+}
+
+/// How one part of an interpenetrating pair enters the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PenetrationKind {
+    /// Sunk no deeper than a third of its own mean thickness: a rivet, a piping, a tab
+    /// pressed lightly into a padded body.
+    Seated,
+    /// Only one end, at most half its length, inside the other along its long axis: a pin in
+    /// a hub, a handle end in its tab, a leg into a seat.
+    EndInserted,
+    /// Anything else: the overlap may be a mistake.
+    Deep,
+}
+
+/// Measured penetration of an intersecting pair: `inner` (0 = a, 1 = b) is the part whose
+/// points lie inside the other, `depth` their largest distance to the other's surface and
+/// `inside` the share of its volume inside.
+#[derive(Debug, Clone, Copy)]
+pub struct Penetration {
+    pub kind: PenetrationKind,
+    pub inner: usize,
+    pub depth: f64,
+    pub inside: f64,
+}
+
+/// Measure how `a` and `b` (already known to intersect) enter each other, from a grid over
+/// the overlap of their boxes: the shared volume, the part it takes the larger share of, and
+/// how deep it reaches. None when no grid point lies inside both (an overlap thinner than a
+/// grid cell): it is then not measured.
+pub fn penetration(a: &PolyMesh, b: &PolyMesh) -> Option<Penetration> {
+    let (ba, bb) = (a.aabb(), b.aabb());
+    let (ta, tb) = (mesh_tris(a), mesh_tris(b));
+    // a grid over the overlap of the two boxes: the points inside both are the shared volume
+    let lo = Vec3::new(
+        ba.min.x.max(bb.min.x),
+        ba.min.y.max(bb.min.y),
+        ba.min.z.max(bb.min.z),
+    );
+    let hi = Vec3::new(
+        ba.max.x.min(bb.max.x),
+        ba.max.y.min(bb.max.y),
+        ba.max.z.min(bb.max.z),
+    );
+    let span = hi - lo;
+    if span.x <= 0.0 || span.y <= 0.0 || span.z <= 0.0 {
+        return None;
+    }
+    const N: usize = 14;
+    let cell = (span.x / N as f64) * (span.y / N as f64) * (span.z / N as f64);
+    let mut both: Vec<Vec3> = Vec::new();
+    for i in 0..N {
+        for j in 0..N {
+            for k in 0..N {
+                let p = Vec3::new(
+                    lo.x + span.x * (i as f64 + 0.5) / N as f64,
+                    lo.y + span.y * (j as f64 + 0.5) / N as f64,
+                    lo.z + span.z * (k as f64 + 0.5) / N as f64,
+                );
+                if point_inside_tris(&ta, p) && point_inside_tris(&tb, p) {
+                    both.push(p);
+                }
+            }
+        }
+    }
+    if both.is_empty() {
+        return None;
+    }
+    let shared = both.len() as f64 * cell;
+    let (va, vb) = (a.signed_volume().abs(), b.signed_volume().abs());
+    // the inner part is the one the shared volume takes the larger share of
+    let inner = if shared / va.max(1e-18) >= shared / vb.max(1e-18) {
+        0
+    } else {
+        1
+    };
+    let (x, tx, ty, bx) = if inner == 0 {
+        (a, &ta, &tb, ba)
+    } else {
+        (b, &tb, &ta, bb)
+    };
+    let vx = x.signed_volume().abs().max(1e-18);
+    let inside = (shared / vx).min(1.0);
+    let mut depth: f64 = 0.0;
+    for p in &both {
+        let d2 = ty
+            .iter()
+            .map(|t| (closest_pt_on_tri(*p, t.v[0], t.v[1], t.v[2]) - *p).len_sq())
+            .fold(f64::INFINITY, f64::min);
+        depth = depth.max(d2.sqrt());
+    }
+    let s = bx.size();
+    // mean thickness 2V/A: t for a slab, r for a rod, whatever the number of shells
+    let area: f64 = tx
+        .iter()
+        .map(|t| (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]).len() * 0.5)
+        .sum();
+    let thick = (2.0 * vx / area.max(1e-18)).min(s.x.min(s.y).min(s.z));
+    // long axis of the inner part and the span of the shared points along it
+    let (ax, len) = if s.x >= s.y && s.x >= s.z {
+        (0, s.x)
+    } else if s.y >= s.z {
+        (1, s.y)
+    } else {
+        (2, s.z)
+    };
+    let co = |p: &Vec3| [p.x, p.y, p.z][ax];
+    let (l, h) = both
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| {
+            (l.min(co(p)), h.max(co(p)))
+        });
+    let (mn, mx) = (
+        [bx.min.x, bx.min.y, bx.min.z][ax],
+        [bx.max.x, bx.max.y, bx.max.z][ax],
+    );
+    let step = [span.x, span.y, span.z][ax] / N as f64;
+    let at_end = l - mn <= 0.05 * len + step || mx - h <= 0.05 * len + step;
+    let kind = if depth <= thick / 3.0 && inside <= 0.5 {
+        PenetrationKind::Seated
+    } else if len > 4.0 * thick && at_end && inside <= 0.5 {
+        PenetrationKind::EndInserted
+    } else {
+        PenetrationKind::Deep
+    };
+    Some(Penetration {
+        kind,
+        inner,
+        depth,
+        inside,
+    })
 }
