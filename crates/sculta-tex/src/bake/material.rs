@@ -46,7 +46,11 @@ pub(super) fn bake_material(
         .collect();
     let seed = tex.seed;
     let build_set = |s: u32, set: &[(String, Value)]| {
-        crate::build_with(&src, s, set).map_err(|e| e.to_string())
+        let mut c = crate::build_with(&src, s, set).map_err(|e| e.to_string())?;
+        if opts.draft {
+            c.aa = 1;
+        }
+        Ok::<_, String>(c)
     };
     let c0 = build_set(seed, &set)?;
     // extension outputs (`coat`, `sheen`...): a plane each in the maps
@@ -178,7 +182,7 @@ pub(super) fn bake_material(
              from the texture"
         ));
     }
-    if tex.size > max_size {
+    if tex.size > max_size && !opts.draft {
         warn.push(format!(
             "'{name}': size={} capped at {max_size}px (SCULTA_TEX_MAX=4096 raises the cap)",
             tex.size

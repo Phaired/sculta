@@ -58,6 +58,8 @@ fn print_help() {
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --draft               Fast texture bake while iterating: images <=512 px, aa 1\n\
+                                 (~10x faster on fur); drop it for the final GLB\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --camera FILE         Render one JSON camera frame (eye, target, up, width, height,\n\
                                  and ortho_height or fov_y_degrees)\n\
@@ -333,6 +335,7 @@ fn main() {
     let mut unit: Option<Unit> = None;
     let mut export_settings = sculta_core::ExportSettings::default();
     let mut strict = true;
+    let mut draft = false;
     let mut allow_fs_import = true;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
@@ -440,6 +443,10 @@ fn main() {
             }
             "--strict" => {
                 strict = true;
+                i += 1;
+            }
+            "--draft" => {
+                draft = true;
                 i += 1;
             }
             "--no-strict" => {
@@ -639,8 +646,10 @@ fn main() {
             };
             #[cfg(feature = "tex")]
             let tex_root = scene.fs_import_root.clone();
+            #[cfg(not(feature = "tex"))]
+            let _ = draft; // --draft only changes texture bakes
             #[cfg(feature = "tex")]
-            let tex_fs = tex::Fs { allow: allow_fs_import, root: tex_root.as_deref() };
+            let tex_fs = tex::Fs { allow: allow_fs_import, root: tex_root.as_deref(), draft };
             #[cfg(feature = "tex")]
             if textured && allow_fs_import && tex_root.is_none() && (out_path.is_some() || render_path.is_some()) {
                 if let Err(e) = tex::check_sources(&scene, &tex_dir) {

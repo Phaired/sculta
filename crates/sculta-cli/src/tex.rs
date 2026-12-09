@@ -7,10 +7,17 @@ use std::path::{Path, PathBuf};
 pub struct Fs<'a> {
     pub allow: bool,
     pub root: Option<&'a Path>,
+    /// `--draft`: fast iteration bake (`BakeOpts::draft`).
+    pub draft: bool,
 }
 
 fn opts(fs: Fs) -> sculta_tex::BakeOpts {
-    sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default().with_env_max() }
+    let o = sculta_tex::BakeOpts { allow_fs: fs.allow, fs_root: fs.root.map(Path::to_path_buf), ..sculta_tex::BakeOpts::default().with_env_max() };
+    if fs.draft {
+        o.drafted()
+    } else {
+        o
+    }
 }
 
 /// Every `.ftex` file named by a `mat(tex=)` must exist, `base_dir` being the script's directory
@@ -40,7 +47,8 @@ pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>,
     }
     let (baked, report) = sculta_tex::bake_glb(&glb, base_dir, &opts(fs))?;
     std::fs::write(path, baked).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
-    Ok(Some(report.summary()))
+    let line = report.summary();
+    Ok(Some(if fs.draft { line.replacen("tex:", "tex (draft: <=512 px, aa 1; drop --draft for the final GLB):", 1) } else { line }))
 }
 
 /// Textured preview of the scene (or its last part) written to `png`: framed by `view`

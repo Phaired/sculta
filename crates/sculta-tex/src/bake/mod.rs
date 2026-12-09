@@ -63,7 +63,14 @@ pub struct BakeOpts {
     /// Directory of the persistent bake cache ([`cache`]); `None`: every bake renders.
     /// Off by default; [`Self::with_env_max`] turns it on (see [`cache::default_dir`]).
     pub cache: Option<std::path::PathBuf>,
+    /// Iteration bake (`eval --draft`, `SCULTA_TEX_DRAFT=1`): images capped at
+    /// [`DRAFT_MAX_IMAGE`], one sample per pixel (`aa 1`), no cap warnings. About ten times
+    /// faster on large fur; the cache keeps draft and final cells apart. Off by default.
+    pub draft: bool,
 }
+
+/// Largest image side of a draft bake ([`BakeOpts::draft`]).
+pub const DRAFT_MAX_IMAGE: u32 = 512;
 
 /// Cap height in texture pixels the automatic size aims for, and below which the bake warns.
 pub const TEXT_PX_TARGET: f32 = 16.0;
@@ -74,7 +81,7 @@ pub const DEFAULT_MAX_IMAGE: u32 = 2048;
 impl BakeOpts {
     /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]
     /// and [`Self::max_size`]; `SCULTA_TEX_NORMAL_PNG_KB` sets [`Self::normal_png_budget`]
-    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`];
+    /// (0: normal maps always JPEG); `SCULTA_TEX_MERGE=1` sets [`Self::merge`]; `SCULTA_TEX_DRAFT=1` sets [`Self::draft`];
     /// `SCULTA_TEX_CACHE` (a directory, or `off`) sets [`Self::cache`], on by default. An
     /// invalid value is ignored.
     pub fn with_env_max(mut self) -> Self {
@@ -88,14 +95,28 @@ impl BakeOpts {
         {
             self.normal_png_budget = kb.saturating_mul(1024);
         }
+        if let Ok(v) = std::env::var("SCULTA_TEX_DRAFT") {
+            if matches!(v.trim(), "1" | "true" | "yes") {
+                self = self.drafted();
+            }
+        }
         if let Some(m) = std::env::var("SCULTA_TEX_MAX")
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .filter(|m| (16..=MAX_IMAGE).contains(m))
         {
+            let m = if self.draft { m.min(DRAFT_MAX_IMAGE) } else { m };
             self.max_image = m;
             self.max_size = m;
         }
+        self
+    }
+
+    /// The same options as a draft bake ([`Self::draft`]).
+    pub fn drafted(mut self) -> Self {
+        self.draft = true;
+        self.max_size = self.max_size.min(DRAFT_MAX_IMAGE);
+        self.max_image = self.max_image.min(DRAFT_MAX_IMAGE);
         self
     }
 }
@@ -157,6 +178,7 @@ impl Default for BakeOpts {
             fs_roots: Vec::new(),
             auto_size: true,
             cache: None,
+            draft: false,
         }
     }
 }
