@@ -1,5 +1,5 @@
 # .ftex: procedural textures
-One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Each seed = a variant.
+One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). A seed = a variant.
 
 ## Syntax
 - One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2`, `scale 4` (pos 0..4), `bump 1` (1 = 3% of tile deep).
@@ -13,12 +13,12 @@ One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Eac
 `base` (rgb or grey, required), `rough` (0.5), `metal` (0), `height` (0..1, 0.5), `alpha`, `emit` (rgb glow).
 
 ## Functions
-`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt exp pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
+`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt exp pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)`. Per seed: `rand(a,b)`, `pick(a,b,…)`.
 
 Noise (0..1, mean 0.5, frequency = p multiplier): `noise(p)` (blocky), `perlin(p)` (fine grain), `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()`, `blur(e, r=0.01)`, `grad(x)` → vec2.
 
 Patterns → fields (`.center` in p units, `.cell` an index; same `seed=` → same layout):
-- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.center` = `.cell`, `.vtx` (to a corner).
+- `voronoi(p, jitter=1)` → `.f1` `.f2` (to centres), `.edge` (to border), `.id` (0..1), `.center` = `.cell`, `.vtx` (corner).
 - `bricks(p, w=2, h=1, mortar=0.06, offset=0.5, jitter=0, bevel=0.06)` → `.mask`, `.id`, `.edge` (to joint), `.local` (0..1), `.cell` (col, row).
 - `tiles(p, w=1, h=1, mortar=0.06, offset=0, …)`: same, aligned.
 - `grid(p, nx, ny, at=vec(x0,y0), size=vec(w,h))` → `.i` `.j` (-1 outside), `.id`, `.inside`, `.local`, `.center`, `.cell` (size), `.line`.
@@ -33,7 +33,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by one constant, both axes (sizes in p units, whole periods; bare `uv.x` seams). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt; leather: `height = 0.15*pebble(pos*120).h` (grain ≈ tile/120).
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by one constant, both axes (sizes in p units, whole periods; bare `uv.x` seams). Cracks `v.f2 - v.f1`, dirt `h - blur(h)`; leather height `0.15*pebble(pos*120).h`.
 
 ## Example
 ```
