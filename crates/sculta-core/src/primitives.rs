@@ -431,8 +431,8 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
     Ok(m)
 }
 
-/// Metric UVs of a revolve's sloped walls (every band but the flat rings): `u` the arc length
-/// around the axis (seam at -X, as for analytic surfaces), `v` the length along the profile,
+/// Metric UVs of a revolve's sloped walls (every band but the flat rings): `u` the angle times
+/// the largest radius (seam at -X, as for analytic surfaces), `v` the length along the profile,
 /// counted from the first profile point so that a vertical wall gets `v = z`. One `v` for the
 /// whole profile keeps a texture continuous from one band to the next; analytic cones restart
 /// their slant at every band, which turned a dense or curved profile into thin repeated strips.
@@ -445,6 +445,9 @@ fn revolve_wall_uvs(m: &mut PolyMesh, pts: &[(f64, f64)], closed: bool, segs: us
     }
     let sv = if !closed && pts[n - 1].1 < pts[0].1 { -1.0 } else { 1.0 };
     let z0 = pts[0].1;
+    // one radius for `u`, as a sphere does: `angle * r` at every ring would shear the texture
+    // wherever the radius changes along the profile; this squeezes it near the axis instead
+    let r_ref = pts.iter().map(|p| p.0).fold(0.0, f64::max);
     // the profile point and the column of every vertex (poles have no column)
     let mut where_: Vec<(usize, Option<usize>)> = vec![(0, None); m.verts.len()];
     let mut vi = 0usize;
@@ -484,7 +487,7 @@ fn revolve_wall_uvs(m: &mut PolyMesh, pts: &[(f64, f64)], closed: bool, segs: us
                         if straddles && a < 0.0 { a + 2.0 * PI } else { a }
                     });
                     let k_len = if wrap_band && k == 0 { along[n] } else { along[k] };
-                    [a * pts[k].0, z0 + sv * k_len]
+                    [a * r_ref, z0 + sv * k_len]
                 })
                 .collect();
             uvs.push(face_uv);
