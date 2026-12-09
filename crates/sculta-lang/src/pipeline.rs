@@ -988,6 +988,9 @@ struct MacroParam {
 #[derive(Clone)]
 struct MacroDef {
     params: Vec<MacroParam>,
+    /// Block form (`def f(x):` ... `return e`): local `name = expr` lines, in order, as token
+    /// ranges; evaluated at each call in the macro's scope, gone after it.
+    locals: Vec<(String, usize, usize)>,
     body_start: usize,
     body_end: usize,
 }
@@ -1198,6 +1201,13 @@ impl<'a> Parser<'a> {
         {
             return self.parse_def_stmt();
         }
+        // `let ID = expr` is the plain assignment `ID = expr` (the keyword is optional).
+        if matches!(self.peek(), Tok::Ident(s) if s == "let")
+            && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Ident(_)))
+            && matches!(self.toks.get(self.pos + 2).map(|t| &t.0), Some(Tok::Eq))
+        {
+            self.bump();
+        }
         // Check `ID = expr`
         if let Tok::Ident(name) = self.peek().clone() {
             if self.pos + 1 < self.toks.len() && matches!(self.toks[self.pos + 1].0, Tok::Eq) {
@@ -1387,7 +1397,71 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(&Tok::RParen)?;
-        self.expect(&Tok::Eq)?;
+        let mut locals: Vec<(String, usize, usize)> = Vec::new();
+        let (body_start, body_end) = if matches!(self.peek(), Tok::Colon) {
+            // Block form: `def f(x):` then `name = expr` lines (`let` optional), then `return expr`.
+            self.bump(); // ':'
+            loop {
+                while matches!(self.peek(), Tok::Newline) {
+                    self.bump();
+                }
+                let l = self.line();
+                match self.peek().clone() {
+                    Tok::Eof => {
+                        return Err(format!(
+                            "line {def_line}: macro '{macro_name}' block has no `return expr` line (def {macro_name}(...): / name = expr lines / return expr)"
+                        ));
+                    }
+                    Tok::Ident(k) if k == "return" => {
+                        self.bump();
+                        break self.scan_def_line(&macro_name, def_line)?;
+                    }
+                    Tok::Ident(k) if k == "def" => {
+                        return Err(format!("line {l}: a def cannot be nested in macro '{macro_name}'; define it before"));
+                    }
+                    _ => {}
+                }
+                if matches!(self.peek(), Tok::Ident(k) if k == "let")
+                    && matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Ident(_)))
+                {
+                    self.bump(); // optional 'let'
+                }
+                let lname = match self.bump() {
+                    Tok::Ident(n) if !is_reserved_constant(&n) => n,
+                    other => {
+                        return Err(format!(
+                            "line {l}: in macro '{macro_name}', expected `name = expr` or `return expr`, got {}",
+                            other.describe()
+                        ))
+                    }
+                };
+                if !matches!(self.peek(), Tok::Eq) {
+                    return Err(format!(
+                        "line {l}: in macro '{macro_name}', expected '=' after '{lname}' (block lines are `name = expr`, the last one `return expr`)"
+                    ));
+                }
+                self.bump(); // '='
+                let (a, b) = self.scan_def_line(&macro_name, l)?;
+                locals.push((lname, a, b));
+            }
+        } else {
+            self.expect(&Tok::Eq)?;
+            self.scan_def_line(&macro_name, def_line)?
+        };
+        self.macros.insert(
+            macro_name,
+            MacroDef {
+                params,
+                locals,
+                body_start,
+                body_end,
+            },
+        );
+        Ok(())
+    }
+
+    /// Token range of one expression up to the end of its line (brackets checked).
+    fn scan_def_line(&mut self, macro_name: &str, def_line: usize) -> Result<(usize, usize), String> {
         let body_start = self.pos;
         let mut p_depth = 0usize;
         let mut b_depth = 0usize;
@@ -1416,17 +1490,9 @@ impl<'a> Parser<'a> {
         }
         let body_end = self.pos;
         if body_start == body_end {
-            return Err(format!("line {def_line}: macro '{macro_name}' requires a body expression after '='"));
+            return Err(format!("line {def_line}: macro '{macro_name}' requires a body expression after '=' (or after `return`)"));
         }
-        self.macros.insert(
-            macro_name,
-            MacroDef {
-                params,
-                body_start,
-                body_end,
-            },
-        );
-        Ok(())
+        Ok((body_start, body_end))
     }
 
     /// `A if C else B` around a pipe expression. Lazy: only the chosen branch is evaluated, so a
@@ -2338,6 +2404,19 @@ impl<'a> Parser<'a> {
                 };
                 let old = self.vars.insert(param.name.clone(), val);
                 shadowed.push((param.name.clone(), old));
+            }
+            for (lname, a, b) in &mdef.locals {
+                self.pos = *a;
+                let v = self.parse_pipe()?;
+                if self.pos != *b {
+                    return Err(format!(
+                        "line {}: unexpected {} in '{lname} = ...' of macro '{name}'",
+                        self.line(),
+                        self.peek().describe()
+                    ));
+                }
+                let old = self.vars.insert(lname.clone(), v);
+                shadowed.push((lname.clone(), old));
             }
             self.pos = mdef.body_start;
             let val = self.parse_pipe()?;

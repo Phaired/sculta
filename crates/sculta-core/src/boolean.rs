@@ -3893,6 +3893,21 @@ pub fn check_self_intersections(mesh: &PolyMesh, budget: u64) -> OverlapCheck {
 /// Same as [`check_self_intersections`], also returning the world-space midpoint of the first
 /// self-intersecting triangle pair when `OverlapCheck::Overlap` is found.
 pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<Vec3>) {
+    let (c, hit) = check_self_intersections_detail(mesh, budget);
+    (c, hit.map(|h| h.at))
+}
+
+/// The first pair of crossing faces a self-intersection check found.
+#[derive(Clone, Copy, Debug)]
+pub struct SelfHit {
+    /// Mean of the two triangles' corners.
+    pub at: Vec3,
+    /// Indices (in `mesh.faces`) of the two crossing faces.
+    pub faces: [usize; 2],
+}
+
+/// [`check_self_intersections_with_witness`] that also names the two crossing faces.
+pub fn check_self_intersections_detail(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<SelfHit>) {
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
     // full budget.
@@ -3915,7 +3930,7 @@ pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (O
     self_intersection_pass(mesh, Some(dom), budget)
 }
 
-fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64) -> (OverlapCheck, Option<Vec3>) {
+fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64) -> (OverlapCheck, Option<SelfHit>) {
     let mut work: u64 = 0;
     if mesh.faces.len() < 2 {
         return (OverlapCheck::Clear, None);
@@ -3947,6 +3962,7 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
 
     let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut tri_v: Vec<[usize; 3]> = Vec::with_capacity(mesh.faces.len() * 2);
+    let mut tri_f: Vec<usize> = Vec::with_capacity(mesh.faces.len() * 2);
     for fi in 0..mesh.faces.len() {
         for [a, b, c] in mesh.triangulate_face(fi) {
             if a == b || b == c || c == a {
@@ -3955,6 +3971,7 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
             if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), 0, 0, 0) {
                 tris.push(t);
                 tri_v.push([a, b, c]);
+                tri_f.push(fi);
             }
         }
     }
@@ -4008,7 +4025,7 @@ fn self_intersection_pass(mesh: &PolyMesh, frame: Option<[Vec3; 3]>, budget: u64
                     + mesh.verts[vj[1]]
                     + mesh.verts[vj[2]])
                     * (1.0 / 6.0);
-                return (OverlapCheck::Overlap, Some(witness));
+                return (OverlapCheck::Overlap, Some(SelfHit { at: witness, faces: [tri_f[i], tri_f[j]] }));
             }
         }
     }
