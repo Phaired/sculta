@@ -2157,25 +2157,25 @@ mod ros_density_tests {
         }
         empty as f32 / 400.0
     }
+    /// 3D rosettes cover a face the same wherever it lies in the lattice and however it is
+    /// turned: a face along the rows of centres used to stay bare (87 % empty at size 0.25).
     #[test]
-    fn probe() {
+    fn rosettes3_cover_any_face_evenly() {
+        let tilted = [
+            0.0,
+            -std::f32::consts::FRAC_1_SQRT_2,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ];
         for size in [0.25f32, 0.4] {
+            let mut e = vec![];
             for z in [0.0f32, 0.25, 0.5] {
-                eprintln!(
-                    "size {size} z {z} flat {:.2} tilted {:.2}",
-                    empty_tiles(z, [0.0, 0.0, 1.0], size, 0.6),
-                    empty_tiles(
-                        z,
-                        [
-                            0.0,
-                            -std::f32::consts::FRAC_1_SQRT_2,
-                            std::f32::consts::FRAC_1_SQRT_2
-                        ],
-                        size,
-                        0.6
-                    )
-                );
+                e.push(empty_tiles(z, [0.0, 0.0, 1.0], size, 0.6));
+                e.push(empty_tiles(z, tilted, size, 0.6));
             }
+            let (lo, hi) = e
+                .iter()
+                .fold((1.0f32, 0.0f32), |m, &x| (m.0.min(x), m.1.max(x)));
+            assert!(hi < 0.25 && hi - lo < 0.15, "size {size}: {e:?}");
         }
     }
 }
