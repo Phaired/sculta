@@ -310,6 +310,28 @@ pub fn bevel_edges(
     bevel_edges_with_warning(mesh, sel, width, segments, op_id).map(|(m, _)| m)
 }
 
+/// The exact fix for a bevel too wide for its edges: the largest of a few smaller widths that
+/// keeps the solid closed and folds nothing through itself.
+fn bevel_width_that_fits(mesh: &PolyMesh, sel: &EdgeSelector, width: f64, segments: usize, op_id: u32) -> String {
+    use crate::boolean::{check_self_intersections_with_witness, OverlapCheck, SELF_INTERSECTION_BUDGET};
+    // a part that already crosses itself is not held to that (the bevel did not cause it)
+    let clear_before = check_self_intersections_with_witness(mesh, SELF_INTERSECTION_BUDGET).0 == OverlapCheck::Clear;
+    [0.75, 0.5, 0.35, 0.25, 0.15, 0.1]
+        .into_iter()
+        .map(|k| (width * k * 1e4).floor() / 1e4)
+        .find(|&w| {
+            bevel_edges_unchecked(mesh, sel, w, segments, op_id).is_ok_and(|(m, _)| {
+                let i = crate::invariants::MeshInvariants::compute(&m);
+                i.watertight
+                    && i.non_manifold_edges == 0
+                    && (!clear_before
+                        || check_self_intersections_with_witness(&m, SELF_INTERSECTION_BUDGET).0 == OverlapCheck::Clear)
+            })
+        })
+        .map(|w| format!("use width={w} (it fits)"))
+        .unwrap_or_else(|| "use a smaller width".into())
+}
+
 /// Bevel selected edges, optionally returning a non-fatal warning (e.g. when `segments` or the
 /// width had to be clamped).
 pub fn bevel_edges_with_warning(
@@ -332,14 +354,7 @@ pub fn bevel_edges_with_warning(
                 .filter(|w| w.contains("clamped to"))
                 .map(|_| " (there is almost no room between these edges)")
                 .unwrap_or("");
-            // the exact fix: the largest of a few smaller widths that keeps the solid closed
-            let fits = [0.75, 0.5, 0.35, 0.25, 0.15, 0.1].into_iter().map(|k| width * k).find(|&w| {
-                bevel_edges_unchecked(mesh, sel, w, segments, op_id).is_ok_and(|(m, _)| {
-                    let i = crate::invariants::MeshInvariants::compute(&m);
-                    i.watertight && i.non_manifold_edges == 0
-                })
-            });
-            let fix = fits.map(|w| format!("use width={} (it fits)", (w * 1e4).floor() / 1e4)).unwrap_or_else(|| "use a smaller width".into());
+            let fix = bevel_width_that_fits(mesh, sel, width, segments, op_id);
             return Err(format!(
                 "bevel: width={width} would leave an open surface ({} boundary, {} non-manifold edges){room}; \
                  {fix}, or select fewer edges, or bevel before adding fine detail",
@@ -357,9 +372,10 @@ pub fn bevel_edges_with_warning(
                         .filter(|p| p.is_finite())
                         .map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z))
                         .unwrap_or_default();
+                    let fix = bevel_width_that_fits(mesh, sel, width, segments, op_id);
                     return Err(format!(
                         "bevel: width={width} folds faces through each other{near} (there is almost no room between \
-                         these edges); use a smaller width, select fewer edges, or bevel before adding fine detail"
+                         these edges); {fix}, select fewer edges, or bevel before adding fine detail"
                     ));
                 }
             }

@@ -88,3 +88,23 @@ fn bulge_after_a_vertical_bevel_that_ends_on_the_seat_does_not_fold() {
     // triangulation must not keep the zero-area triangle, which any swell then folds
     run("c = union([box(0.90, 0.80, 0.27, at=(0, 0, 0.245)), box(0.18, 0.80, 0.50, at=(-0.36, 0, 0.36)), box(0.18, 0.80, 0.50, at=(0.36, 0, 0.36)), box(0.90, 0.20, 0.57, at=(0, 0.30, 0.395))]) | bevel(vertical, 0.055, segs=3) | bulge(0.006)");
 }
+
+#[test]
+fn a_swollen_union_of_boxes_has_no_sliver_streaks() {
+    // the steps of a union leave flat faces with many corners in a line; their triangles must be
+    // re-cut evenly before the swell, or long slivers streak the shading across the face
+    let s = run("c = union([box(0.90, 0.80, 0.27, at=(0, 0, 0.245)), box(0.18, 0.80, 0.50, at=(-0.36, 0, 0.36)), box(0.18, 0.80, 0.50, at=(0.36, 0, 0.36)), box(0.90, 0.20, 0.57, at=(0, 0.30, 0.395))]) | bevel(all, 0.03, segs=2) | bulge(0.022)");
+    let c = s.get_part("c").expect("c");
+    let slivers = c
+        .faces
+        .iter()
+        .filter(|f| f.verts.len() == 3)
+        .filter(|f| {
+            let [a, b, d] = [c.verts[f.verts[0]], c.verts[f.verts[1]], c.verts[f.verts[2]]];
+            let area = (b - a).cross(d - a).len() / 2.0;
+            let l2 = (b - a).len_sq() + (d - b).len_sq() + (a - d).len_sq();
+            4.0 * 3f64.sqrt() * area / l2 < 0.02
+        })
+        .count();
+    assert_eq!(slivers, 0);
+}

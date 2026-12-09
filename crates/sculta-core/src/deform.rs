@@ -52,6 +52,7 @@ pub fn subdivide_to_length_capped(
             cur.faces[nf].tags = f.tags.clone();
         }
     }
+    flip_to_delaunay_in_plane(&mut cur);
 
     // Up to 4 adaptive midpoint-refinement passes until longest edge <= target_len (capped at 40k
     // tris). Only edges longer than the target are split (a triangle with 1, 2 or 3 long edges
@@ -140,8 +141,78 @@ pub fn subdivide_to_length_capped(
             }
         }
         cur = next;
+        flip_to_delaunay_in_plane(&mut cur);
     }
     cur
+}
+
+/// Flip the diagonal shared by two triangles of one flat face (same plane, same material and
+/// tags) when the other diagonal is the Delaunay one. A face with many corners in a line (a
+/// bevel's ends, a union's steps) triangulates into long slivers fanning across it; halving their
+/// edges keeps them slivers, and a later swell or smooth shading streaks along them.
+fn flip_to_delaunay_in_plane(m: &mut PolyMesh) {
+    for _round in 0..32 {
+        // ordered, so the same mesh always flips the same way
+        let mut edges: std::collections::BTreeMap<(usize, usize), SmallVec<[usize; 2]>> = std::collections::BTreeMap::new();
+        for (fi, f) in m.faces.iter().enumerate() {
+            if f.verts.len() != 3 {
+                continue;
+            }
+            for k in 0..3 {
+                edges.entry(edge_key(f.verts[k], f.verts[(k + 1) % 3])).or_default().push(fi);
+            }
+        }
+        let mut touched = vec![false; m.faces.len()];
+        let mut flips = 0usize;
+        for (&(a, b), fs) in &edges {
+            let [f, g] = fs[..] else { continue };
+            if touched[f] || touched[g] {
+                continue;
+            }
+            let (ff, gg) = (&m.faces[f], &m.faces[g]);
+            if ff.mat_id != gg.mat_id || ff.inst != gg.inst || ff.tags != gg.tags {
+                continue;
+            }
+            let opp = |fi: usize| m.faces[fi].verts.iter().copied().find(|&v| v != a && v != b);
+            let (Some(c), Some(d)) = (opp(f), opp(g)) else { continue };
+            let (pa, pb, pc, pd) = (m.verts[a], m.verts[b], m.verts[c], m.verts[d]);
+            let (nf, ng) = ((pb - pa).cross(pc - pa), (pa - pb).cross(pd - pb));
+            let (lf, lg) = (nf.len(), ng.len());
+            if lf < 1e-300 || lg < 1e-300 {
+                continue;
+            }
+            let n = nf * (1.0 / lf);
+            // same plane: the fourth corner on the first triangle's plane, normals alike
+            let size = (pa - pb).len().max((pc - pd).len());
+            if (pd - pa).dot(n).abs() > 1e-9 * size || n.dot(ng * (1.0 / lg)).abs() < 1.0 - 1e-9 {
+                continue;
+            }
+            // Delaunay: the angles facing the edge sum past 180 degrees
+            let ang = |p: Vec3, q: Vec3, r: Vec3| (q - p).normalized().dot((r - p).normalized()).clamp(-1.0, 1.0).acos();
+            if ang(pc, pa, pb) + ang(pd, pa, pb) <= std::f64::consts::PI + 1e-9 || (pc - pd).len() >= (pa - pb).len() {
+                continue;
+            }
+            // the new triangles keep the winding of the old ones and have area (a convex quad)
+            let orient = |x: Vec3, y: Vec3, z: Vec3| (y - x).cross(z - x).dot(n);
+            let fv = &m.faces[f].verts;
+            let ia = fv.iter().position(|&v| v == a).unwrap_or(0);
+            let (s0, s1) = if fv[(ia + 1) % 3] == b { (a, b) } else { (b, a) };
+            let t1 = [s0, d, c];
+            let t2 = [s1, c, d];
+            let tiny = 1e-12 * size * size;
+            if orient(m.verts[t1[0]], m.verts[t1[1]], m.verts[t1[2]]) <= tiny || orient(m.verts[t2[0]], m.verts[t2[1]], m.verts[t2[2]]) <= tiny {
+                continue;
+            }
+            m.faces[f].verts = SmallVec::from_slice(&t1);
+            m.faces[g].verts = SmallVec::from_slice(&t2);
+            touched[f] = true;
+            touched[g] = true;
+            flips += 1;
+        }
+        if flips == 0 {
+            break;
+        }
+    }
 }
 
 /// True normal-offset Solidify modifier (angle-weighted vertex pseudonormals + miter clamping).
