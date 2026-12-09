@@ -4736,6 +4736,13 @@ impl<'a> Parser<'a> {
                 } else {
                     None
                 };
+                // a glow over a bright base renders pastel: the lit base and its highlight
+                // push the colour past white in the tone curve (lava reads salmon)
+                let glow = emissive.iter().cloned().fold(0.0f32, f32::max) * emissive_strength;
+                let base_lum = 0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2];
+                if glow > 0.3 && base_lum > 0.25 && self.mat_warned.insert(format!("glow:{mname}")) {
+                    self.scene.push_warning(format!("{ctx}: mat '{mname}' glows over a bright base: it renders washed out (salmon, pastel); for a vivid glow give it a dark color= (e.g. \"#301000\"), roughness=1 and emissive at most 1"));
+                }
                 let mat = sculta_core::Material {
                     name: mname,
                     color: rgba,
