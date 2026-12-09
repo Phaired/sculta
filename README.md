@@ -65,6 +65,21 @@ The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and b
 
 Twenty-five materials, **8 to 11 lines each**, from woods and stone to metal, cloth and masonry. Every source is in [`docs/showcase/palette/`](docs/showcase/palette/).
 
+Beyond the flat swatch: materials that need more than a colour map.
+
+<table>
+<tr>
+<td width="33%"><img src="docs/showcase/leather_armrest.jpg" alt="Close-up of a leather armrest: fine grain, rolled piping with a regular beige topstitch"></td>
+<td width="33%"><img src="docs/showcase/leopard_fur.jpg" alt="Close-up of a leopard-print fur armchair, hair standing in shells"></td>
+<td width="33%"><img src="docs/showcase/glass_wine.jpg" alt="Wine glass, decanter and bottle on a wooden table"></td>
+</tr>
+<tr>
+<td><b>Leather</b>: a 6 cm grain tile (<code>detail=</code>) over the object's atlas, wear that follows curvature (<code>bend</code>), stitches along a tube's metre UVs.</td>
+<td><b>3D leopard</b>: <code>rosettes(wpos)</code> spots read in 3D, so they run across seams, on 28 fur shells.</td>
+<td><b>Glass</b>: <code>transmission</code>, <code>ior</code>, and <code>thickness</code> / <code>attenuation_color</code> for a tinted body (KHR_materials_volume).</td>
+</tr>
+</table>
+
 ## From ten lines to a material
 
 Each card is the whole source of the material next to its Cycles render. The swatches stand for the colour literals.
