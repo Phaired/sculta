@@ -72,6 +72,8 @@ pub struct Surface {
     pub corner_uv: Vec<[[f32; 2]; 3]>,
     /// Texels claimed by two triangles (a chart whose UVs overlap themselves).
     pub overlap: usize,
+    /// Charts laid out, after the splits (folded, overlapping or sparse charts cut).
+    pub charts: usize,
     /// Each instance's own frame (centre, main axes as rows) and the frame of each triangle:
     /// `opos`/`onrm` follow the part wherever it is moved or turned.
     frames: Vec<Frame>,
@@ -1053,6 +1055,7 @@ impl Surface {
             centre,
             corner_uv,
             overlap,
+            charts: nc,
         })
     }
 

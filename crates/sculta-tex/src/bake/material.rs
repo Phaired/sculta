@@ -350,8 +350,8 @@ pub(super) fn bake_material(
             uvs,
             CLAMP_TO_EDGE,
             format!(
-                "surface atlas {res}px, {:.0} px/m, {first_chart} charts",
-                surf.density
+                "surface atlas {res}px, {:.0} px/m, {} charts",
+                surf.density, surf.charts
             ),
             c0.text_px(res),
             xs.iter().map(|&i| constant(&[&c0], i)).collect(),
