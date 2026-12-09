@@ -211,7 +211,7 @@ pub(super) fn bake_material(
     let one_tile = c0.tile && n_var <= 1 && !by_face;
     if c0.tile && by_face {
         warn.push(format!(
-            "'{name}' tiles but reads `face`: each face gets its own copy of the tile, stretched to the face (no metric repeat). For a metric grain with a per-face tint, read `n` (the normal) or split the faces into parts"
+            "'{name}' tiles but reads `face`: each face gets its own copy of the tile, stretched to the face (no metric repeat). To keep the metric repeat, drop `face` and give each kind of face its own tiling mat: `| mat(\"side\", ...) | mat(\"top\", tex=..., tile=..., faces=\"top\")` (faces=top|bottom|sides, by normal)"
         ));
     }
     if tex.shift && !one_tile {

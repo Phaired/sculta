@@ -235,7 +235,8 @@ impl Val {
                 v[2].as_num(ctx)? as f32,
                 v[3].as_num(ctx)? as f32,
             ]),
-            _ => Err(format!("{ctx}: expected RGB (r, g, b) or RGBA (r, g, b, a) tuple")),
+            Val::Str(s) => hex_rgba(s).ok_or_else(|| format!("{ctx}: colour \"{s}\": use \"#rgb\", \"#rrggbb\", \"#rrggbbaa\" or (r, g, b)")),
+            _ => Err(format!("{ctx}: expected RGB (r, g, b) or RGBA (r, g, b, a) tuple, or \"#rrggbb\"")),
         }
     }
     fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
@@ -3277,4 +3278,19 @@ pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangEr
         mat_warned: HashSet::new(),
     };
     p.run().map_err(|msg| p.invariant_err.take().unwrap_or(crate::LangError::Message(msg)))
+}
+
+/// `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"` (sRGB, as written in the .ftex and CSS) to RGBA 0..1.
+fn hex_rgba(s: &str) -> Option<[f32; 4]> {
+    let h = s.trim().strip_prefix('#')?;
+    if !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let d: Vec<u8> = h.chars().filter_map(|c| c.to_digit(16)).map(|x| x as u8).collect();
+    let v: Vec<f32> = match d.len() {
+        3 => d.iter().map(|&x| (x * 17) as f32 / 255.0).collect(),
+        6 | 8 => d.chunks(2).map(|c| (c[0] * 16 + c[1]) as f32 / 255.0).collect(),
+        _ => return None,
+    };
+    Some([v[0], v[1], v[2], v.get(3).copied().unwrap_or(1.0)])
 }

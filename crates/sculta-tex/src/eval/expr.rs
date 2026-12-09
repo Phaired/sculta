@@ -113,7 +113,8 @@ impl Cx {
                         let &(_, off, w) = MESH.iter().find(|m| m.0 == n).unwrap();
                         if self.tile {
                             return self.e(format!(
-                                "'{n}' is a mesh input: a `tile` texture cannot read it (remove `tile`)"
+                                "'{n}' is a mesh input: a `tile` texture cannot read it (remove `tile`){}",
+                                if n == "n" { "; to tell tops from sides and keep the repeat, give each its own tiling mat with mat(..., faces=\"top\")" } else { "" }
                             ));
                         }
                         if !self.blurs.is_empty() {
