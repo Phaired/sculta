@@ -8,8 +8,8 @@ fn spec_fits_its_token_budget() {
         "SPEC.md: {} bytes, {n} o200k tokens",
         sculta_tex::SPEC.len()
     );
-    // 1750: natural materials (creases, depth) belong on the page every author reads first
-    assert!(n <= 1750, "SPEC.md is {n} tokens (budget 1750)");
+    // 1800: natural materials (creases, pebble, depth) belong on the page every author reads first
+    assert!(n <= 1800, "SPEC.md is {n} tokens (budget 1800)");
     let more = bpe.encode_with_special_tokens(sculta_tex::SPEC_MORE).len();
     eprintln!("SPEC_MORE.md: {more} o200k tokens");
     assert!(more <= 1300, "SPEC_MORE.md is {more} tokens (budget 1300)");
