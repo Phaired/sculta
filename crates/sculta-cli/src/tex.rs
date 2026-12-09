@@ -104,6 +104,7 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
                      sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
+                     sculta tex dump <baked.glb> [--out DIR]   write every baked image as <material>_<slot>.<ext> (default out: ./dump)\n\
                      \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
                      \x20 --cam-gltf eye:target[:fov] in glTF coordinates (Y up, metres)\n\
                      \x20 --check   compile only (errors carry the line number), write nothing\n\
@@ -131,6 +132,9 @@ pub fn subcommand(args: &[String]) -> i32 {
 fn run(args: &[String]) -> Result<(), (i32, String)> {
     if args.first().map(String::as_str) == Some("preview") {
         return sculta_tex::preview::cli(&args[1..]).map_err(|e| (1, e));
+    }
+    if args.first().map(String::as_str) == Some("dump") {
+        return dump(&args[1..]).map_err(|e| (1, e));
     }
     let usage = |m: &str| (2, format!("{m}\n{USAGE}"));
     let (mut file, mut sd, mut out, mut size, mut check) = (None, vec![1u32], PathBuf::from("out"), 0u32, false);
@@ -179,6 +183,78 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
     }
     for l in sculta_tex::write_textures(&src, &sd, &set, size, &out).map_err(|e| (1, format!("{file}: {e}")))? {
         println!("{l}");
+    }
+    Ok(())
+}
+
+/// `sculta tex dump <baked.glb> [--out DIR]`: every image the GLB embeds, named after the
+/// material and slot that use it (an image used twice is written once, under its first use).
+fn dump(args: &[String]) -> Result<(), String> {
+    let (mut glb, mut out) = (None, PathBuf::from("dump"));
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                out = PathBuf::from(args.get(i).ok_or("--out requires a value")?);
+            }
+            a if glb.is_none() && !a.starts_with("--") => glb = Some(PathBuf::from(a)),
+            a => return Err(format!("dump: unexpected argument {a}\n{USAGE}")),
+        }
+        i += 1;
+    }
+    let glb = glb.ok_or_else(|| format!("dump: missing <baked.glb>\n{USAGE}"))?;
+    let g = sculta_tex::glb::Glb::load(&glb)?;
+    let j = &g.json;
+    let texture_image = |t: &serde_json::Value| -> Option<usize> {
+        let ti = t.get("index")?.as_u64()? as usize;
+        j["textures"].get(ti)?.get("source")?.as_u64().map(|x| x as usize)
+    };
+    let clean = |s: &str| -> String {
+        s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
+    };
+    // image -> name, from the first material slot that uses it
+    let mut names: Vec<Option<String>> = vec![None; j["images"].as_array().map_or(0, Vec::len)];
+    let mut name_slot = |img: Option<usize>, name: String| {
+        if let Some(n) = img.and_then(|k| names.get_mut(k)) {
+            n.get_or_insert(name);
+        }
+    };
+    for (mi, m) in j["materials"].as_array().into_iter().flatten().enumerate() {
+        let mat = clean(m["name"].as_str().unwrap_or(&format!("mat{mi}")));
+        let pbr = &m["pbrMetallicRoughness"];
+        for (slot, t) in [
+            ("base", &pbr["baseColorTexture"]),
+            ("orm", &pbr["metallicRoughnessTexture"]),
+            ("normal", &m["normalTexture"]),
+            ("occlusion", &m["occlusionTexture"]),
+            ("emissive", &m["emissiveTexture"]),
+        ] {
+            name_slot(texture_image(t), format!("{mat}_{slot}"));
+        }
+        for (ext, e) in m["extensions"].as_object().into_iter().flatten() {
+            for (k, t) in e.as_object().into_iter().flatten() {
+                if k.ends_with("Texture") {
+                    let short = ext.trim_start_matches("KHR_materials_");
+                    name_slot(texture_image(t), format!("{mat}_{short}_{}", k.trim_end_matches("Texture")));
+                }
+            }
+        }
+    }
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut n = 0;
+    for (k, im) in j["images"].as_array().into_iter().flatten().enumerate() {
+        let Some(view) = im["bufferView"].as_u64() else { continue };
+        let Some(bytes) = g.blob(view as usize) else { continue };
+        let ext = if im["mimeType"].as_str() == Some("image/jpeg") { "jpg" } else { "png" };
+        let name = names[k].clone().unwrap_or_else(|| format!("image{k}"));
+        let path = out.join(format!("{name}.{ext}"));
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("{} ({} KB)", path.display(), bytes.len() / 1024);
+        n += 1;
+    }
+    if n == 0 {
+        return Err(format!("{}: no embedded image", glb.display()));
     }
     Ok(())
 }

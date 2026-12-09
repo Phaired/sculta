@@ -51,9 +51,11 @@ impl Cx {
         }
         let (p, t, l) = self.expr(&pos[0])?;
         // rosettes of a vec3 (mesh position): drawn on the surface, no tile
-        if t == Ty::V3 && b.name == "rosettes" {
+        if t == Ty::V3 && (b.name == "rosettes" || b.name == "voronoi") {
             if self.tile {
-                return self.e("rosettes(vec3) draws on the mesh surface: remove `tile`");
+                return self.e(format!(
+                    "{name}(vec3) draws on the mesh surface: remove `tile`"
+                ));
             }
             self.mesh = true;
             let s = self.next_seed(*pr.last().unwrap() as u32);

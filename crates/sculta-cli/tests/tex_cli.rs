@@ -308,3 +308,21 @@ a = box(1, 1, 0.1) | mat("big", tex=T)
     assert!(ok, "{err}");
     assert!(!err.contains("draft") && err.contains("atlas 2048x2048"), "{err}");
 }
+
+/// `tex dump` writes the baked images under the material and slot that use them.
+#[cfg(feature = "tex")]
+#[test]
+fn tex_dump_names_images_after_material_and_slot() {
+    let dir = tmp("dump");
+    std::fs::write(dir.join("plank.sculta"), SCRIPT).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "plank.glb", "plank.sculta"]);
+    assert!(ok, "{err}");
+    let (ok, out, err) = sculta(&dir, &["tex", "dump", "plank.glb", "--out", "imgs"]);
+    assert!(ok, "{err}");
+    assert!(out.contains("wood_base."), "{out}");
+    let files: Vec<_> = std::fs::read_dir(dir.join("imgs")).expect("dump dir").collect();
+    assert_eq!(files.len(), 1, "{out}");
+    let (ok, _, err) = sculta(&dir, &["tex", "dump", "nothing.glb"]);
+    assert!(!ok && err.contains("nothing.glb"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

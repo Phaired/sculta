@@ -1812,6 +1812,19 @@ fn rosettes_on_the_surface() {
     );
 }
 
+/// `voronoi(vec3)`: 3D cells on the surface (wpos), mesh mode, never with `tile`.
+#[test]
+fn voronoi_of_a_vec3_is_3d_cells() {
+    let c = build(
+        "v = voronoi(wpos*8)\nbase = rgb(v.id*smoothstep(0, 0.05, v.edge))",
+        1,
+    )
+    .unwrap();
+    assert!(c.uses_mesh);
+    assert!(fails("size 64 tile\nbase = rgb(voronoi(wpos*4).f1)").contains("remove `tile`"));
+    assert!(!build("base = rgb(voronoi(pos*5).f1)", 1).unwrap().uses_mesh);
+}
+
 #[test]
 fn strands_panels_and_dense_scatter_cover() {
     // mean of a field over a 64 px tile

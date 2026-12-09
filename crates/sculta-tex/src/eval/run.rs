@@ -384,6 +384,11 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
             let p = ev(&c.p, x);
             let nm = ev(&N::Mesh(3, 3), x);
             let mut o = Z;
+            if BRICKS[*b as usize].name == "voronoi" {
+                let v = noise::voronoi3([p[0], p[1], p[2]], *s, k[0]);
+                o[..7].copy_from_slice(&[v.f1, v.f2, v.edge, v.id, v.cx, v.cy, v.vtx]);
+                return o;
+            }
             crate::brick::rosettes3(
                 &BRICKS[*b as usize],
                 [p[0], p[1], p[2]],
