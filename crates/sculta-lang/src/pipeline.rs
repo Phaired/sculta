@@ -792,7 +792,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 /// `| displace(...)`, kept out of `apply_pipe_op_inner` so its locals do not grow that frame.
 #[inline(never)]
-fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
+fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<(PolyMesh, Vec<String>), String> {
     let ctx = ctx.to_string();
     let amount = kw.get("amount").or_else(|| kw.get("amt")).or_else(|| pos.first())
         .ok_or(format!("{ctx}: missing amount (largest offset along the normal)"))?.as_num(&ctx)?;
@@ -803,7 +803,7 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
     let jitter = kw.get("jitter").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
     let dir = kw.get("dir").map(|v| v.as_vec3(&ctx)).transpose()?;
     let o = sculta_core::displace::DisplaceOpts { amount, size, seed: seed as u32, oct: oct.max(1.0) as u32, jitter, dir };
-    sculta_core::displace::displace_mesh(mesh, o, op_id).map_err(|e| format!("{ctx}: {e}"))
+    sculta_core::displace::displace_mesh_report(mesh, o, op_id).map_err(|e| format!("{ctx}: {e}"))
 }
 
 const CALL_NAMES: &[&str] = &[
@@ -4001,7 +4001,13 @@ impl<'a> Parser<'a> {
                 mesh.weighted_normals = false;
                 Ok(mesh)
             }
-            "displace" => displace_op(&mesh, &pos, &kw, &ctx, op_id),
+            "displace" => {
+                let (m, notes) = displace_op(&mesh, &pos, &kw, &ctx, op_id)?;
+                for n in notes {
+                    self.scene.push_warning(format!("line {line}: {n}"));
+                }
+                Ok(m)
+            }
             "allow" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: name what is intended: allow(\"intersect\", \"shells\", \"thin\", \"floating\", \"gap\")"));

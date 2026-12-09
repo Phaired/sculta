@@ -114,6 +114,17 @@ fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
 /// Displace `mesh` (see the module doc). Errors when the parameters are not usable or the
 /// relief folds the surface through itself (amount too large for the feature size).
 pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<PolyMesh, String> {
+    displace_mesh_report(mesh, o, op_id).map(|r| r.0)
+}
+
+/// [`displace_mesh`], and where the relief had to be lowered: where it folds the surface
+/// through itself (a thin rim, a lip, a narrow gap), the amplitude is lowered locally around
+/// the fold, round after round, before giving up. Returns a warning naming those places.
+pub fn displace_mesh_report(
+    mesh: &PolyMesh,
+    o: DisplaceOpts,
+    op_id: u32,
+) -> Result<(PolyMesh, Vec<String>), String> {
     if !o.amount.is_finite() || o.amount <= 0.0 {
         return Err(format!("amount must be > 0 (got {})", o.amount));
     }
@@ -133,14 +144,17 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
         Some(_) => return Err("dir must not be zero".into()),
         None => vertex_normals(&out),
     };
-    for (i, v) in out.verts.iter_mut().enumerate() {
+    let base = out.verts.clone();
+    let mut offset = vec![Vec3::ZERO; base.len()];
+    for (i, v) in base.iter().enumerate() {
         let n = normals[i];
         if n.len_sq() < 0.5 {
             continue;
         }
+        let v = *v;
         let k = if o.jitter {
             // one value per vertex position (not index), so coincident copies agree
-            let q = *v * (1.0 / o.size.max(1e-9)) * 997.0;
+            let q = v * (1.0 / o.size.max(1e-9)) * 997.0;
             let h = hash3(
                 q.x.round() as i64,
                 q.y.round() as i64,
@@ -149,9 +163,12 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
             );
             (h as f64 / u32::MAX as f64) * 2.0 - 1.0
         } else {
-            fbm3(*v * (1.0 / o.size), o.oct, o.seed)
+            fbm3(v * (1.0 / o.size), o.oct, o.seed)
         };
-        *v += n * (o.amount * k);
+        offset[i] = n * (o.amount * k);
+    }
+    for (i, v) in out.verts.iter_mut().enumerate() {
+        *v = base[i] + offset[i];
     }
     // the exact surfaces no longer describe the faces
     for f in &mut out.faces {
@@ -159,13 +176,51 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
     }
     out.surfaces.clear();
     out.lint_allow = mesh.lint_allow;
+    // a fold: lower the relief around it (half at the fold, nothing beyond `size`/2 or a few
+    // amounts, whichever is wider) and look again
+    let radius = (o.size * 0.5).max(o.amount * 4.0);
+    let mut lowered: Vec<Vec3> = vec![];
+    for _ in 0..24 {
+        let (check, at) = crate::boolean::check_self_intersections_with_witness(
+            &out,
+            crate::boolean::SELF_INTERSECTION_BUDGET,
+        );
+        let Some(w) = at.filter(|_| check == crate::boolean::OverlapCheck::Overlap) else {
+            break;
+        };
+        for (i, v) in out.verts.iter_mut().enumerate() {
+            let d = (base[i] - w).len() / radius;
+            if d < 1.0 {
+                let s = d * d * (3.0 - 2.0 * d);
+                offset[i] = offset[i] * (0.5 + 0.5 * s);
+                *v = base[i] + offset[i];
+            }
+        }
+        if !lowered.iter().any(|p| (*p - w).len() < radius) {
+            lowered.push(w);
+        }
+    }
+    let notes = match lowered.as_slice() {
+        [] => vec![],
+        [p, rest @ ..] => {
+            let more = if rest.is_empty() {
+                String::new()
+            } else {
+                format!(" and {} other place(s)", rest.len())
+            };
+            vec![format!(
+                "displace: relief lowered near ({:.3}, {:.3}, {:.3}){more}: amount {} folded the surface there (thin wall or narrow gap)",
+                p.x, p.y, p.z, o.amount
+            )]
+        }
+    };
     if crate::boolean::has_self_intersections(&out) {
         return Err(format!(
             "the relief folds the surface through itself (amount {} is too large for size {} here; lower amount or raise size)",
             o.amount, o.size
         ));
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 #[cfg(test)]
@@ -211,6 +266,28 @@ mod tests {
         )
         .unwrap();
         assert_ne!(d.verts, other.verts);
+    }
+
+    #[test]
+    fn relief_on_a_thin_wall_is_lowered_where_it_folds() {
+        // a 6 mm plate under 10 mm of relief: both faces would cross
+        let b = crate::primitives::make_box(0.3, 0.3, 0.006, 1);
+        let o = DisplaceOpts {
+            amount: 0.01,
+            size: 0.3,
+            seed: 1,
+            oct: 2,
+            jitter: false,
+            dir: None,
+        };
+        let (d, notes) = displace_mesh_report(&b, o, 2).unwrap();
+        assert!(MeshInvariants::compute(&d).is_valid_solid());
+        assert!(!crate::boolean::has_self_intersections(&d));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("relief lowered near"), "{notes:?}");
+        // a thick part keeps its full relief and says nothing
+        let s = crate::primitives::make_sphere(1.0, 32, 16, 1);
+        assert!(displace_mesh_report(&s, opts(false), 2).unwrap().1.is_empty());
     }
 
     #[test]
