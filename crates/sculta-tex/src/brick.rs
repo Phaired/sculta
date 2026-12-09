@@ -1097,8 +1097,11 @@ fn stitches(a: &At, k: &[f32], o: &mut [f32]) {
             let d = dc_ - 0.5 * w;
             if d < best_d {
                 best_d = d;
-                best_h = (1.0 - (dc_ / (0.5 * w)).powi(2)).max(0.0).sqrt();
+                let round = (1.0 - (dc_ / (0.5 * w)).powi(2)).max(0.0).sqrt();
                 best_t = (0.5 + u2 / (2.0 * half.max(1e-9))).clamp(0.0, 1.0);
+                // the ends dive into their holes
+                let end = (0.5 - (best_t - 0.5).abs()) * 2.0 * half / w.max(1e-9);
+                best_h = round * smooth(0.0, 1.2, end);
                 best_id = noise::u01(noise::h2(c as i32, 0x1D, a.seed));
             }
             for e in [-half, half] {
@@ -1119,7 +1122,8 @@ fn stitches(a: &At, k: &[f32], o: &mut [f32]) {
         0.0
     };
     let hole = if hr > 0.0 {
-        1.0 - smooth(0.6 * hr, hr, hole_d)
+        // the pit, and the leather pulled down around it by the thread
+        (1.0 - smooth(0.6 * hr, hr, hole_d)).max(0.35 * (1.0 - smooth(hr, 3.0 * hr, hole_d)))
     } else {
         0.0
     };
