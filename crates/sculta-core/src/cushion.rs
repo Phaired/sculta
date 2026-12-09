@@ -57,26 +57,6 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
     }
     // folds need a dense top: a larger triangle budget than the default 40k
     let (passes, budget) = if pleated { (8, 160_000) } else { (6, 40_000) };
-    let mut m =
-        crate::deform::subdivide_to_length_capped(&base, step.max(1e-4), passes, budget, op_id);
-    if rr > 0.0 {
-        // rounded box: each point moves onto the sphere of radius rr about its nearest
-        // point of the inner box
-        let inner = [hw - rr, hd - rr, hh - rr];
-        for v in &mut m.verts {
-            let p = [v.x, v.y, v.z];
-            let c = [0, 1, 2].map(|k| p[k].clamp(-inner[k], inner[k]));
-            let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            if l > 1e-12 {
-                *v = Vec3::new(
-                    c[0] + d[0] / l * rr,
-                    c[1] + d[1] / l * rr,
-                    c[2] + d[2] / l * rr,
-                );
-            }
-        }
-    }
     // button (x, y) of column i (half-integer steps in odd rows when pleated), row j
     let at = |i: f64, j: usize| {
         (
@@ -108,6 +88,33 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
             }
         }
     }
+    let mut m =
+        crate::deform::subdivide_to_length_capped(&base, step.max(1e-4), passes, budget, op_id);
+    if pleated {
+        // the folds become edge chains on the flat top and bottom, so they bend into sharp
+        // creases instead of a sawtooth across the grid
+        for z in [hh, -hh] {
+            crate::crease::insert_segments_xy(&mut m, &folds, z, 0.25 * step);
+        }
+    }
+    if rr > 0.0 {
+        // rounded box: each point moves onto the sphere of radius rr about its nearest
+        // point of the inner box
+        let inner = [hw - rr, hd - rr, hh - rr];
+        for v in &mut m.verts {
+            let p = [v.x, v.y, v.z];
+            let c = [0, 1, 2].map(|k| p[k].clamp(-inner[k], inner[k]));
+            let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if l > 1e-12 {
+                *v = Vec3::new(
+                    c[0] + d[0] / l * rr,
+                    c[1] + d[1] / l * rr,
+                    c[2] + d[2] / l * rr,
+                );
+            }
+        }
+    }
     let spacing = (o.w / nx.max(1) as f64).min(o.d / ny.max(1) as f64);
     let r = (o.tuft_r.clamp(0.05, 1.0) * spacing).max(1e-9);
     // half width of a fold
@@ -131,7 +138,14 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
             let d2 = ((v.x - ax - t * dx).powi(2) + (v.y - ay - t * dy).powi(2)) / (fw * fw);
             let along = 0.55 + 0.45 * (2.0 * t - 1.0).powi(2);
             // soft union: no slope break where a fold meets a dimple or another fold
-            dent = 1.0 - (1.0 - dent) * (1.0 - along * (-d2).exp());
+            // a crease, not a trough: the profile falls off linearly from the fold line, which
+            // is an edge chain of the mesh, so it bends there into a sharp edge
+            let k = if pleated {
+                (-1.6 * d2.sqrt()).exp()
+            } else {
+                (-d2).exp()
+            };
+            dent = 1.0 - (1.0 - dent) * (1.0 - along * k);
         }
         if dent > 0.0 {
             // the dimple pulls the face in toward the middle; the rim (zf ~ 0) barely moves
