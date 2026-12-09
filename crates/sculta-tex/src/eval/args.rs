@@ -316,7 +316,18 @@ impl Cx {
                             Err(_) => false,
                         })
                     };
-                    let to = if ok(k[0]) { k[0] } else { tile_angle(k[0], ok) };
+                    // at a low frequency (rot(pos, a) before a stretch) few angles keep it:
+                    // then any angle that repeats, the later scaling snaps the frequency
+                    let repeats = |deg: f32| {
+                        let r = rows(deg);
+                        (0..2).all(|i| super::tile_fit([r[0][i], r[1][i]], 1).is_ok())
+                    };
+                    let to = if ok(k[0]) {
+                        k[0]
+                    } else {
+                        let near = tile_angle(k[0], ok);
+                        if (near - k[0]).abs() <= 10.0 { near } else { tile_angle(k[0], repeats) }
+                    };
                     if (to - k[0]).abs() > 1e-3 {
                         let msg = format!(
                             "line {}: rot: with `tile`, {}° turns to {to:.1}° (repeats seamlessly)",
