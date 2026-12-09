@@ -261,8 +261,20 @@ pub fn displace_mesh_report(
     // a fold: lower the relief around it (half at the fold, nothing beyond `size`/2 or a few
     // amounts, whichever is wider) and look again
     let radius = (o.size * 0.5).max(o.amount * 4.0);
+    // each fold is lowered up to 24 times; a few creases each take their turn (a union of
+    // spheres folds at every seam), so the whole pass allows several folds' worth
     let mut lowered: Vec<Vec3> = vec![];
-    for _ in 0..24 {
+    let mut times: Vec<u32> = vec![];
+    // lowered over much of the surface: the relief is likely deeper than a wall is thick
+    let area: f64 = out
+        .faces
+        .iter()
+        .map(|f| {
+            let p: Vec<Vec3> = f.verts.iter().map(|&i| out.verts[i]).collect();
+            (1..p.len().saturating_sub(1)).map(|k| (p[k] - p[0]).cross(p[k + 1] - p[0]).len() * 0.5).sum::<f64>()
+        })
+        .sum();
+    for _ in 0..96 {
         let (check, at) = crate::boolean::check_self_intersections_with_witness(
             &out,
             crate::boolean::SELF_INTERSECTION_BUDGET,
@@ -278,10 +290,20 @@ pub fn displace_mesh_report(
                 *v = base[i] + offset[i];
             }
         }
-        if !lowered.iter().any(|p| (*p - w).len() < radius) {
-            lowered.push(w);
+        match lowered.iter().position(|p| (*p - w).len() < radius) {
+            Some(k) => {
+                times[k] += 1;
+                if times[k] >= 24 {
+                    break;
+                }
+            }
+            None => {
+                lowered.push(w);
+                times.push(1);
+            }
         }
     }
+    let most = lowered.len() as f64 * std::f64::consts::PI * radius * radius > 0.5 * area;
     notes.extend(match lowered.as_slice() {
         [] => vec![],
         [p, rest @ ..] => {
@@ -290,8 +312,13 @@ pub fn displace_mesh_report(
             } else {
                 format!(" and {} other place(s)", rest.len())
             };
+            let hint = if most {
+                ": over much of the part; on a sheet or thin wall displace along one direction, e.g. dir=(0,0,1)"
+            } else {
+                ""
+            };
             vec![format!(
-                "displace: relief lowered near ({:.3}, {:.3}, {:.3}){more}: amount {} folded the surface there (thin wall or narrow gap)",
+                "displace: relief lowered near ({:.3}, {:.3}, {:.3}){more}: amount {} folded the surface there (thin wall or narrow gap){hint}",
                 p.x, p.y, p.z, o.amount
             )]
         }
@@ -305,7 +332,7 @@ pub fn displace_mesh_report(
             format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)
         });
         return Err(format!(
-            "the relief still folds the surface through itself{at} after lowering it there 24 times (two faces closer than the relief, or already touching): restrict it with faces=, or raise size"
+            "the relief still folds the surface through itself{at} after lowering it there (two faces closer than the relief, or already touching): restrict it with faces=, or raise size"
         ));
     }
     Ok((out, notes))
@@ -704,7 +731,11 @@ mod tests {
             oct: 2,
             ..opts(false)
         };
-        assert!(displace_mesh(&sheet, o, 2).is_err());
+        // lowered nearly everywhere, the note says to displace along one direction
+        match displace_mesh_report(&sheet, o, None, 2) {
+            Err(_) => {}
+            Ok((_, notes)) => assert!(notes.iter().any(|n| n.contains("dir=(0,0,1)")), "{notes:?}"),
+        }
         let w = displace_mesh(
             &sheet,
             DisplaceOpts {

@@ -85,3 +85,12 @@ fn two_brackets_added_at_once_to_a_rod_with_finials_join_cleanly() {
         .expect("rod builds");
     assert!(obs.ok, "{}", obs.text);
 }
+
+#[test]
+fn a_bush_of_low_poly_spheres_takes_its_relief() {
+    // four coarse spheres joined, then a strong relief: it folds at each seam in turn; every
+    // fold is lowered where it is, instead of giving up after 24 lowerings in all
+    let obs = eval("r = union([sphere(0.8, segs=14, rings=8), sphere(0.6, segs=12, rings=7) | move(0.6, 0.2, -0.1), sphere(0.55, segs=12, rings=7) | move(-0.5, 0.35, -0.05), sphere(0.5, segs=12, rings=7) | move(0.1, -0.5, 0.3)]) | displace(0.12, size=0.7, seed=20, oct=3)")
+        .expect("bush builds");
+    assert!(obs.ok, "{}", obs.text);
+}
