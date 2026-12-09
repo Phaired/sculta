@@ -1,0 +1,5 @@
+size 256 tile
+g = 0.5+0.5*sin(pos.x*6.2832*2)
+base = rgb(0.95,0.72,0.25)*(0.85+0.15*smoothstep(0,1,g))
+rough = 0.35
+metal = 0.8

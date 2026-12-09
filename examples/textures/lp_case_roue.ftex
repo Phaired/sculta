@@ -1,0 +1,10 @@
+size 256
+param n = 0
+param rouge = 0
+c = mix(rgb(0.04,0.04,0.05), rgb(0.85,0.05,0.07), rouge)
+c = mix(c, rgb(0.0,0.5,0.2), 1-step(0.5,n))
+q = uv*vec(aspect,1)
+t = text(n, at=vec(aspect*0.5,0.5), fit=vec(aspect*0.8,0.6), fit_ref="00", weight=0.17, p=q)
+top = step(0.5,face)*step(face,1.5)
+base = mix(c, rgb(1,1,1), t*top)
+rough = 0.45

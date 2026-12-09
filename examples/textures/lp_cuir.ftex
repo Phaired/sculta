@@ -1,0 +1,9 @@
+size 512 tile
+c = rgb(0.52,0.12,0.10)
+p = pos*4
+d = abs(fract(p.x+p.y)-0.5)*2
+e = abs(fract(p.x-p.y)-0.5)*2
+seam = 1-smoothstep(0.0,0.08,min(d,e))
+base = mix(c*(0.95+0.1*fract(p.y*0.5)), c*0.55, seam)
+rough = 0.6
+height = 0.6-0.3*seam

@@ -366,6 +366,15 @@ const MAX_COMP_CLAUSES: usize = 16;
 const MAX_MACRO_DEPTH: usize = 16;
 const MAX_MACRO_CALLS: usize = 16384;
 
+/// Numbers the meshes of an added list as one copy set, like `at=[...]` copies: item k gets
+/// `tag_copy(k, stride)` with `stride = max(max_inst over items, 1)`. Ids are passive (no geometry change).
+fn tag_list_copies(meshes: &mut [PolyMesh]) {
+    let stride = meshes.iter().map(PolyMesh::max_inst).max().unwrap_or(0).max(1);
+    for (k, m) in meshes.iter_mut().enumerate() {
+        m.tag_copy(k as u32, stride);
+    }
+}
+
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
     if v.is_finite() && v >= 0.0 && v.fract() == 0.0 && v <= 1.0e9 {
@@ -3762,6 +3771,10 @@ impl<'a> Parser<'a> {
         match v {
             Val::List(items) => {
                 let mut meshes = mesh_list(items, ctx)?;
+                // The items are a copy set like at=[...]: item k gets id k+1 (row-major when nested).
+                if meshes.len() > 1 {
+                    tag_list_copies(&mut meshes);
+                }
                 let first = meshes.remove(0);
                 if meshes.is_empty() {
                     return Ok(first);
@@ -3844,6 +3857,12 @@ impl<'a> Parser<'a> {
                 // Added copies keep an instance id (order of at=[...], row-major when nested) for
                 // per-instance texture params; cut/intersect tools must not leak theirs onto the result.
                 let tag = matches!(kind, BoolOp::Union);
+                // `m | add([a, b, ...])`: list items are a copy set, item k numbered after item k-1.
+                if tag && others.len() > 1 && matches!(operand, Val::List(_)) {
+                    for o in &mut others {
+                        o.faces.iter_mut().for_each(|f| f.inst = f.inst.max(1));
+                    }
+                }
                 if !tag {
                     for o in &mut others {
                         o.faces.iter_mut().for_each(|f| f.inst = 0);

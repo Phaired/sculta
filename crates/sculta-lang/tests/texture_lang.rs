@@ -537,3 +537,36 @@ fn axis_x_y_round_faces_are_the_rotated_upright_frame() {
         }
     }
 }
+
+#[test]
+fn mesh_lists_are_copy_sets() {
+    // add([...]) / union([...]) / m | add([...]): item k -> id k+1, no anchor base needed.
+    for src in [
+        "p = add([box(0.2, 0.2, 0.2) | move(2 * i, 0, 0) for i in range(4)])",
+        "p = union([box(0.2, 0.2, 0.2, at=(2 * i, 0, 0)) for i in range(4)])",
+        "p = group([box(0.2, 0.2, 0.2) | move(2 * i, 0, 0) for i in range(4)])",
+    ] {
+        let seen = check_inst(eval(src).get_part("p").unwrap(), |c| (c.x / 2.0).round() as u32 + 1);
+        assert_eq!(seen, (1..=4).collect::<BTreeSet<u32>>(), "{src}");
+    }
+    // Piped: the base keeps its ids (0 here), list items number 1..n.
+    let s = eval("p = box(1, 1, 1) | add([box(0.2, 0.2, 0.2) | move(2 * i, 0, 0) for i in range(1, 4)])");
+    let seen = check_inst(s.get_part("p").unwrap(), |c| if c.x < 1.0 { 0 } else { (c.x / 2.0).round() as u32 });
+    assert_eq!(seen, BTreeSet::from([0, 1, 2, 3]));
+    // Nested copy sets number row-major: stride = max id over the items.
+    let s = eval("p = union([box(0.2, 0.2, 0.2, at=[(0, 2 * j, 0) for j in range(3)]) | move(2 * i, 0, 0) for i in range(2)])");
+    let seen = check_inst(s.get_part("p").unwrap(), |c| (c.x / 2.0).round() as u32 * 3 + (c.y / 2.0).round() as u32 + 1);
+    assert_eq!(seen, (1..=6).collect::<BTreeSet<u32>>());
+    // A single item is not a copy set; ids are passive (geometry identical to the untagged union).
+    assert_eq!(eval("p = union([box(1, 1, 1)])").get_part("p").unwrap().max_inst(), 0);
+    let a = eval("p = union([box(1, 1, 1) | move(3 * i, 0, 0) for i in range(3)])");
+    let b = eval("p = box(1, 1, 1) | add(box(1, 1, 1) | move(3, 0, 0)) | add(box(1, 1, 1) | move(6, 0, 0))");
+    let (a, b) = (a.get_part("p").unwrap(), b.get_part("p").unwrap());
+    assert_eq!((a.verts.len(), a.faces.len()), (b.verts.len(), b.faces.len()));
+    // Stacked (touching, coplanar) items: same solid as the chained adds.
+    let a = eval("p = union([cyl(3, 1, segs=8, z0=i) for i in range(4)])");
+    let b = eval("p = cyl(3, 1, segs=8, z0=0) | add(cyl(3, 1, segs=8, z0=1)) | add(cyl(3, 1, segs=8, z0=2)) | add(cyl(3, 1, segs=8, z0=3))");
+    let (a, b) = (a.get_part("p").unwrap(), b.get_part("p").unwrap());
+    assert!((a.signed_volume() - b.signed_volume()).abs() < 1e-6, "{} vs {}", a.signed_volume(), b.signed_volume());
+    assert_eq!(a.max_inst(), 4);
+}

@@ -251,11 +251,11 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "tex" | "texture" | "textures" => Ok(
             "Sculta-Pipe // Procedural textures (.ftex, baked into GLB by `tex` builds, auto UVs):\n\
-             - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path (from the script's dir) or inline source if it has `=` (lines split by `;`/`\\n`). tile: one tile's length in script units. along=\"long\"|x|y|z: image x along that axis. detail=\"d.ftex\": relief tile every detail_tile=0.1. origin=(x,y,z): tile start.\n\
+             - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path (from the script's dir) or inline source (has `=`) (lines split by `;`/`\\n`). tile: one tile's length in script units. along=\"long\"|x|y|z: image x along that axis. detail=\"d.ftex\": relief tile every detail_tile=0.1. origin=(x,y,z): tile start.\n\
              - `mat(\"name\")` alone reuses the last mat of that name (tex=, params...), warns if undefined/redefined; `mat(name, ...)` without a part declares it.\n\
              - No `tile` header: image on each instance's main face and faces shaped like it, other faces plain `edge=\"#hex\"`; `layout=\"all\"|\"top,sides\"`; .ftex reading `face` = all faces.\n\
              - Other kwargs set .ftex params: number/string (\"#rrggbb\", text)/literal (r,g,b) = constant; [list] = per instance ((r,g,b) items = colors): `tint=[\"#111\",\"#b00\"], label=[0,32,15]`. `color=(r,g,b)|[...]` = .ftex input `color`. Reserved: r m a faces tag.\n\
-             - Instance k (id k+1) takes list[k % len]; ids = order of at=[...] points and array()/radial() copies (row-major). No ids: connected components sorted by order= (\"angle\"|\"x\"|\"-y\"|\"xz\"…).\n\
+             - Instance k (id k+1) takes list[k % len]; ids = order of at=[...] points, array()/radial() copies, `add/union([...])` items (row-major). Else: connected parts sorted by order= (\"angle\"|\"x\"|\"-y\"|\"xz\"…).\n\
              .ftex (full: `sculta tex --spec`): `size 1024 tile`; `param wear = 0.5 [0..1]`; `param tint = #c0392b`; `v = expr`; inputs uv pos face aspect color; outputs base rough metal height; fns rgb mix smoothstep noise fbm voronoi warp wood weave bricks stripes rand pick text sel grad; shapes circle rect ellipse poly star seg bez textd smin rot radial -> fill stroke bevel glow.\n\
              Ex: `mat(\"oak\", tex=\"size 512 tile; base = rgb(0.5,0.33,0.16)*(0.7+0.6*fbm(pos*vec(2,40)))\", tile=0.6)`"
         ),

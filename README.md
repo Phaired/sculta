@@ -491,7 +491,7 @@ The same model wrote four materials (leather, brick, oak and rust) twice each: o
 
 ## About this fork
 
-This branch (`showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
+This branch (`main` of the fork, kept identical to `showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
 
 ### Also on this fork
 

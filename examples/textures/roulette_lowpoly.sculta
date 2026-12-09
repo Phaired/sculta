@@ -1,0 +1,69 @@
+# Table de roulette low poly (Sculta + sculta-tex), d'après le test en conditions réelles roulette_lowpoly.
+# X = grand axe (-1500..1500), Y = largeur (+-650), Z haut, mm ; roue en -X.
+units("mm")
+def bois(p) = p | mat("bois", tex="lp_bois.ftex", tile=300)
+def cuir(p) = p | mat("cuir", tex="lp_cuir.ftex", tile=300)
+def laiton(p) = p | mat("laiton", tex="lp_laiton.ftex", tile=100)
+def chrome(p) = p | mat("chrome", tex="lp_chrome.ftex", tile=100)
+
+# ---------- Table ----------
+plinth = box(2960,1240,60) | move(0,0,30) | bevel("all",12) | bois()
+core   = box(2900,1180,660) | move(0,0,390) | cuir()
+topslab= box(3000,1300,40) | move(0,0,740) | bevel("outer_rim",14) | bois()
+_rim_l = box(3000,70,40) | move(0,0,780) | bevel("all",10) | bois()
+rail_a = inst(_rim_l, at=[(0,-615,0),(0,615,0)])
+_rim_e = box(70,1160,40) | move(0,0,780) | bevel("all",10) | bois()
+rail_e = inst(_rim_e, at=[(-1465,0,0),(1465,0,0)])
+felt   = box(2860,1160,20) | move(0,0,770) | mat("feutre",tex="lp_feutre.ftex",tile=300)
+# panneaux capitonnés à facettes
+_pl = box(330,50,520) | bevel("all",22) | cuir()
+pads_l = inst(_pl, at=[(-1260+360*i,y,390) for y in [-615,615] for i in range(8)])
+_pe = box(50,330,520) | bevel("all",22) | cuir()
+pads_e = inst(_pe, at=[(x,-380+380*i,390) for x in [-1475,1475] for i in range(3)])
+
+# ---------- Tapis (tableau des mises) : 1800 x 900 x 20, le 0 côté -X ----------
+tapis = box(1800,900,20) | move(450,0,790) | mat("tapis",tex="lp_tapis.ftex")
+
+# ---------- Roue ----------
+WX = -950
+WZ = 780
+bowl = revolve([(0,0),(440,0),(440,60),(410,140),(380,145),(320,62),(0,62)],segs=16) | move(WX,0,WZ) | bevel("all",4) | bois()
+bowl_ring = pipe(458,425,30,segs=16) | move(WX,0,WZ+15) | laiton()
+disc = revolve([(0,62),(334,62),(334,72),(160,72),(110,100),(60,112),(0,112)],segs=16) | move(WX,0,WZ) | bois()
+turret = cone(36,18,80,segs=8) | move(WX,0,WZ+152) | laiton()
+cap = cyl(18,24,segs=8) | move(WX,0,WZ+204) | chrome()
+arms = cyl(7,170,segs=8,axis=x) | add(cyl(7,170,segs=8,axis=y)) | move(WX,0,WZ+176) | chrome()
+_fin = cyl(14,28,segs=8) | laiton()
+fins = inst(_fin, at=[(WX+dx,dy,WZ+176) for (dx,dy) in [(95,0),(-95,0),(0,95),(0,-95)]])
+
+# cases : la roue réelle tourne dans le sens horaire vu de dessus depuis 0 (REEL) ; les copies du
+# radial tournent dans le sens trigonométrique, d'où ORDRE = 0 puis REEL à l'envers (copie k = ORDRE[k]).
+# rouges calculés : impairs sur 1-10 et 19-28, pairs ailleurs
+REEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26]
+ORDRE = concat([0], rev(REEL[1:]))
+ROUGE = [n for n in range(1,37) if (n % 2 == 1) == (n <= 10 or 19 <= n <= 28)]
+def wedge(r0,r1,f,z0,z1) = extrude2d([(r*cos(s*pi*f/37), r*sin(s*pi*f/37)) for (r,s) in [(r0,-1),(r1,-1),(r1,1),(r0,1)]],z0,z1)
+def numeros(p, nom) = p | mat(nom, tex="lp_" + nom + ".ftex", n=ORDRE, rouge=[1 if n in ROUGE else 0 for n in ORDRE]) | radial(37, r=0) | move(WX,0,WZ)
+alveole = wedge(150,212,0.82,72,92) | numeros("alveole")
+case_roue = wedge(212,332,0.985,72,90) | numeros("case_roue")
+bille = sphere(14) | move(WX+205,0,WZ+96) | mat("bille",tex="lp_bille.ftex")
+
+# main courante laiton autour du bout roue + poteaux
+rail = tube([(-560,-612,838),(-1400,-612,838),(-1462,-550,838),(-1462,550,838),(-1400,612,838),(-560,612,838)],r=16) | laiton()
+_post = cyl(10,40,segs=8) | laiton()
+posts = inst(_post, at=concat([(x,y,820) for x in [-600,-1200] for y in [-612,612]], [(-1462,y,820) for y in [-300,300,0]]))
+
+# ---------- Jetons : 7 piles de 6 (une couleur par pile, copie k = pile floor(k/6)) ----------
+_chip = cyl(30,10,segs=8) | mat("jeton",tex="lp_jeton.ftex",pile=[p for p in range(7) for k in range(6)])
+jeton = union([_chip | move(-200+220*p+4*sin(k*2.7), 280*sin(p*2.3)+4*cos(k*2.7), 805+10*k) for p in range(7) for k in range(6)])
+
+# ---------- Tabourets ----------
+def tab(z) = [(-100+600*i,-1050,z) for i in range(3)]
+_seat = cyl(190,60,segs=8) | bevel("top_rim",14) | cuir()
+seats = inst(_seat, at=tab(680))
+_post2 = cyl(24,630,segs=8) | chrome()
+spost = inst(_post2, at=tab(335))
+_base = cyl(160,20,segs=8) | chrome()
+sbase = inst(_base, at=tab(10))
+_ring = pipe(130,112,16,segs=8) | chrome()
+sring = inst(_ring, at=tab(230))
