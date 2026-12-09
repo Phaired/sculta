@@ -55,7 +55,7 @@ On a part, a texture is one more argument to `mat()`:
 top = box(1.2, 0.6, 0.03) | mat("oak", tex="oak.ftex", tile=0.6, along="long")
 ```
 
-The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and behaves exactly as upstream, and `mat(tex=…)` falls back to a flat colour.
+The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and behaves exactly as upstream, and `mat(tex=…)` falls back to a flat colour. It adds no external crate: the PNG, JPEG and deflate codecs and the thread pool live in `sculta-tex`, which depends on `sculta-core` and `serde_json` only, like the upstream crates.
 
 ## The palette
 
@@ -87,12 +87,12 @@ Sixteen materials, each with the code that makes it (below the grid) and what th
 <table>
 <tr>
 <td width="25%" align="center"><img src="docs/showcase/materials/leather_bag.jpg" alt="Leather tote, rendered with Jolteon" width="100%"><br><b>Leather tote</b><br><sub>612 tokens · Jolteon</sub></td>
-<td width="25%" align="center"><img src="docs/showcase/materials/chesterfield.jpg" alt="Chesterfield tufting, rendered with Jolteon" width="100%"><br><b>Chesterfield tufting</b><br><sub>98 tokens · Jolteon</sub></td>
+<td width="25%" align="center"><img src="docs/showcase/materials/chesterfield.jpg" alt="Chesterfield tufting, rendered with Jolteon" width="100%"><br><b>Chesterfield tufting</b><br><sub>75 tokens · Jolteon</sub></td>
 <td width="25%" align="center"><img src="docs/showcase/materials/leopard.jpg" alt="3D leopard, rendered with Jolteon" width="100%"><br><b>3D leopard</b><br><sub>120 tokens · Jolteon</sub></td>
 <td width="25%" align="center"><img src="docs/showcase/materials/fur_shells.jpg" alt="Shell fur, rendered with Cycles" width="100%"><br><b>Shell fur</b><br><sub>245 tokens · Cycles</sub></td>
 </tr>
 <tr>
-<td width="25%" align="center"><img src="docs/showcase/materials/glass.jpg" alt="Tinted glass, rendered with Cycles" width="100%"><br><b>Tinted glass</b><br><sub>122 tokens · Cycles</sub></td>
+<td width="25%" align="center"><img src="docs/showcase/materials/glass.jpg" alt="Tinted glass, rendered with Cycles" width="100%"><br><b>Tinted glass</b><br><sub>184 tokens · Cycles</sub></td>
 <td width="25%" align="center"><img src="docs/showcase/materials/oak.jpg" alt="Oak, rendered with Jolteon" width="100%"><br><b>Oak</b><br><sub>209 tokens · Jolteon</sub></td>
 <td width="25%" align="center"><img src="docs/showcase/materials/parquet.jpg" alt="Oak parquet, rendered with Jolteon" width="100%"><br><b>Oak parquet</b><br><sub>264 tokens · Jolteon</sub></td>
 <td width="25%" align="center"><img src="docs/showcase/materials/chrome.jpg" alt="Chrome, rendered with Jolteon" width="100%"><br><b>Chrome</b><br><sub>59 tokens · Jolteon</sub></td>
@@ -127,11 +127,10 @@ c = mix(c, c*0.5, 0.7*dirt)
 rough = 0.7 + 0.08*tone - 0.3*wear - 0.15*seat_w + 0.08*dirt
 ```
 
-**Chesterfield tufting** · 98 tokens · <a href="docs/showcase/materials/leather_dye.ftex">dye</a>, <a href="docs/showcase/materials/leather_grain.ftex">grain</a>. Shape, not texture: <code>cushion(tufts=, pleats=true)</code> folds the diamonds, <code>pinch()</code> pulls the leather in under each button. Simplified excerpt of the armchair scene.
+**Chesterfield tufting** · 75 tokens · <a href="docs/showcase/materials/leather_dye.ftex">dye</a>, <a href="docs/showcase/materials/leather_grain.ftex">grain</a>. Shape, not texture: <code>cushion(tufts=, pleats=true)</code> pulls the buttons in and folds the diamonds between them; the two leather layers dress it. Run it next to the two <code>.ftex</code> files.
 
 ```sculta
 back = cushion(0.56, 0.56, 0.1, seam=0.5, tufts=(5, 4), tuft_r=0.22, pleats=true)
-  | pinch(at=buttons, r=0.05, depth=0.009, folds=6)
   | mat("leather", tex="leather_dye.ftex", detail="leather_grain.ftex", detail_tile=0.06)
 ```
 
@@ -161,12 +160,13 @@ rough = 0.75
 sheen = #5a3a20
 ```
 
-**Tinted glass** · 122 tokens. No texture: <code>transmission</code>, <code>ior</code> and a coloured, partly opaque body.
+**Tinted glass** · 184 tokens. No texture: <code>transmission</code>, <code>ior</code> and a coloured, partly opaque body. The render is the wine-glass scene; below are its three glass materials and a bottle to try them on.
 
 ```sculta
 mat("glass", color=(1,1,1), roughness=0.0, transmission=1, ior=1.5, alpha=0.35)
 mat("green_glass", color=(0.36,0.66,0.28), roughness=0.02, transmission=1, ior=1.52, alpha=0.7)
 mat("wine", color=(0.60,0.03,0.07), roughness=0.0, transmission=1, ior=1.34, alpha=0.92)
+bottle = revolve([(0,0), (0.037,0), (0.037,0.2), (0.012,0.25), (0.012,0.3), (0,0.3)], segs=48) | mat("green_glass")
 ```
 
 **Oak** · 209 tokens · <a href="docs/showcase/palette/01_oak.ftex">source</a>. <code>wood()</code>: rings, pores, rays and knots of a flat-sawn board.
