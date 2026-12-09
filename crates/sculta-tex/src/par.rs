@@ -42,9 +42,10 @@ fn borrow(want: usize) -> usize {
     }
 }
 
-/// Runs `f` on a thread with a large stack: in place when already on one.
+/// Runs `f` on a thread with a large stack: in place when already on one, and on targets
+/// without threads (WebAssembly), where the caller's stack is all there is.
 pub(crate) fn on_large_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    if LARGE.with(Cell::get) {
+    if LARGE.with(Cell::get) || cfg!(target_family = "wasm") {
         return f();
     }
     std::thread::scope(|s| {
