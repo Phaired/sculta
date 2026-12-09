@@ -1603,7 +1603,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let clean = handle_tool_call(&mut scene, "inspect", &json!({ "lint": true }));
         assert!(!clean.is_error, "{}", clean.text);
         assert!(clean.text.contains("OK lint: 0 findings"), "{}", clean.text);
-        assert!(clean.text.contains("base<->top=CONTACT"), "{}", clean.text);
+        assert!(clean.text.contains("base <-> top: CONTACT"), "{}", clean.text);
 
         // Introduce interpenetration + grazing gap
         let r2 = handle_tool_call(

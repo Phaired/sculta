@@ -122,3 +122,21 @@ fn eval_renders_through_a_camera_frame() {
     assert!(err.contains("--render"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `lint --report-disjoint` prints one contact per line and names each part that touches
+/// nothing with its nearest part, instead of one line of every pair.
+#[test]
+fn report_disjoint_lists_isolated_parts_one_line_each() {
+    let src = "sol = box(2, 2, 0.02, z0=-0.02)\na = box(0.4, 0.4, 0.4, z0=0)\nb = box(0.4, 0.4, 0.4, z0=0) | move(0.4, 0, 0)\nc = box(0.2, 0.2, 0.2, z0=0.5) | move(-0.6, 0, 0)\n";
+    let mut o = Command::new(env!("CARGO_BIN_EXE_sculta"))
+        .args(["lint", "--report-disjoint", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    o.stdin.take().expect("stdin").write_all(src.as_bytes()).expect("write");
+    let out = String::from_utf8_lossy(&o.wait_with_output().expect("wait").stdout).to_string();
+    assert!(out.contains("contacts: 3 pair(s) + 3 DISJOINT"), "{out}");
+    assert!(out.contains("\n  a <-> b: CONTACT"), "{out}");
+    assert!(out.contains("isolated: 1 part(s) touch nothing: c (nearest a, 0.3162)"), "{out}");
+}

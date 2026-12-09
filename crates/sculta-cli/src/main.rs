@@ -66,7 +66,8 @@ fn print_help() {
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --contact-tolerance L Absolute NEAR_GAP window in model units (default: 5e-4 * scene diagonal)\n\
-           --report-disjoint     Also list DISJOINT pairs in the contact graph\n\
+           --report-disjoint     Check every pair (budget 4096): lists parts touching nothing with\n\
+                                 their nearest part; --json lists every DISJOINT pair\n\
            --allow-floating      Silence the WARN for parts touching neither the rest nor the ground\n\
                                  (checked on every --scene export/render; for exploded views)\n\
            --json                Emit machine-readable JSON observation to stdout\n\
