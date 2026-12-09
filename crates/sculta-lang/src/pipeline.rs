@@ -1084,7 +1084,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0", "round", "smooth"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
         "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0", "bend", "smooth"],
-        "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
+        "extrude2d" => &["points", "pts", "z0", "z1", "holes", "round", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "rot", "rotate", "at", "center", "z0"],
         "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
@@ -3692,15 +3692,35 @@ impl<'a> Parser<'a> {
                     .as_vec2_list(&ctx)?;
                 let z0 = get_num(1, "z0", Some(0.0))?;
                 let z1 = get_num(2, "z1", Some(1.0))?;
-                if let Some(holes_v) = kw.get("holes") {
-                    let mut holes: Vec<Vec<(f64, f64)>> = Vec::new();
-                    if let Val::List(items) = holes_v {
-                        for h in items {
-                            holes.push(h.as_vec2_list(&ctx)?);
-                        }
-                    } else {
-                        return Err(format!("{ctx}: holes must be list of 2D polygons"));
+                // round=R: every corner of the outline (and of the holes) an arc of radius R, so
+                // the walls shade round instead of showing each hand-placed corner point
+                let rad = kw.get("round").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
+                if !(rad.is_finite() && rad >= 0.0) {
+                    return Err(format!("{ctx}: round= must be a length >= 0"));
+                }
+                let mut shrunk_all = 0;
+                let mut round_loop = |l: Vec<(f64, f64)>| -> Vec<(f64, f64)> {
+                    if rad <= 0.0 || l.len() < 3 {
+                        return l;
                     }
+                    let mut v: Vec<Vec3> = l.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+                    if v.len() > 3 && (v[0] - v[v.len() - 1]).len() < 1e-9 {
+                        v.pop();
+                    }
+                    let (out, shrunk) = round_corners(&v, rad, 6, true, |_| false);
+                    shrunk_all += shrunk;
+                    out.iter().map(|q| (q.x, q.y)).collect()
+                };
+                let pts = round_loop(pts);
+                let holes_in = match kw.get("holes") {
+                    None => None,
+                    Some(Val::List(items)) => Some(items.iter().map(|h| h.as_vec2_list(&ctx).map(&mut round_loop)).collect::<Result<Vec<_>, _>>()?),
+                    Some(_) => return Err(format!("{ctx}: holes must be list of 2D polygons")),
+                };
+                if shrunk_all > 0 {
+                    self.scene.push_warning(format!("{ctx}: round={rad} too large for {shrunk_all} corner(s); they take the largest radius that fits"));
+                }
+                if let Some(holes) = holes_in {
                     sculta_core::curves::make_extrude_2d_with_holes(&pts, &holes, z0, z1, op_id)
                         .map_err(|e| format!("{ctx}: {e}"))?
                 } else {

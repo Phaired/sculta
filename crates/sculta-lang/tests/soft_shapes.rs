@@ -96,3 +96,34 @@ fn a_tube_is_round_by_default() {
         .count();
     assert_eq!(ring, 24);
 }
+
+#[test]
+fn extrude2d_round_puts_an_arc_at_every_corner() {
+    let sharp = part(
+        "a = extrude2d([(0, 0), (1, 0), (1, 1), (0, 1)], 0, 0.2)",
+        "a",
+    );
+    let round = part("a = extrude2d([(0, 0), (1, 0), (1, 1), (0, 1)], 0, 0.2, round=0.1, holes=[[(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)]])", "a");
+    assert_eq!(sharp.verts.len(), 8);
+    let bb = round.aabb();
+    assert!(
+        bb.min.x.abs() < 1e-9 && (bb.max.y - 1.0).abs() < 1e-9,
+        "the outline keeps its extent"
+    );
+    // the corner (0,0) is cut by the arc: no vertex within the arc's sagitta
+    let corner = round
+        .verts
+        .iter()
+        .map(|v| (v.x * v.x + v.y * v.y).sqrt())
+        .fold(f64::MAX, f64::min);
+    assert!(
+        (corner - (0.1 * 2f64.sqrt() - 0.1)).abs() < 1e-3,
+        "{corner}"
+    );
+    // the hole is rounded too: its corner (0.3,0.3) is no longer a vertex
+    assert!(round
+        .verts
+        .iter()
+        .all(|v| (v.x - 0.3).hypot(v.y - 0.3) > 0.02));
+    assert!(sculta_core::MeshInvariants::compute(&round).watertight);
+}
