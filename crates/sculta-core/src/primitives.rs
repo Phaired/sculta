@@ -481,8 +481,8 @@ pub fn make_tube_radii(points: &[Vec3], radii: &[f64], ring_segs: usize, closed:
     if points.len() < 2 {
         return Err("tube requires at least 2 path points".into());
     }
-    if points.len() > 256 {
-        return Err("tube path exceeds maximum of 256 points".into());
+    if points.len() > 1024 {
+        return Err("tube path exceeds maximum of 1024 points".into());
     }
     if let Some(bad) = points.iter().position(|p| !p.is_finite()) {
         return Err(format!("tube: path point {bad} is not finite"));

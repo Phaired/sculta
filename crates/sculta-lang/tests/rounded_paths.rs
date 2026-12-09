@@ -80,3 +80,13 @@ fn tube_smooth_runs_a_curve_through_the_points() {
     let err = eval_script(&mut sc, Dialect::Pipe, &format!("t = tube({PATH}, r=[0.04, 0])")).expect_err("zero radius");
     assert!(err.contains("r= must be"), "{err}");
 }
+
+#[test]
+fn long_spring_paths_fit_and_pipe_steps_name_their_place() {
+    // 20 turns at 24 points per turn: 481 points, past the old 256-point limit.
+    let s = run("spring = tube([(0.05*cos(t*0.2618), 0.05*sin(t*0.2618), 0.006*t) for t in range(481)], r=0.004)");
+    assert!(s.get_part("spring").unwrap().aabb().max.z > 2.87);
+    let mut sc = Scene::new();
+    let err = eval_script(&mut sc, Dialect::Pipe, "b = box(1, 1, 1)\nallow(\"intersect\")").expect_err("allow is a pipe step");
+    assert!(err.contains("is a pipe step") && err.contains("| allow("), "{err}");
+}

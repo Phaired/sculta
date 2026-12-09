@@ -914,7 +914,7 @@ fn piecewise(xs: &[f64], ys: &[f64], u: f64) -> f64 {
     ys[k] + (ys[k + 1] - ys[k]) * t
 }
 
-/// Centripetal Catmull-Rom curve through `pts`, `per` steps per segment (total capped at 256
+/// Centripetal Catmull-Rom curve through `pts`, `per` steps per segment (total capped at 1024
 /// points, the tube limit). Open ends are extended by reflection, so the curve starts and ends
 /// on the first and last points.
 fn catmull_rom(pts: &[Vec3], per: usize, closed: bool) -> Vec<Vec3> {
@@ -923,7 +923,7 @@ fn catmull_rom(pts: &[Vec3], per: usize, closed: bool) -> Vec<Vec3> {
         return pts.to_vec();
     }
     let segs = if closed { n } else { n - 1 };
-    let per = per.min(255 / segs).max(1);
+    let per = per.min(1023 / segs).max(1);
     let at = |i: isize| -> Vec3 {
         if closed {
             pts[i.rem_euclid(n as isize) as usize]
@@ -3876,6 +3876,9 @@ impl<'a> Parser<'a> {
                 self.scene
                     .load_asset_mesh_with_opts(path_or_key, yup)
                     .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            _ if PIPE_OP_NAMES.contains(&name) => {
+                return Err(format!("{ctx}: {name}() is a pipe step, not a statement: write it after a part, `part = box(1, 1, 1) | {name}(...)`"));
             }
             _ => {
                 let mut known: Vec<&str> = CALL_NAMES.to_vec();

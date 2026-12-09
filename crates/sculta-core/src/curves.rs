@@ -555,8 +555,8 @@ pub fn make_sweep_advanced(
     if path.len() < 2 {
         return Err("sweep requires >= 2 path points".into());
     }
-    if path.len() > 256 {
-        return Err("sweep path exceeds 256 points".into());
+    if path.len() > 1024 {
+        return Err("sweep path exceeds 1024 points".into());
     }
     let mut prof = profile_2d.to_vec();
     if poly_area_2d(&prof) < 0.0 {
