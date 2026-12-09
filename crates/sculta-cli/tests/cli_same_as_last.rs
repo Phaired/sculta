@@ -52,15 +52,14 @@ fn a_rebuilt_binary_evaluates_again() {
             .args(["eval", "a.sculta", "--strict", "--verdict"])
             .output()
             .expect("run");
-        serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("json")
+        serde_json::from_slice::<serde_json::Value>(&o.stdout)
+            .unwrap_or_else(|e| panic!("{e}: {:?} {}", o.status, String::from_utf8_lossy(&o.stderr)))
     };
     assert!(run().get("same_as_last").is_none());
     assert_eq!(run()["same_as_last"], true);
     // same version number, another build: not answered from memory
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&exe)
-        .expect("open");
+    // opened read-only: writing to a signed binary gets it killed on macOS
+    let f = std::fs::File::open(&exe).expect("open");
     f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
         .expect("touch");
     drop(f);
