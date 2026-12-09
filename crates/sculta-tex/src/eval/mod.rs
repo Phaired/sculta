@@ -302,6 +302,8 @@ pub struct Compiled {
     pub wrap: [bool; 2],
     pub aa: u32,
     pub bump: f32,
+    /// `depth` header in metres (0: unset): the bake sets `bump` from it and the tile length.
+    pub depth: f32,
     pub look: crate::parse::Look,
     /// The source reads the built-in input `face` / `aspect` (not shadowed by a variable).
     pub uses_face: bool,
@@ -1175,6 +1177,7 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         wrap: p.wrap,
         aa: p.aa,
         bump: p.bump,
+        depth: p.depth,
         look: p.look,
         uses_face: cx.used[0],
         uses_mesh: cx.mesh,
