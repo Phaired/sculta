@@ -758,6 +758,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "flat" => 0,
         "allow" => 5,
         "displace" => 2,
+        "pinch" => 4,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "vcolor" | "bake_color" => 1,
@@ -822,7 +823,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace", "pinch",
 ];
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
@@ -981,6 +982,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "group" => &["path", "name"],
         "allow" => &[],
         "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir", "faces"],
+        "pinch" => &["at", "r", "depth", "folds"],
         _ => return None,
     })
 }
@@ -4026,6 +4028,16 @@ impl<'a> Parser<'a> {
                 mesh.smooth_angle_deg = None;
                 mesh.weighted_normals = false;
                 Ok(mesh)
+            }
+            "pinch" => {
+                // pinch(at=[points], r, depth, folds=0): hollows pulled in by buttons, rivets, tacks
+                let at_v = kw.get("at").or_else(|| pos.first()).ok_or(format!("{ctx}: missing at= (the attachment points)"))?;
+                let at = at_v.as_vec3_list(&ctx).or_else(|_| at_v.as_vec3(&ctx).map(|p| vec![p]))?;
+                let num = |k: &str, i: usize| kw.get(k).or_else(|| pos.get(i)).map(|v| v.as_num(&ctx)).transpose();
+                let r = num("r", 1)?.ok_or(format!("{ctx}: missing r (radius of each hollow)"))?;
+                let depth = num("depth", 2)?.ok_or(format!("{ctx}: missing depth"))?;
+                let folds = num("folds", 3)?.unwrap_or(0.0).clamp(0.0, 32.0) as u32;
+                sculta_core::displace::pinch_mesh(&mesh, &at, r, depth, folds, op_id).map_err(|e| format!("{ctx}: {e}"))
             }
             "displace" => {
                 let (m, notes) = displace_op(&mesh, &pos, &kw, &ctx, op_id)?;
