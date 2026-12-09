@@ -1536,10 +1536,13 @@ pub fn make_sweep(
 
 /// Watertight 3D extruded block-stroke typography centered in XY, resting on z in [0, depth].
 /// Supports A-Z, 0-9, '-', '.', '_', ':' and spaces for embossed/debossed CAD labels.
+/// A closed 2D outline.
+type Loop2 = Vec<(f64, f64)>;
+
 /// Smooth outlines of a 5x7 glyph in cell units (pixel (col, row) covers [col, col+1] x
 /// [6-row, 7-row]): each filled pixel adds a gaussian blob, the outline is the 0.5 level found by
 /// marching squares (4 samples per cell). Returns (outer loop, holes) per connected piece.
-fn glyph_outlines(rows: [u8; 7]) -> Vec<(Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>)> {
+fn glyph_outlines(rows: [u8; 7]) -> Vec<(Loop2, Vec<Loop2>)> {
     use std::collections::HashMap;
     const S: usize = 4;
     let h = 1.0 / S as f64;
@@ -1558,7 +1561,8 @@ fn glyph_outlines(rows: [u8; 7]) -> Vec<(Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>)>
         let (pa, pb) = (at(a.0, a.1), at(b.0, b.1));
         (pa.0 + t * (pb.0 - pa.0), pa.1 + t * (pb.1 - pa.1))
     };
-    let mut nb: HashMap<(usize, usize, usize), Vec<(usize, usize, usize)>> = HashMap::new();
+    type Edge = (usize, usize, usize);
+    let mut nb: HashMap<Edge, Vec<Edge>> = HashMap::new();
     for i in 0..nx {
         for j in 0..ny {
             let inside = [f[i][j] > 0.0, f[i + 1][j] > 0.0, f[i + 1][j + 1] > 0.0, f[i][j + 1] > 0.0];
@@ -1571,8 +1575,8 @@ fn glyph_outlines(rows: [u8; 7]) -> Vec<(Vec<(f64, f64)>, Vec<Vec<(f64, f64)>>)>
             } else if crossed.len() == 4 {
                 // saddle: cut off the two corners whose side differs from the square's centre
                 let centre = (f[i][j] + f[i + 1][j] + f[i + 1][j + 1] + f[i][j + 1]) / 4.0 > 0.0;
-                for c in 0..4 {
-                    if inside[c] != centre {
+                for (c, &ins) in inside.iter().enumerate() {
+                    if ins != centre {
                         pairs.push(((c + 3) % 4, c));
                     }
                 }
