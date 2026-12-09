@@ -56,7 +56,11 @@ flange = box(4, 2, 0.4)
 section(flange, 0.0)
 EOF
 
-# 3. Standalone deterministic geometric lint + pairwise assembly contact graph
+# 3. One short JSON line instead of the per-part report (~25-100 tokens): ok, line + fix on
+#    error, watertight, floating parts, warnings, baked texture weight
+sculta eval --verdict --scene --out part.glb part.sculta
+
+# 4. Standalone deterministic geometric lint + pairwise assembly contact graph
 sculta lint --json script.sculta
 ```
 
@@ -111,7 +115,8 @@ For local or self-hosted inference engines (`llama.cpp`, `vLLM`, `XGrammar`), ex
 
 ```bash
 sculta spec --gbnf > sculta_pipe.gbnf
-# or use grammar/sculta_pipe.gbnf directly
+sculta tex --gbnf > ftex.gbnf      # .ftex textures (build with --features tex)
+# or use grammar/sculta_pipe.gbnf and grammar/ftex.gbnf directly
 ```
 
 ---

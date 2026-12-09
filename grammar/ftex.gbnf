@@ -1,0 +1,37 @@
+# GBNF (llama.cpp / XGrammar / vLLM) for .ftex procedural textures: one statement per line or `;`.
+# `sculta tex --gbnf` prints it. Comments: `#` after a statement or alone, `//` as a whole line.
+
+root     ::= line ("\r"? "\n" line)* ("\r"? "\n")?
+line     ::= ws ("//" [^\n]* | (stmt (ws ";" ws stmt)* ws (";" ws)?)? comment?)
+comment  ::= "#" [^\n]*
+stmt     ::= header | param | def | use | return | assign
+
+header   ::= hkw (sp harg)*
+hkw      ::= "size" | "aa" | "scale" | "bump" | "tile" | "filter" | "lossless" | "unlit" | "shells" | "coat"
+harg     ::= "-"? number | ident | colour | string
+param    ::= "param" sp ident ws "=" ws (string | colour (ws range)? | "-"? number (ws range)?)
+range    ::= "[" ws "-"? number ws ".." ws "-"? number ws "]"
+def      ::= "def" sp ident ws "(" ws (dparam (ws "," ws dparam)*)? ws ")" ws "=" (ws expr)?
+dparam   ::= ident (ws "=" ws expr)?
+use      ::= "use" ws string
+return   ::= "return" sp expr
+assign   ::= ident ws "=" ws expr
+
+expr     ::= add (ws ".." ws add | ws ("<=" | ">=" | "<" | ">") ws add)?
+add      ::= mul (ws ("+" | "-") ws mul)*
+mul      ::= unary (ws ("*" | "/") ws unary)*
+unary    ::= "-" ws unary | postfix (ws "^" ws unary)?
+postfix  ::= primary ("." ident)*
+primary  ::= number | colour | string | call | ident | "(" ws expr ws ")" | record
+call     ::= ident "(" ws (arg (ws "," ws arg)*)? ws ")"
+arg      ::= (ident ws "=" ws)? expr
+record   ::= "{" ws field (ws "," ws field)* ws "}"
+field    ::= ident (ws "=" ws expr)?
+
+ident    ::= [a-zA-Z_] [a-zA-Z0-9_]*
+number   ::= [0-9]+ ("." [0-9]+)? | "." [0-9]+
+colour   ::= "#" hex hex hex (hex hex hex)?
+hex      ::= [0-9a-fA-F]
+string   ::= "\"" ([^"\\\n] | "\\" ["\\])* "\""
+sp       ::= [ \t]+
+ws       ::= [ \t]*

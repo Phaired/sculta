@@ -1,0 +1,43 @@
+//! `sculta eval --verdict`: one short JSON line for agents.
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn run(args: &[&str], stdin_data: &str) -> (i32, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sculta"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn sculta");
+    child.stdin.take().unwrap().write_all(stdin_data.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn json(s: &str) -> serde_json::Value {
+    assert_eq!(s.trim().lines().count(), 1, "one line: {s}");
+    serde_json::from_str(s.trim()).unwrap_or_else(|e| panic!("{e}: {s}"))
+}
+
+#[test]
+fn verdict_ok_names_floating_parts() {
+    let (code, out) = run(&["eval", "--verdict", "--scene", "-"], "a = box(1,1,1, z0=0)\nb = box(1,1,1) | move(0,0,3)\n");
+    assert_eq!(code, 0);
+    let v = json(&out);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["parts"], 2);
+    assert_eq!(v["watertight"], true);
+    assert_eq!(v["floating"], serde_json::json!(["b"]));
+    assert!(out.len() < 400, "short: {out}");
+}
+
+#[test]
+fn verdict_error_carries_line_and_fix() {
+    let (code, out) = run(&["eval", "--verdict", "-"], "a = box(1,1,1)\nxs = [1] + [2]\n");
+    assert_eq!(code, 1);
+    let v = json(&out);
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["line"], 2);
+    assert_eq!(v["fix"], "use concat(a, b)");
+}

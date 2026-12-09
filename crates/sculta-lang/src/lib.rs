@@ -271,7 +271,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              legs = box(0.04, 0.04, H-0.03, z0=0, at=[(0.26,0.16,0), (-0.26,0.16,0), (0.26,-0.16,0), (-0.26,-0.16,0)]) | mat(\"oak\")\n\
              bowl = revolve([(0.06,0), (0.09,0.07), (0.085,0.07), (0.055,0.006), (0,0.006), (0,0), (0.06,0)], segs=48) | move(0,0,H) | mat(\"glaze\", color=(0.9,0.9,0.86), roughness=0.2)\n\
              handle = arc_tube(center=(0,0,0), rx=0.03, rz=0.03, start=-90, end=90, r=0.006) | move(0.085,0,H+0.035) | mat(\"glaze\")\n\
-             Run: `sculta tex oak.ftex --check` then `sculta eval --strict --scene --out table.glb --render v.png --view iso table.sculta` (one call: export + preview; WARN floating = a part rests on nothing). While iterating add `--draft` (textures <=512 px, ~10x faster bake); drop it for the final GLB.\n\
+             Run: `sculta tex oak.ftex --check` then `sculta eval --strict --scene --out table.glb --render v.png --view iso table.sculta` (one call: export + preview; WARN floating = a part rests on nothing; `--verdict` = one JSON line). While iterating add `--draft` (textures <=512 px, ~10x faster bake); drop it for the final GLB.\n\
              Pitfalls: prims are centred (use z0= to stand on a height); revolve wall = closed list (last point = first); `_name` = helper, not exported; texture colour params are `#rrggbb` without a [range]; wpos in .ftex is world metres."
         ),
         "lang" => Ok(

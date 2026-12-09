@@ -370,7 +370,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             }
             '<' => Tok::Lt,
             '>' => Tok::Gt,
-            '%' => return err(line, "no '%' operator: use `x - m*floor(x/m)` (or `fract(x/m)*m`)"),
+            '%' => return err(line, "no '%' operator: use mod(x, m)"),
             _ => return err(line, format!("unexpected character '{ch}'")),
         };
         out.push(t);

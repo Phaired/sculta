@@ -9,7 +9,7 @@ fn slash_comment_lines_are_comments() {
 #[test]
 fn percent_names_the_floor_form() {
     let e = check("size 256 tile\nbase = rgb(1,1,1) * ((uv.x*12) % 2)").unwrap_err();
-    assert!(e.contains("floor(x/m)"), "{e}");
+    assert!(e.contains("use mod(x, m)"), "{e}");
 }
 
 #[test]

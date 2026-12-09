@@ -39,6 +39,21 @@ pub fn check_sources(scene: &Scene, base_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Compiles every texture source of the scene (inline or file) without baking: the `--verdict`
+/// check when nothing is exported.
+pub fn check_compile(scene: &Scene, base_dir: &Path) -> Result<(), String> {
+    for m in scene.materials() {
+        let Some(t) = m.tex.as_deref() else { continue };
+        let src = if t.src.contains('=') || !t.src.to_ascii_lowercase().ends_with(".ftex") {
+            t.src.replace(';', "\n")
+        } else {
+            std::fs::read_to_string(base_dir.join(&t.src)).map_err(|e| format!("tex=\"{}\": {e}", t.src))?
+        };
+        sculta_tex::check(&src).map_err(|e| format!("material '{}': {e}", m.name))?;
+    }
+    Ok(())
+}
+
 /// Bakes the textured materials of the GLB at `path` in place. `Ok(None)` when it has none.
 pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>, String> {
     let glb = std::fs::read(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
@@ -103,6 +118,7 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
 
 const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
                      sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
+                     sculta tex --gbnf               print the .ftex GBNF grammar (constrained decoding)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      sculta tex dump <baked.glb> [--out DIR]   write every baked image as <material>_<slot>.<ext> (default out: ./dump)\n\
                      \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
@@ -154,6 +170,10 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
                     _ => sculta_tex::SPEC,
                 };
                 println!("{spec}");
+                return Ok(());
+            }
+            "--gbnf" => {
+                println!("{}", sculta_tex::GBNF);
                 return Ok(());
             }
             "-h" | "--help" => {

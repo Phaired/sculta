@@ -38,7 +38,7 @@ fn print_help() {
         "sculta {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           sculta eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--camera FILE] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--allow-floating] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json] [--dialect pipe|compact] [file|-]\n\
+           sculta eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--camera FILE] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--allow-floating] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json|--verdict] [--dialect pipe|compact] [file|-]\n\
            sculta lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso | --camera FILE] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
@@ -73,6 +73,8 @@ fn print_help() {
            --allow-floating      Silence the WARN for parts touching neither the rest nor the ground\n\
                                  (checked on every --scene export/render; for exploded views)\n\
            --json                Emit machine-readable JSON observation to stdout\n\
+           --verdict             One short JSON line: ok, line + fix on error, watertight, floating\n\
+                                 parts, warnings, texture weight (for agents)\n\
            --pivot MODE          glTF node origin for every part: origin|center|base (default: origin)\n\
            --smooth DEG          Default auto-smooth angle for parts that never call smooth()/flat() (0 = flat)\n\
          \n\
@@ -347,6 +349,7 @@ fn main() {
     let mut contact_tolerance: Option<f64> = None;
     let mut report_disjoint = false;
     let mut as_json = false;
+    let mut verdict = false;
     let mut export_scene = false;
     let mut allow_floating = false;
     let mut out_path: Option<PathBuf> = None;
@@ -519,6 +522,10 @@ fn main() {
                 as_json = true;
                 i += 1;
             }
+            "--verdict" => {
+                verdict = true;
+                i += 1;
+            }
             "--scene" => {
                 export_scene = true;
                 i += 1;
@@ -582,8 +589,8 @@ fn main() {
     }
 
     let fail_io = |msg: String| -> ! {
-        if as_json {
-            write_stdout_line(&serde_json::json!({ "ok": false, "error": msg }).to_string());
+        if as_json || verdict {
+            write_stdout_line(&err_json(&msg, verdict));
         } else {
             eprintln!("ERR: {msg}");
         }
@@ -649,17 +656,21 @@ fn main() {
                     );
                 }
             }
-            if export_scene && wrote_any && !allow_floating {
+            let mut floating: Vec<String> = Vec::new();
+            if (export_scene && wrote_any || verdict) && !allow_floating {
                 let groups = scene.floating_groups(contact_tolerance);
-                for line in scene.floating_text(&groups) {
+                floating = groups.iter().flat_map(|g| g.parts.iter().cloned()).collect();
+                for line in scene.floating_text(&groups).into_iter().filter(|_| !verdict) {
                     eprintln!(
                         "WARN: floating: {line}. Seat it with on()/align(); --allow-floating if the scene is meant exploded."
                     );
                 }
             }
+            #[allow(unused_mut)]
+            let mut tex_kb: Option<u64> = None;
             let fail_output = |msg: String| -> ! {
-                if as_json {
-                    write_stdout_line(&serde_json::json!({ "ok": false, "error": msg }).to_string());
+                if as_json || verdict {
+                    write_stdout_line(&err_json(&msg, verdict));
                 } else {
                     eprintln!("ERR: {msg}");
                 }
@@ -672,9 +683,14 @@ fn main() {
             #[cfg(feature = "tex")]
             let tex_fs = tex::Fs { allow: allow_fs_import, root: tex_root.as_deref(), draft };
             #[cfg(feature = "tex")]
-            if textured && allow_fs_import && tex_root.is_none() && (out_path.is_some() || render_path.is_some()) {
+            if textured && allow_fs_import && tex_root.is_none() && (out_path.is_some() || render_path.is_some() || verdict) {
                 if let Err(e) = tex::check_sources(&scene, &tex_dir) {
                     fail_output(format!("tex: {e}"));
+                }
+                if verdict && out_path.is_none() && render_path.is_none() {
+                    if let Err(e) = tex::check_compile(&scene, &tex_dir) {
+                        fail_output(format!("tex: {e}"));
+                    }
                 }
             }
             if let Some(ref out) = out_path {
@@ -701,6 +717,7 @@ fn main() {
                 #[cfg(feature = "tex")]
                 if textured && is_glb {
                     match tex::bake_file(out, &tex_dir, tex_fs) {
+                        Ok(Some(line)) if verdict => tex_kb = tex_line_kb(&line),
                         Ok(Some(line)) => eprintln!("{line}"),
                         Ok(None) => {}
                         Err(e) => {
@@ -758,6 +775,8 @@ fn main() {
                 } else {
                     write_stdout_line(&rep.full_text());
                 }
+            } else if verdict {
+                write_stdout_line(&verdict_json(&obs, &floating, textured, tex_kb));
             } else if as_json {
                 if let Some(rep) = lint_report {
                     let mut val = serde_json::to_value(&obs)
@@ -792,8 +811,8 @@ fn main() {
         }
         Err(e) => {
             let msg = e.to_string();
-            if as_json {
-                write_stdout_line(&serde_json::json!({ "ok": false, "error": msg }).to_string());
+            if as_json || verdict {
+                write_stdout_line(&err_json(&msg, verdict));
             } else {
                 eprintln!("ERR: {msg}");
             }
@@ -803,6 +822,66 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+/// `--verdict` failure: one short JSON line with the line number and, when the message names
+/// one, the fix (`use ...`).
+fn err_json(msg: &str, verdict: bool) -> String {
+    if !verdict {
+        return serde_json::json!({ "ok": false, "error": msg }).to_string();
+    }
+    let line = msg.strip_prefix("line ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<u64>().ok());
+    let fix = msg.find("use ").map(|i| {
+        let f = &msg[i..];
+        // drop a closing parenthesis that belongs to the message, not to the fix
+        let open = f.matches('(').count();
+        if f.ends_with(')') && f.matches(')').count() > open { f[..f.len() - 1].to_string() } else { f.to_string() }
+    });
+    let mut v = serde_json::json!({ "ok": false, "error": msg });
+    if let Some(l) = line {
+        v["line"] = l.into();
+    }
+    if let Some(f) = fix {
+        v["fix"] = f.into();
+    }
+    v.to_string()
+}
+
+/// `--verdict` success: one short JSON line instead of the per-part observation: ok, part
+/// count, parts that are not watertight, floating parts, warnings, and the baked texture weight.
+fn verdict_json(obs: &sculta_core::Observation, floating: &[String], textured: bool, tex_kb: Option<u64>) -> String {
+    let leaky: Vec<&str> = obs.parts.iter().filter(|(_, p)| !p.watertight).map(|(n, _)| n.as_str()).collect();
+    let warn: Vec<String> = obs.warnings.iter().take(3).map(|w| w.chars().take(160).collect()).collect();
+    let mut v = serde_json::json!({
+        "ok": obs.ok && leaky.is_empty(),
+        "parts": obs.parts.len(),
+        "watertight": leaky.is_empty(),
+    });
+    if !leaky.is_empty() {
+        v["leaky"] = leaky.into();
+    }
+    if !floating.is_empty() {
+        v["floating"] = floating.into();
+    }
+    if !warn.is_empty() {
+        v["warn"] = warn.into();
+        if obs.warnings.len() > 3 {
+            v["warn_more"] = (obs.warnings.len() - 3).into();
+        }
+    }
+    if textured {
+        v["tex"] = match tex_kb {
+            Some(kb) => serde_json::json!({ "ok": true, "kb": kb }),
+            None => serde_json::json!({ "ok": true }),
+        };
+    }
+    v.to_string()
+}
+
+/// Weight in KB from the bake summary line (`tex: N materials baked, 1049 KB, ...`).
+#[allow(dead_code)]
+fn tex_line_kb(line: &str) -> Option<u64> {
+    line.split(", ").find_map(|f| f.strip_suffix(" KB").and_then(|n| n.trim().parse().ok()))
 }
 
 /// Exit with a usage error unless `path` ends in `.{ext}` (any case): the render path always

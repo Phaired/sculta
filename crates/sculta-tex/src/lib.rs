@@ -54,6 +54,8 @@ pub use sculta_core::{TexRef, TexVal};
 
 /// The `.ftex` language reference (compact, for LLM prompts and `sculta tex --spec`).
 pub const SPEC: &str = include_str!("../SPEC.md");
+/// GBNF grammar of .ftex for constrained decoding (llama.cpp / XGrammar / vLLM).
+pub const GBNF: &str = include_str!("../../../grammar/ftex.gbnf");
 /// Rarely needed details of [`SPEC`]: shape and text options, placement and UVs on Sculta parts.
 pub const SPEC_MORE: &str = include_str!("../SPEC_MORE.md");
 /// Topic `tex-mesh`: mesh inputs, low poly, look headers, layers, export settings.
