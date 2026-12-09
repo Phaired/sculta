@@ -637,6 +637,43 @@ pub struct LintReport {
     pub allowed: usize,
 }
 
+/// Past this many pairs of one kind, the text report groups them by part.
+const GROUP_OVER: usize = 8;
+
+/// Pairs (a, b) as one line per part: the part in the most pairs first, with every pair it
+/// is in that no earlier line took (`bases <-> boitier, haubans, tube_bas (3)`).
+fn group_pairs(pairs: &[(&str, &str)]) -> Vec<String> {
+    let mut left: Vec<(&str, &str)> = pairs.to_vec();
+    let mut out = vec![];
+    while !left.is_empty() {
+        let mut count: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+        for (a, b) in &left {
+            *count.entry(a).or_default() += 1;
+            // the other side's kind label is not a part name
+            *count.entry(b.split(" (").next().unwrap_or(b)).or_default() += 1;
+        }
+        let top = count.iter().max_by_key(|(_, &n)| n).map(|(&p, _)| p).unwrap_or_default();
+        let mut with = vec![];
+        left.retain(|&(a, b)| {
+            let bn = b.split(" (").next().unwrap_or(b);
+            if a == top {
+                with.push(b.to_string());
+                false
+            } else if bn == top {
+                with.push(match b.split_once(" (") {
+                    Some((_, k)) => format!("{a} ({k}"),
+                    None => a.to_string(),
+                });
+                false
+            } else {
+                true
+            }
+        });
+        out.push(format!("{top} <-> {} ({})", with.join(", "), with.len()));
+    }
+    out
+}
+
 impl LintReport {
     /// True if any finding has `Warn` severity (excludes advisory `Info` notices).
     pub fn has_warnings(&self) -> bool {
@@ -678,7 +715,25 @@ impl LintReport {
             }
             let summary: Vec<String> = counts.iter().map(|(c, n)| format!("{n} {c}")).collect();
             lines.push(format!("LINT: {} finding(s): {}{allowed}", self.findings.len(), summary.join(", ")));
-            for f in &self.findings {
+            // a code with many pair findings (an assembly: tubes into lugs, a chain on its
+            // sprockets) is listed once, its pairs grouped by part; `--json` keeps every one
+            let mut grouped: Vec<&str> = vec![];
+            for (code, n) in &counts {
+                let pairs: Vec<&LintFinding> =
+                    self.findings.iter().filter(|f| f.code == *code && f.part.contains("<->")).collect();
+                if *n > GROUP_OVER && pairs.len() == *n {
+                    lines.push(format!(
+                        "- [{}|{code}] {n} pairs: {}",
+                        pairs[0].severity.as_str(),
+                        pairs[0].message
+                    ));
+                    let ab: Vec<(&str, &str)> =
+                        pairs.iter().filter_map(|f| f.part.split_once("<->")).collect();
+                    lines.extend(group_pairs(&ab).into_iter().map(|l| format!("    {l}")));
+                    grouped.push(code);
+                }
+            }
+            for f in self.findings.iter().filter(|f| !grouped.contains(&f.code.as_str())) {
                 lines.push(format!(
                     "- [{}|{}] {}: {}",
                     f.severity.as_str(),
@@ -710,7 +765,16 @@ impl LintReport {
             touching.len(),
             if disjoint > 0 { format!(" + {disjoint} DISJOINT") } else { String::new() }
         ));
-        for c in &touching {
+        if touching.len() > GROUP_OVER {
+            // many pairs: one line per part (the pair's kind after each name)
+            let ab: Vec<(String, String)> = touching
+                .iter()
+                .map(|c| (c.a.clone(), format!("{} ({})", c.b, c.kind.as_str())))
+                .collect();
+            let ab: Vec<(&str, &str)> = ab.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            out.extend(group_pairs(&ab).into_iter().map(|l| format!("  {l}")));
+        }
+        for c in touching.iter().filter(|_| touching.len() <= GROUP_OVER) {
             if c.min_distance > 0.0 {
                 out.push(format!("  {} <-> {}: {} {:.4}", c.a, c.b, c.kind.as_str(), c.min_distance));
             } else {

@@ -384,3 +384,21 @@ fn cushion_with_tufts_is_a_closed_pillow() {
     let line = obs.text.lines().find(|l| l.starts_with("- c:")).unwrap();
     assert!(line.contains("WT=ok") && line.contains("size=[0.60,0.50,0.16]"), "{line}");
 }
+
+/// An assembly with many intersecting pairs (posts through a rail) reads as one finding with
+/// its pairs grouped by part, not one line per pair; the findings themselves stay whole.
+#[test]
+fn many_pairs_are_grouped_by_part_in_the_text() {
+    let mut src = String::from("rail = box(2, 0.1, 0.1, z0=0.5)\n");
+    for i in 0..10 {
+        src.push_str(&format!("p{i} = cyl(0.03, 0.6, at=({}, 0, 0.3))\n", -0.9 + 0.2 * i as f64));
+    }
+    let mut scene = Scene::new();
+    eval_script(&mut scene, Dialect::Pipe, &src).expect("script failed");
+    let r = scene.lint(LintOptions::default());
+    assert_eq!(r.findings.len(), 10);
+    let t = r.full_text();
+    assert!(t.contains("10 pairs:"), "{t}");
+    assert!(t.contains("rail <-> p0, p1, p2, p3, p4, p5, p6, p7, p8, p9 (10)"), "{t}");
+    assert_eq!(t.matches("PART_INTERSECTION]").count(), 1, "{t}");
+}

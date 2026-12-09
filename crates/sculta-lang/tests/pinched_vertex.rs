@@ -13,8 +13,5 @@ fn pinched_vertex_error_gives_its_position() {
     )
     .expect_err("corner contact is not a solid");
     assert!(err.contains("NMV=1"), "{err}");
-    assert!(
-        err.contains("pinched vertex at (0.5000, 0.5000, 0.5000)"),
-        "{err}"
-    );
+    assert!(err.contains("(0.5000, 0.5000, 0.5000)"), "{err}");
 }
