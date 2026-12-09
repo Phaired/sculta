@@ -391,8 +391,9 @@ pub const INPUTS: [&str; 3] = ["face", "aspect", "color"];
 /// (name, offset in the sample's mesh values, width). `wpos` world position (script frame,
 /// metres), `n` surface normal, `fid` / `iid` random 0..1 per facet / per instance, `edge`
 /// distance (m) to the nearest sharp edge of the facet, `curv` that edge's bend (1 = 90°
-/// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours).
-pub const MESH: [(&str, u8, u8); 7] = [
+/// convex, -1 concave), `fpos` the facet's centre (one value per facet: flat low-poly colours),
+/// `bend` the surface's smoothed mean curvature (1/m, convex > 0: worn rounded edges).
+pub const MESH: [(&str, u8, u8); 8] = [
     ("wpos", 0, 3),
     ("n", 3, 3),
     ("fid", 6, 1),
@@ -400,9 +401,10 @@ pub const MESH: [(&str, u8, u8); 7] = [
     ("edge", 8, 1),
     ("curv", 9, 1),
     ("fpos", 10, 3),
+    ("bend", 13, 1),
 ];
 /// Mesh values per sample (see [`MESH`]).
-pub const MESH_W: usize = 13;
+pub const MESH_W: usize = 14;
 
 #[derive(Clone)]
 struct Var {

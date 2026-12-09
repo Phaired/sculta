@@ -3,13 +3,13 @@
 ## Mesh inputs
 Reading one paints the part's own surface (one atlas), not a tile:
 - `wpos` world position at bake (Z up, m: a moved part shows another patch), `n` normal (vec3); `fid`, `iid`: random 0..1 per facet / instance; `fpos` facet centre.
-- `edge`: m to the facet's nearest sharp edge (> 10°); `curv`: its bend (1 = 90° convex, -1 concave).
+- `edge`: m to the facet's nearest sharp edge (> 10°); `curv`: its bend (1 = 90° convex, -1 concave). `bend`: smoothed curvature, 1/m (+ convex, any tessellation): worn rounded edges `smoothstep(20, 60, bend)`.
 Not with `tile`, `blur`, `grad`, `dist`, `shadow`. `uv` still runs over each region in metres / `tile`.
 
-Low poly (`| flat()`): `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges: `mix(paint, steel, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`.
+Low poly: `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges: `mix(paint, steel, (1 - smoothstep(0.002, 0.006, edge))*(curv > 0.3))`.
 Solid noise: `noise perlin fbm ridged` take a vec3 (`fbm(wpos*6)`), no seams. Triplanar: weights `pow(abs(n), vec(4,4,4))` on `f(wpos.yz)`, `f(wpos.xz)`, `f(wpos.xy)`.
 Matcap: `ramp(posterize(0.6 + 0.04*dot(grad(h), vec(1,1)), 3), …)`.
-Ball: seams `1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))`, 6 gores `sel(fract(atan2(n.y, n.x)/6.283)*6, …)`. Glazed ceramic: `rough = 0.1`, `coat = 1`, glaze edge `smoothstep(0.1, 0.11, wpos.z + 0.005*fbm(wpos*40))`.
+Ball seams `1 - smoothstep(0.01, 0.02, min(abs(n.x), abs(n.z)))`. Glazed ceramic: `rough = 0.1`, `coat = 1`, glaze edge `smoothstep(0.1, 0.11, wpos.z + 0.005*fbm(wpos*40))`.
 
 ## Stylised patterns
 - `ramp(t, c0, c1, …)`: even colour stops; toon `ramp(posterize(t, 4), …)`.

@@ -41,6 +41,8 @@ struct Tri {
     fid: f32,
     iid: f32,
     facet: u32,
+    /// Curvature of the sharpest bend over the triangle (1/m, convex > 0).
+    bend: f32,
 }
 
 /// Sharp edge of a facet: segment and bend (1 = 90 degrees convex, -1 concave).
@@ -94,6 +96,46 @@ fn face_normal(t: &SurfTri) -> [f32; 3] {
     } else {
         g
     }
+}
+
+/// Curvature of the sharpest bend (1/m, convex > 0) over each triangle: the larger-magnitude
+/// principal curvature of its shading normals (the shape operator solved on its two edges).
+/// A cylinder of radius r reads 1/r on its side whatever its segments, a flat cap 0, a fillet
+/// 1/its radius; flat-shaded facets read 0 (their sharp edges are `edge` / `curv`).
+fn tri_bend(tris: &[SurfTri]) -> Vec<f32> {
+    tris.iter()
+        .map(|t| {
+            let f = face_normal(t);
+            let e1 = sub(t.p[1], t.p[0]);
+            let l = dot(e1, e1).sqrt();
+            if l < 1e-12 {
+                return 0.0;
+            }
+            let u = [e1[0] / l, e1[1] / l, e1[2] / l];
+            let v = cross(f, u);
+            let to2 = |a: [f32; 3]| [dot(a, u), dot(a, v)];
+            let (a, b) = (to2(e1), to2(sub(t.p[2], t.p[0])));
+            let (da, db) = (to2(sub(t.n[1], t.n[0])), to2(sub(t.n[2], t.n[0])));
+            // S [a b] = [da db]  =>  S = [da db] [a b]^-1
+            let det = a[0] * b[1] - b[0] * a[1];
+            if det.abs() < 1e-20 {
+                return 0.0;
+            }
+            let inv = [[b[1] / det, -b[0] / det], [-a[1] / det, a[0] / det]];
+            let s = |r: usize, c: usize| da[r] * inv[0][c] + db[r] * inv[1][c];
+            let (sxx, syy, sxy) = (s(0, 0), s(1, 1), 0.5 * (s(0, 1) + s(1, 0)));
+            let (m, d) = (
+                0.5 * (sxx + syy),
+                (0.25 * (sxx - syy).powi(2) + sxy * sxy).sqrt(),
+            );
+            let (k1, k2) = (m + d, m - d);
+            if k1.abs() >= k2.abs() {
+                k1
+            } else {
+                k2
+            }
+        })
+        .collect()
 }
 
 /// Undirected edge: its two quantised end points, in order.
@@ -427,6 +469,7 @@ impl Surface {
             return Err("no triangle to texture".into());
         }
         let (facet, segs) = facets(tris);
+        let bends = tri_bend(tris);
         // few flat-shaded facets (low poly): a rectangle per facet, so that a facet's colour
         // never bleeds into its neighbour's texels; smooth patches keep their UV chart whole
         let (group, ng) = shading_groups(tris);
@@ -563,6 +606,7 @@ impl Surface {
                 fid: u01(hash_u32(facet[ti] ^ fseed)),
                 iid: u01(hash_u32(t.inst ^ iseed)),
                 facet: facet[ti],
+                bend: bends[ti],
             });
             if det.abs() < 1e-12 {
                 continue;
@@ -705,10 +749,12 @@ impl Surface {
             }
         }
         let c = self.centre[t.facet as usize];
+        let round = t.bend;
         Some((
             uv,
             [
                 p[0], p[1], p[2], n[0], n[1], n[2], t.fid, t.iid, edge, bend, c[0], c[1], c[2],
+                round,
             ],
         ))
     }
@@ -874,5 +920,81 @@ mod tests {
         assert_eq!(s.overlap, 0);
         // upright, their 2.1 m boxes would hold the density under 40 px/m
         assert!(s.density > 60.0, "{}", s.density);
+    }
+}
+
+#[cfg(test)]
+mod bend_tests {
+    use super::*;
+
+    /// Triangles of a sphere of radius `r` with `seg` segments around.
+    fn sphere(r: f32, seg: usize) -> Vec<SurfTri> {
+        let m = sculta_core::primitives::make_sphere(r as f64, seg, seg / 2, 1);
+        let mut out = vec![];
+        for fi in 0..m.faces.len() {
+            for [a, b, c] in m.triangulate_face(fi) {
+                let p = [a, b, c].map(|v| {
+                    let q = m.verts[v];
+                    [q.x as f32, q.y as f32, q.z as f32]
+                });
+                let n = p.map(norm);
+                out.push(SurfTri {
+                    p,
+                    n,
+                    uv: [[0.0; 2]; 3],
+                    inst: 0,
+                    chart: 0,
+                });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn bend_is_uniform_on_a_cylinder_and_zero_on_its_caps() {
+        for seg in [16, 48] {
+            let m = sculta_core::primitives::make_cylinder(0.15, 0.3, seg, 1);
+            let mut tris = vec![];
+            for fi in 0..m.faces.len() {
+                for [a, b, c] in m.triangulate_face(fi) {
+                    let p = [a, b, c].map(|v| {
+                        let q = m.verts[v];
+                        [q.x as f32, q.y as f32, q.z as f32]
+                    });
+                    let cap = p.iter().all(|q| (q[2] - p[0][2]).abs() < 1e-6);
+                    let n = if cap {
+                        [[0.0, 0.0, p[0][2].signum()]; 3]
+                    } else {
+                        p.map(|q| norm([q[0], q[1], 0.0]))
+                    };
+                    tris.push(SurfTri {
+                        p,
+                        n,
+                        uv: [[0.0; 2]; 3],
+                        inst: 0,
+                        chart: 0,
+                    });
+                }
+            }
+            for (t, b) in tris.iter().zip(tri_bend(&tris)) {
+                let cap = t.n[0][2].abs() > 0.5;
+                let want = if cap { 0.0 } else { 1.0 / 0.15 };
+                assert!(
+                    (b - want).abs() < 0.1 * (1.0 / 0.15),
+                    "seg {seg} cap {cap}: {b}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bend_reads_the_radius_whatever_the_tessellation() {
+        for seg in [16, 48] {
+            for r in [0.5f32, 0.05] {
+                let all = tri_bend(&sphere(r, seg));
+                let mean = all.iter().sum::<f32>() / all.len() as f32;
+                assert!((mean * r - 1.0).abs() < 0.2, "seg {seg} r {r}: {mean}");
+            }
+        }
     }
 }
