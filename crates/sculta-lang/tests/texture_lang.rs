@@ -537,3 +537,21 @@ fn axis_x_y_round_faces_are_the_rotated_upright_frame() {
         }
     }
 }
+
+#[test]
+fn four_seams_joined_round_a_bag_keep_their_uvs_along_the_thread() {
+    // four stitched seams, one per corner of a bag, joined in one list: the last one sits inside
+    // the box of the first three but touches none of them; it was rebuilt by the boolean kernel
+    // with every other seam, and the stitches drawn along `uv.x` ran around the thread instead
+    let mut s = Scene::new();
+    eval_script(
+        &mut s,
+        Dialect::Pipe,
+        "def piq(sx, sy) = tube([(sx*0.17, sy*(0.03 + 0.07*sin((0.02 + 0.22*i/27)*6)), 0.02 + 0.22*i/27) for i in range(28)], r=0.0009)\n\
+         a = union([piq(-1, -1), piq(-1, 1), piq(1, -1), piq(1, 1)])",
+    )
+    .expect("seams build");
+    let m = s.get_part("a").unwrap();
+    let with_uvs = m.faces.iter().filter(|f| f.uvs.len() == f.verts.len()).count();
+    assert!(with_uvs * 10 >= m.faces.len() * 9, "{with_uvs} of {} faces keep their UVs", m.faces.len());
+}
