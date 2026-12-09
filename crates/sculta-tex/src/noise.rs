@@ -639,6 +639,101 @@ pub fn creases(x: f32, y: f32, per: [i32; 2], seed: u32, k: CreaseP) -> Crease {
     out
 }
 
+/// Parameters of [`strata`].
+#[derive(Clone, Copy, Debug)]
+pub struct StrataP {
+    /// Unevenness of the layer thickness (0: all one unit).
+    pub irr: f32,
+    /// How far layers bend, in layers.
+    pub warp: f32,
+    /// Ledge pieces per x unit (0: unbroken ledges): each piece is shifted, chipped off.
+    pub chips: f32,
+    /// How far a chip shifts its ledge, in layers.
+    pub shift: f32,
+    /// Tilt of each plate (0: flat terraces, 1: a full ramp from ledge to ledge).
+    pub dip: f32,
+    /// Half-width of the crack under a ledge, in layers.
+    pub width: f32,
+    /// Nested levels, each twice finer (1..4).
+    pub levels: u32,
+    /// Strength of each finer level relative to the previous one.
+    pub fade: f32,
+}
+
+/// Value of [`strata`] at a point.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Strata {
+    /// Height 0..1: stepped plates.
+    pub h: f32,
+    /// Crack under the ledges and at chip ends, 0..1.
+    pub line: f32,
+    /// Random 0..1 per first-level layer.
+    pub id: f32,
+    /// Position 0..1 across the first-level layer (0 at its ledge).
+    pub t: f32,
+    /// Random 0..1 per first-level chip.
+    pub chip: f32,
+}
+
+/// Layered, flaking rock (schist, slate, shale, sandstone, eroded wood): a layer per y unit,
+/// of uneven thickness, bent, each a tilted plate stepping down to the next; ledges broken
+/// into chips shifted up or down, with dark cracks under the ledges; `levels` nested finer
+/// sets of layers. Exactly periodic for `per`.
+pub fn strata(x: f32, y: f32, per: [i32; 2], seed: u32, k: StrataP) -> Strata {
+    let wrap = |i: i32, p: i32| if p > 0 { i.rem_euclid(p) } else { i };
+    let mut out = Strata::default();
+    let (mut amp, mut tot, mut m) = (1.0f32, 0.0f32, 1i32);
+    let mut h = 0.0f32;
+    for l in 0..k.levels.clamp(1, 4) {
+        let s = seed.wrapping_add(l.wrapping_mul(0x9E37_79B9));
+        let (px, py) = (x * m as f32, y * m as f32);
+        let pk = per.map(|v| v * m);
+        let pn = |fx: i32, fy: i32, t: u32| {
+            perlin(px * fx as f32, py * fy as f32, [pk[0] * fx, pk[1] * fy], s ^ t)
+        };
+        // bend: slow along the layers, slower across
+        let yb = py + (pn(1, 1, 0x3B1D) - 0.5) * 2.0 * k.warp + (pn(3, 1, 0x1F0A) - 0.5) * 0.6 * k.warp;
+        let yy = irregular_p(yb, k.irr, s ^ 0x5EED, pk[1]);
+        let l0 = yy.floor();
+        // chips: pieces of each ledge along x, each shifting the layer boundary
+        let (mut o, mut cid, mut cdx) = (0.0f32, 0u32, 1.0f32);
+        if k.chips > 0.0 {
+            let lh = row_hash(wrap(l0 as i32, pk[1]), s ^ 0xC41F);
+            let cp = (pk[0] as f32 * k.chips).round() as i32;
+            // ragged chip ends: the cut wanders across the layer
+            let jag = (pn(1, 4, 0x2D93) - 0.5) * 1.2 + (pn(2, 9, 0x4AC3) - 0.5) * 0.5;
+            let cx = irregular_p(px * k.chips + u01(lh) * 7.0 + jag, 0.6, lh, cp);
+            let ci = cx.floor() as i32;
+            cid = col_hash(wrap(ci, cp), lh);
+            o = (u01(cid) - 0.5) * 2.0 * k.shift;
+            let f = cx - cx.floor();
+            cdx = f.min(1.0 - f) / k.chips; // to the chip end, in layers
+        }
+        let yc = yy - o;
+        let li = yc.floor();
+        let t = yc - li;
+        let lid = row_hash(wrap(li as i32, pk[1]), s ^ 0x7A11);
+        // plate: own level, tilted down away from its ledge
+        let ph = (1.0 - k.dip) * (0.25 + 0.5 * u01(lid)) + k.dip * (1.0 - t);
+        h += ph * amp;
+        tot += amp;
+        let w = (k.width * (0.6 + 0.8 * pn(2, 1, 0x6C0D))).max(1e-4);
+        let near = (1.0 - (1.0 - t).min(t * 4.0) / w).max(0.0); // under the ledge, faint above it
+        // the broken end of a chip, along the upper half of its plate
+        let end = if k.shift > 0.0 && t < 0.5 { 0.5 * (1.0 - cdx / w).max(0.0) } else { 0.0 };
+        out.line = out.line.max(near.max(end).powi(2) * amp);
+        if l == 0 {
+            out.id = u01(lid);
+            out.t = t;
+            out.chip = u01(cid);
+        }
+        amp *= k.fade;
+        m *= 2;
+    }
+    out.h = (h / tot.max(1e-6)).clamp(0.0, 1.0);
+    out
+}
+
 /// Parameters of [`rosettes`].
 #[derive(Clone, Copy, Debug)]
 pub struct RosP {
@@ -2269,5 +2364,36 @@ mod ros_density_tests {
         // `round` shoulders the cells: h drops, line (colour) does not move
         let r = creases(0.37, 0.81, per, 7, CreaseP { round: 0.3, ..k });
         assert!(r.h <= one(3).h && r.line == one(3).line);
+    }
+
+    #[test]
+    fn strata_are_periodic_stepped_layers() {
+        let k = StrataP {
+            irr: 0.6,
+            warp: 0.5,
+            chips: 3.0,
+            shift: 0.35,
+            dip: 0.6,
+            width: 0.1,
+            levels: 3,
+            fade: 0.55,
+        };
+        let per = [4, 7];
+        let (mut steps, mut ids) = (0, std::collections::BTreeSet::new());
+        for i in 0..4000 {
+            let (x, y) = (u01(hash_u32(i)) * 4.0, u01(hash_u32(i ^ 0xABCD)) * 7.0);
+            let a = strata(x, y, per, 7, k);
+            let b = strata(x + 4.0, y - 7.0, per, 7, k);
+            assert!((a.h - b.h).abs() < 1e-3 && (a.line - b.line).abs() < 1e-3, "{x} {y}");
+            assert!((0.0..=1.0).contains(&a.h) && (0.0..=1.0).contains(&a.line));
+            assert!((0.0..1.0).contains(&a.t));
+            ids.insert((a.id * 1e6) as u32);
+            // a ledge: h jumps across a small step up the layers
+            let c = strata(x, y + 0.02, per, 7, StrataP { levels: 1, ..k });
+            let d = strata(x, y, per, 7, StrataP { levels: 1, ..k });
+            steps += ((c.h - d.h).abs() > 0.1) as i32;
+        }
+        assert!(ids.len() >= 5, "{}", ids.len());
+        assert!(steps > 20, "{steps}");
     }
 }

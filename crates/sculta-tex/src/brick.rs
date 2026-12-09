@@ -239,6 +239,43 @@ pub const BRICKS: &[Brick] = &[
         },
     },
     Brick {
+        name: "strata",
+        params: &[
+            i("chips", 2.0, 0.0, 16.0),
+            r("shift", 0.3, 0.0, 1.0),
+            r("dip", 0.5, 0.0, 1.0),
+            r("warp", 0.3, 0.0, 4.0),
+            i("levels", 2.0, 1.0, 4.0),
+        ],
+        fields: &[("h", 0, 1), ("line", 1, 1), ("id", 2, 1), ("t", 3, 1)],
+        vec2: false,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &[],
+        prep: None,
+        fold: None,
+        eval: |a, k, o| {
+            let v = noise::strata(
+                a.x,
+                a.y,
+                a.c.per,
+                a.seed,
+                noise::StrataP {
+                    irr: 0.6,
+                    warp: k[3],
+                    chips: k[0],
+                    shift: k[1],
+                    dip: k[2],
+                    width: 0.1,
+                    levels: k[4] as u32,
+                    fade: 0.55,
+                },
+            );
+            o[..4].copy_from_slice(&[v.h, v.line, v.id, v.t]);
+        },
+    },
+    Brick {
         name: "bricks",
         params: BOND,
         fields: BOND_FIELDS,

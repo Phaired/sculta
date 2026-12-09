@@ -526,6 +526,13 @@ fn tile_warns_when_the_frequency_changes() {
         ));
         assert!(r < 2.5, "{e}: seam {r}");
     }
+    // turned before a stretch: few angles keep the low frequency, the nearest that repeats wins
+    let low = w("rot(pos, 25)*vec(4, 14)");
+    assert!(low.iter().any(|m| m.contains("25° turns to 26.6°")), "{low:?}");
+    let r = seam_ratio("size 64 tile\nbase = rgb(voronoi(rot(pos, 25)*vec(4, 14)).edge)");
+    assert!(r < 2.5, "low: seam {r}");
+    let r = seam_ratio("size 64 tile\nbase = rgb(strata(rot(pos, 25)*vec(4, 14), levels=3).h)");
+    assert!(r < 2.5, "strata: seam {r}");
     assert!(w("pos*0.3").iter().any(|m| m.contains("whole periods")));
     assert!(w("rot(pos*4, 45)").is_empty());
     assert!(w("pos*4.2").is_empty());
