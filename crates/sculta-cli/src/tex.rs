@@ -48,7 +48,7 @@ pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>,
     let (baked, report) = sculta_tex::bake_glb(&glb, base_dir, &opts(fs))?;
     std::fs::write(path, baked).map_err(|e| format!("cannot write '{}': {e}", path.display()))?;
     let line = report.summary();
-    Ok(Some(if fs.draft { line.replacen("tex:", "tex (draft: <=512 px, aa 1; drop --draft for the final GLB):", 1) } else { line }))
+    Ok(Some(if fs.draft { line.replacen("tex:", "tex (draft: <=512 px except roomy surface atlases, aa 1; drop --draft for the final GLB):", 1) } else { line }))
 }
 
 /// Textured preview of the scene (or its last part) written to `png`: framed by `view`

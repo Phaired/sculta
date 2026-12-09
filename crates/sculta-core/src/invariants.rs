@@ -824,7 +824,7 @@ pub fn lint_part_invariants(
                 severity: LintSeverity::Warn,
                 code: "EXTREME_ASPECT".into(),
                 part: name.into(),
-                message: format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1)"),
+                message: format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1) of the part's box{}; `| allow(\"thin\")` silences it when meant", if inv.components > 1 { format!(", taken over its {} shells", inv.components) } else { String::new() }),
             });
         }
     }

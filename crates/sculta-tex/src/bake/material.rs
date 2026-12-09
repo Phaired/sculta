@@ -262,8 +262,28 @@ pub(super) fn bake_material(
             first_chart += nc as u32;
         }
         // the header size is the atlas side (no automatic increase: the charts share it)
-        let res = pot_size(size, max_size);
-        let surf = Surface::build_ao(&tris, res, tile_m, seed, c0.uses_ao)?;
+        let mut res = pot_size(size, max_size);
+        // A draft atlas keeps room for its charts: at least ~24 px per chart side, and doubled
+        // while they do not fit, up to the final size. At 512 px a crumpled or displaced surface
+        // either failed where the final bake passed or showed white specks on sub-texel charts.
+        let final_res = pot_size(if tex.size > 0 { tex.size } else { c0.size }.max(size), AUTO_SIZE_MAX);
+        if opts.draft {
+            let need = ((first_chart as f32).sqrt() * 24.0).ceil() as u32;
+            let raised = pot_size(need.max(res), final_res.max(res));
+            if raised > res {
+                warn.push(format!("'{name}': draft atlas raised to {raised}px for {first_chart} UV charts"));
+                res = raised;
+            }
+        }
+        let surf = loop {
+            match Surface::build_ao(&tris, res, tile_m, seed, c0.uses_ao) {
+                Err(e) if opts.draft && e.contains("do not fit") && res < final_res => {
+                    res *= 2;
+                    warn.push(format!("'{name}': draft atlas raised to {res}px ({e} at {}px)", res / 2));
+                }
+                other => break other?,
+            }
+        };
         if surf.overlap > 0 {
             warn.push(format!(
                 "'{name}': {} texels are claimed by two UV charts (overlapping UVs)",

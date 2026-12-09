@@ -159,17 +159,17 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/sculta_pipe.gbnf
 /// Keeps core MCP tool schemas strictly under 800 tokens; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"Sculta-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if c] (a mesh list pipes as its union; add/cut/union([..])); math +-*/% sqrt sin cos atan2 abs pi; more math/loops/logic: topic lang; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
-Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, rot=(rx,ry,rz)):
+Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, at at.z+Z with at=, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32) (open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],t=0,segs=24) (every section is resampled to segs points, 8..128) sheet([[(x,y,z),...],...],t=0.02 centred on the surface,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=,closed=false) (closed=true joins the last point to the first: a ring) thread(r0,r1,pitch,turns) text3d("T",height=,depth=) heightfield([[z,..],..],size=(w,d),base=0) (terrain block: rows along y, z = noise(x,y=0,z=0,seed=,oct=1) -1..1) cushion(w,d,h,seam=0.15,round=0.5,tufts=(nx,ny),depth=0.4,pleats=false) (pillow/capitonné, pleats: chesterfield folds; centred)
 Ops (| or op(m,...); add/cut take at=):
-add(b,at=) cut(b,at=) (at=(x,y,z)|[...]: absolute world positions of b, not offsets from the base) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
+add(b,at=) cut(b,at=) (at=(x,y,z)|[...] moves b's own origin to each world point, not relative to the base; a z0= on b adds to at.z; a cut that removes nothing warns) intersect(b) mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) (degrees, right-hand: rot(0,0,90) takes +X to +Y; X then Y then Z, about the world origin; prim rot= turns about its own centre; sin/cos take radians: sin(rad(30))) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]) (sRGB 0..1, as #hex),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),emissive_strength=1 (emissive >1 sets it),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() allow("intersect"|"shells"|"thin"|"floating"|"gap") (lint: intended) group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
 Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). First model: topic start.
-Topics (inspect): start(worked example) deform(solidify,deform,displace) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) tex(mat tex=)"#;
+Topics (inspect): start(worked example) deform(solidify,deform,displace) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst) rig(joint,socket) tex(mat tex=)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -237,6 +237,16 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Pass `scene: true` to MCP `export` (or `--scene` in `sculta eval` / `sculta render` / `sculta draw`) to export ALL named parts & instances together (`.glb`/`.blend` hierarchy, `.obj` `o <name>` groups, multi-`<object>` `.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg` previews). Without `--scene`, only the last-modified part exports.\n\
              - Prefix temporary/helper meshes with `_` (e.g. `_bar = ...`) so they stay local and do not appear in `scene.parts` or `scene: true` exports; remove an existing named part or instance set with `del(\"name\")`."
         ),
+        "rig" | "joint" | "joints" => Ok(
+            "Sculta-Pipe // Rig-ready GLB (groups that move, for Godot/Unity/Unreal/Blender):\n\
+             - A moving assembly is a group: `arm = box(...) | group(\"base/boom/arm\")` nests nodes base > boom > arm; every part of a group moves with it.\n\
+             - `joint(\"base/boom\", \"hinge\", axis=(0,1,0), at=(x,y,z), limits=(-30, 60))` — types fixed, hinge (default), slider, ball; axis and at in the script frame (Z up, world, not relative to the parent); limits in degrees (slider: script units); `spin=0.5` adds a looping `spin_loop` clip (turns per second). Without at= the joint turns about the world origin (warned).\n\
+             - The group node's origin is moved to its pivot (world placement unchanged), so rotating the node in an engine turns it about the hinge. `joint(path, \"fixed\", at=(x,y,z))` sets a pivot that does not move.\n\
+             - `socket(\"bucket_tip\", at=(x,y,z), group=\"base/boom/arm\")` — an empty attachment node that follows the group.\n\
+             - The GLB node extras `sculta` carry it: `joint.type`, `joint.axis` (glTF frame, Y up), `joint.axis_script`, `pivot` (glTF), `pivot_script`, `limits_deg`/`limits_m`, `spin_rps`.\n\
+             - Check a pose before exporting: rotate copies by hand (`| rot(...)` about the pivot: `| move(-px,-py,-pz) | rot(0,ang,0) | move(px,py,pz)`) in a scratch script; the CLI has no pose command yet.\n\
+             - Give a group a name that is not a part's name (`boom_assy`), or engines see two nodes with one name (warned)."
+        ),
         "tex" | "texture" | "textures" => Ok(
             "Sculta-Pipe // Procedural textures (.ftex, baked into GLB by `tex` builds, auto UVs):\n\
              - `mat(name, tex=\"f.ftex\", seed=1, variants=1, tile=0.5, size=px, order=, <param>=v|[per-instance])` — tex: path (from the script's dir) or inline source if it has `=` (lines split by `;`/`\\n`). tile: one tile's length in script units. along=\"long\"|x|y|z: image x along that axis. detail=\"d.ftex\": relief tile every detail_tile=0.1. origin=(x,y,z): tile start.\n\
@@ -264,8 +274,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "lang" => Ok(
             "Sculta-Pipe // Language (values, loops, logic):\n\
-             - Loops: `[e for x in range(a, b, step) for (u, v) in pts if c]` — clauses nest left to right (later ones may use earlier variables); iterate `range(...)` or any list; `(a, b)` unpacks tuples; `if` filters. Limits: 512 items per clause, 8192 iterations per script, 16 clauses.\n\
-             - Other limits (errors past them): 2048 def calls per script, def recursion 16, 512 meshes per `union/add/group([...])` and per `at=[...]`, 256 points per `tube`/`deform(\"curve\")` path, sphere rings ≤48 (clamped), 4096 statements, 200000 faces per part, 64 characters per `text3d`, expression nesting 128. `lint --report-disjoint` checks at most 4096 part pairs.\n\
+             - Loops: `[e for x in range(a, b, step) for (u, v) in pts if c]` — clauses nest left to right (later ones may use earlier variables); iterate `range(...)` or any list; `(a, b)` unpacks tuples; `if` filters. Limits: 512 items per clause, 65536 iterations per script, 16 clauses.\n\
+             - Other limits (errors past them): 16384 def calls per script, def recursion 16, 512 meshes per `union/add/group([...])` and per `at=[...]`, 256 points per `tube`/`deform(\"curve\")` path, sphere rings ≤48 (clamped), 4096 statements, 200000 faces per part, 64 characters per `text3d`, expression nesting 128. `lint --report-disjoint` checks at most 32768 part pairs (other lints 4096).\n\
              - Logic: `== != < <= > >=` (chain: `0 < x <= 1`), `x in xs`, `x not in xs`, `and or not` (right side skipped when the left decides), `a if c else b` (lazy: only the chosen branch runs, so a recursive def can stop).\n\
              - Macros: `def f(m, d=1) = m | move(0, 0, d)`; call `f(box(1,1,1), 2)` or pipe `box(1,1,1) | f(2)` (piped value is the first argument). Recursion depth 16. Block form with locals: `def pied(x, h=0.4):` then lines `r = 0.02` (`let` optional) and a last `return cyl(r, h, z0=0) | move(x, 0, 0)` (or on one line: `def f(w): t = 0.03; return box(w, w, t)`); locals vanish after the call, the block runs until its `return` line. `let x = 1` at top level is `x = 1`.\n\
              - Lists: `xs[i]` (no space before `[`; negative from the end), `xs[a:b:step]`, `len concat(a, b) sum rev range(n) linspace(a, b, n) enumerate(xs) zip(a, b) min max` (`+` does not join lists).\n\

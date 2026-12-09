@@ -143,7 +143,7 @@ fn limits_and_errors() {
     // per-clause cap still applies
     assert!(err("xs = [i for i in range(513)]").contains("exceeds limit"));
     // the total bounds the product of nested clauses
-    assert!(err("xs = [(a, b) for a in range(200) for b in range(200)]").contains("total list comprehension"));
+    assert!(err("xs = [(a, b) for a in range(300) for b in range(300)]").contains("total list comprehension"));
     assert!(err("xs = [a for (a, b) in [(1, 2, 3)]]").contains("unpack"));
     assert!(err("xs = [a for a in 3]").contains("expected range(...) or a list"));
     assert!(err("xs = [a for a in range(3) if]").contains("missing condition"));
