@@ -809,7 +809,7 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
-    "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
+    "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "joint", "socket", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "cushion", "str",
 ];
 
@@ -900,7 +900,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
-        "group" => &["path", "name", "parts", "children"],
+        "group" => &["path", "name", "parts", "children", "pivot"],
+        "joint" => &["group", "path", "type", "axis", "at", "pivot", "limits", "spin"],
+        "socket" => &["name", "at", "group", "parent"],
         "inst" | "instance" => &["part", "mesh", "proto", "at", "pos", "rot", "rotate", "scale", "group", "parent", "name"],
         "units" | "unit" => &["name", "unit"],
         "undo" => &[],
@@ -2935,11 +2937,17 @@ impl<'a> Parser<'a> {
                     .ok_or(format!("{ctx}: missing group path (e.g. group(\"pavilion/drum\", [\"a\", \"b\"]))"))?
                     .as_str(&ctx)?
                     .to_string();
-                let parts_val = kw
-                    .get("parts")
-                    .or_else(|| kw.get("children"))
-                    .or_else(|| pos.get(1))
-                    .ok_or(format!("{ctx}: missing parts list (e.g. [\"a\", \"b\"])"))?;
+                if let Some(pv) = kw.get("pivot") {
+                    let p = pv.as_vec3(&ctx)?;
+                    self.scene.rig.group_mut(&path).pivot = Some(p);
+                }
+                let parts_val = kw.get("parts").or_else(|| kw.get("children")).or_else(|| pos.get(1));
+                let Some(parts_val) = parts_val else {
+                    if kw.contains_key("pivot") {
+                        return Ok(Val::Num(0.0));
+                    }
+                    return Err(format!("{ctx}: missing parts list (e.g. [\"a\", \"b\"])"));
+                };
                 let mut count = 0usize;
                 match parts_val {
                     Val::Str(s) => {
@@ -2956,6 +2964,94 @@ impl<'a> Parser<'a> {
                     _ => return Err(format!("{ctx}: parts must be a part name string or list of part name strings")),
                 }
                 return Ok(Val::Num(count as f64));
+            }
+            // `joint("wheel/rotor", "hinge", axis=(0,0,1), at=(x,y,z), limits=(lo,hi), spin=0.5)`:
+            // articulation hints (glTF extras) on a group node; `at` is its pivot, `spin` a looping clip.
+            "joint" => {
+                let path = pos
+                    .first()
+                    .or_else(|| kw.get("group"))
+                    .or_else(|| kw.get("path"))
+                    .ok_or(format!("{ctx}: missing group path (e.g. joint(\"wheel/rotor\", \"hinge\", axis=(0,0,1)))"))?
+                    .as_str(&ctx)?
+                    .to_string();
+                let kind = match kw.get("type").or_else(|| pos.get(1)) {
+                    Some(v) => {
+                        let s = v.as_str(&ctx)?;
+                        Some(sculta_core::rig::JointKind::parse(s).ok_or(format!(
+                            "{ctx}: unknown joint type '{s}' (fixed, hinge, slider, ball)"
+                        ))?)
+                    }
+                    None => None,
+                };
+                let axis = kw.get("axis").map(|v| v.as_vec3(&ctx)).transpose()?;
+                if axis.is_some_and(|a| a.len() < 1e-9) {
+                    return Err(format!("{ctx}: axis must be non-zero"));
+                }
+                let at = kw.get("at").or_else(|| kw.get("pivot")).map(|v| v.as_vec3(&ctx)).transpose()?;
+                let limits = match kw.get("limits") {
+                    Some(Val::List(xs)) if xs.len() == 2 => {
+                        let (a, b) = (xs[0].as_num(&ctx)?, xs[1].as_num(&ctx)?);
+                        if a > b {
+                            return Err(format!("{ctx}: limits must be (low, high)"));
+                        }
+                        Some([a, b])
+                    }
+                    Some(_) => return Err(format!("{ctx}: limits must be (low, high)")),
+                    None => None,
+                };
+                let spin = kw.get("spin").map(|v| v.as_num(&ctx)).transpose()?;
+                if spin.is_some_and(|r| !r.is_finite()) {
+                    return Err(format!("{ctx}: spin must be a finite number of turns per second"));
+                }
+                let leaf = sculta_core::rig::clean_path(&path).rsplit('/').next().unwrap_or("").to_string();
+                if self.scene.get_part(&leaf).is_ok() {
+                    self.scene.eval_warnings.push(format!(
+                        "{ctx}: group '{path}' ends with the part name '{leaf}'; engines then see two nodes '{leaf}' (rename the group, e.g. '{leaf}_assy')"
+                    ));
+                }
+                let g = self.scene.rig.group_mut(&path);
+                g.joint = kind.or(g.joint).or(Some(sculta_core::rig::JointKind::Hinge));
+                if axis.is_some() {
+                    g.axis = axis;
+                }
+                if at.is_some() {
+                    g.pivot = at;
+                }
+                if limits.is_some() {
+                    g.limits = limits;
+                }
+                if spin.is_some() {
+                    g.spin = spin;
+                }
+                if g.pivot.is_none() {
+                    self.scene.eval_warnings.push(format!(
+                        "{ctx}: joint '{path}' has no pivot; it turns about the world origin (give at=(x, y, z))"
+                    ));
+                }
+                return Ok(Val::Bool(true));
+            }
+            // `socket("ball_drop", at=(x,y,z), group="wheel/rotor")`: an empty attachment node.
+            "socket" => {
+                let name = pos
+                    .first()
+                    .or_else(|| kw.get("name"))
+                    .ok_or(format!("{ctx}: missing socket name"))?
+                    .as_str(&ctx)?
+                    .to_string();
+                let at = kw
+                    .get("at")
+                    .or_else(|| pos.get(1))
+                    .ok_or(format!("{ctx}: missing at=(x, y, z)"))?
+                    .as_vec3(&ctx)?;
+                let group = kw
+                    .get("group")
+                    .or_else(|| kw.get("parent"))
+                    .or_else(|| pos.get(2))
+                    .map(|v| v.as_str(&ctx).map(sculta_core::rig::clean_path))
+                    .transpose()?;
+                self.scene.rig.sockets.insert(name, sculta_core::rig::Socket { at, group });
+                return Ok(Val::Bool(true));
             }
             "inst" | "instance" => {
                 let proto = kw

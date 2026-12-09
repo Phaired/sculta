@@ -124,6 +124,7 @@ impl ContactMesh<'_> {
 struct SceneSnapshot {
     parts: BTreeMap<String, Arc<CachedPart>>,
     part_groups: BTreeMap<String, String>,
+    rig: crate::rig::Rig,
     instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     consumed_operands: BTreeSet<String>,
@@ -164,6 +165,8 @@ pub struct Observation {
 pub struct Scene {
     parts: BTreeMap<String, Arc<CachedPart>>,
     part_groups: BTreeMap<String, String>,
+    /// Group pivots, joint hints, sockets and spin rates for rig-ready glTF export.
+    pub rig: crate::rig::Rig,
     instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     consumed_operands: BTreeSet<String>,
@@ -211,6 +214,7 @@ impl Scene {
         Self {
             parts: BTreeMap::new(),
             part_groups: BTreeMap::new(),
+            rig: crate::rig::Rig::default(),
             instances: BTreeMap::new(),
             scalars: BTreeMap::new(),
             consumed_operands: BTreeSet::new(),
@@ -602,7 +606,13 @@ impl Scene {
             .iter()
             .map(|(name, entry)| (name.as_str(), self.node_extras(&entry.mesh, &entry.inv)))
             .collect();
-        crate::export_opts::add_glb_provenance(&glb, self.unit, &extras).map_err(SceneError::OpFailed)
+        let glb = crate::export_opts::add_glb_provenance(&glb, self.unit, &extras).map_err(SceneError::OpFailed)?;
+        if self.rig.is_empty() {
+            return Ok(glb);
+        }
+        let (glb, _warnings) =
+            crate::rig::apply_rig(&glb, &self.rig, opts.yup, self.unit.meters_per_unit()).map_err(SceneError::OpFailed)?;
+        Ok(glb)
     }
 
     /// Iterate named parts followed by lightweight instances, including each world placement.
@@ -641,6 +651,17 @@ impl Scene {
         out.query_notes = self.query_notes.clone();
         out.eval_warnings = self.eval_warnings.clone();
         out.unit = self.unit;
+        out.rig = self.rig.clone();
+        for g in out.rig.groups.values_mut() {
+            if let Some(axis) = g.axis {
+                let base = g.pivot.unwrap_or(Vec3::ZERO);
+                g.axis = Some(map(base + axis) - map(base));
+            }
+            g.pivot = g.pivot.map(&map);
+        }
+        for s in out.rig.sockets.values_mut() {
+            s.at = map(s.at);
+        }
 
         for node in self.placed_nodes() {
             let mut mesh = node.world_mesh().into_owned();
@@ -791,6 +812,7 @@ impl Scene {
         SceneSnapshot {
             parts: self.parts.clone(),
             part_groups: self.part_groups.clone(),
+            rig: self.rig.clone(),
             instances: self.instances.clone(),
             scalars: self.scalars.clone(),
             consumed_operands: self.consumed_operands.clone(),
@@ -805,6 +827,7 @@ impl Scene {
     fn restore_snapshot(&mut self, snap: SceneSnapshot) {
         self.parts = snap.parts;
         self.part_groups = snap.part_groups;
+        self.rig = snap.rig;
         self.instances = snap.instances;
         self.scalars = snap.scalars;
         self.consumed_operands = snap.consumed_operands;
