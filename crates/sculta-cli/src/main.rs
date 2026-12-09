@@ -666,7 +666,7 @@ fn main() {
                     );
                 }
             }
-            #[allow(unused_mut)]
+            #[cfg_attr(not(feature = "tex"), expect(unused_mut, reason = "only the tex bake sets it"))]
             let mut tex_kb: Option<u64> = None;
             let fail_output = |msg: String| -> ! {
                 if as_json || verdict {
@@ -879,7 +879,7 @@ fn verdict_json(obs: &sculta_core::Observation, floating: &[String], textured: b
 }
 
 /// Weight in KB from the bake summary line (`tex: N materials baked, 1049 KB, ...`).
-#[allow(dead_code)]
+#[cfg(feature = "tex")]
 fn tex_line_kb(line: &str) -> Option<u64> {
     line.split(", ").find_map(|f| f.strip_suffix(" KB").and_then(|n| n.trim().parse().ok()))
 }

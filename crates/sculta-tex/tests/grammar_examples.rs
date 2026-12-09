@@ -10,7 +10,7 @@ fn repo_files(ext: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(&d).expect("read repo dir").flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
@@ -33,7 +33,7 @@ fn gbnf_derives_every_ftex_file_of_the_repo() {
     assert!(files.len() >= 30, "found {}", files.len());
     let mut bad = vec![];
     for p in &files {
-        let src = std::fs::read_to_string(p).unwrap();
+        let src = std::fs::read_to_string(p).expect("read file");
         // Only files the parser takes (the gallery may hold drafts that are meant to fail).
         if sculta_tex::check(&src).is_ok() && !g.accepts_big(&src) {
             // name the first line the grammar refuses on its own, to point at the gap
@@ -41,7 +41,7 @@ fn gbnf_derives_every_ftex_file_of_the_repo() {
             bad.push(format!("{}: {line}", p.display()));
         }
     }
-    let checked = files.iter().filter(|p| sculta_tex::check(&std::fs::read_to_string(p).unwrap()).is_ok()).count();
+    let checked = files.iter().filter(|p| sculta_tex::check(&std::fs::read_to_string(p).expect("read file")).is_ok()).count();
     assert!(checked * 10 >= files.len() * 9, "only {checked} of {} files parse", files.len());
     assert!(bad.is_empty(), "GBNF rejects {} of {} files:\n{}", bad.len(), files.len(), bad.join("\n"));
 }

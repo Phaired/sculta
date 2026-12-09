@@ -10,8 +10,8 @@ fn run(args: &[&str], stdin_data: &str) -> (i32, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn sculta");
-    child.stdin.take().unwrap().write_all(stdin_data.as_bytes()).unwrap();
-    let out = child.wait_with_output().unwrap();
+    child.stdin.take().expect("stdin").write_all(stdin_data.as_bytes()).expect("write stdin");
+    let out = child.wait_with_output().expect("wait for sculta");
     (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned())
 }
 

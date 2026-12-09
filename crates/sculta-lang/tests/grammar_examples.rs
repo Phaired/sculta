@@ -13,7 +13,7 @@ pub fn repo_files(ext: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root];
     while let Some(d) = stack.pop() {
-        for e in std::fs::read_dir(&d).unwrap().flatten() {
+        for e in std::fs::read_dir(&d).expect("read repo dir").flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
             if p.is_dir() {
@@ -36,7 +36,7 @@ fn gbnf_derives_every_sculta_script_of_the_repo() {
     assert!(files.len() >= 20, "found {}", files.len());
     let bad: Vec<String> = files
         .iter()
-        .filter(|p| !g.accepts_big(&std::fs::read_to_string(p).unwrap()))
+        .filter(|p| !g.accepts_big(&std::fs::read_to_string(p).expect("read script")))
         .map(|p| p.display().to_string())
         .collect();
     assert!(bad.is_empty(), "GBNF rejects {} of {} scripts:\n{}", bad.len(), files.len(), bad.join("\n"));

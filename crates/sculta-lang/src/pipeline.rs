@@ -869,7 +869,7 @@ fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn
         }
         let (u, v) = ((a - p) * (1.0 / la), (b - p) * (1.0 / lb));
         let theta = u.dot(v).clamp(-1.0, 1.0).acos(); // interior angle at the corner
-        if theta > std::f64::consts::PI - 1e-6 || theta < 1e-6 {
+        if !(1e-6..=std::f64::consts::PI - 1e-6).contains(&theta) {
             out.push(p); // straight (or a hairpin: nothing to round)
             continue;
         }

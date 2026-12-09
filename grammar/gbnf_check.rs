@@ -1,7 +1,7 @@
 //! Minimal GBNF interpreter for tests (literals, char classes, groups, ? * +, alternation, rule
 //! refs, backtracking): enough to check that scripts are derivable from the grammars in this
 //! folder. Shared by the sculta-lang and sculta-tex tests through `#[path]`.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test crate uses part of the helper")]
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -189,9 +189,9 @@ impl Gbnf {
             std::thread::Builder::new()
                 .stack_size(1 << 30)
                 .spawn_scoped(sc, || self.accepts(src))
-                .unwrap()
+                .expect("spawn the matcher thread")
                 .join()
-                .unwrap()
+                .expect("matcher thread panicked")
         })
     }
 }
