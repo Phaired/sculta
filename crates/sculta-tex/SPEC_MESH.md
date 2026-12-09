@@ -18,10 +18,10 @@ Ball (`n` points out from the centre): seams `1 - smoothstep(0.01, 0.02, min(abs
 - `strands(p, len=3, width=0.12, angle=90, flow=0.35, freq=2, taper=0.8, n=2, field=0)`: fibres along `angle` (deg), bent by a flow noise (`freq` per image; same `field`, same flow) → `.h`, `.t` (root 0 → tip 1), `.id`, `.mask`, `.root`, `.dir`.
 - `panels(p, depth=4, min=0.12, gap=0.02, bevel=0.02)`: plating, cells halved `depth` times → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.size`, `.level`.
 - `rosettes(p, n=5, size=0.3, width=0.55, open=0.4, dots=0, gap=0.08, vary=0.4, warp=0.3, solo=0.1, flecks=0.5)`: leopard `.ring`, `.inner`, `.spot`; jaguar `dots`; giraffe `.patch`; `.id`, `.d`, `.center`. `rosettes(wpos*14)`: on the surface, no repeat (fur: no `tile`, hairs on `pos`).
-- `herringbone(p, n=4, mortar=0.04, bevel=0.04)`: planks n × 1 → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.dir`. `chevron(p, …)`: in a V.
+- `herringbone(p, n=4, mortar=0.04, bevel=0.04)`: planks n × 1 → `.mask`, `.id`, `.edge`, `.local`, `.center`, `.dir`. `chevron(p, …)`: same, in a V.
 - `dist(mask)`: signed distance (uv) to `mask > 0.5`; `outline(mask, w=0.004)`.
 - `shadow(h, dir=vec(1,1), len=0.1, soft=0.02)`: 0..1 cast along `dir`, height 1 → `len` uv.
-- `dither(t, levels=2, cell=1)`: Bayer 8×8, `cell` px (pixel art).
+- `dither(t, levels=2, cell=1)`: Bayer 8×8 (pixel art).
 
 ## Look headers
 `filter nearest` (crisp texels), `lossless` (base PNG), `unlit` (no lighting).

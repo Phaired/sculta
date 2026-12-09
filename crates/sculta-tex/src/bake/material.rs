@@ -207,6 +207,11 @@ pub(super) fn bake_material(
             "shift= of '{name}' ignored: it offsets a single repeating tile (a tiling texture, variants=1, no per-face input)"
         ));
     }
+    if tex.origin.is_some() && !one_tile {
+        warn.push(format!(
+            "origin= of '{name}' ignored: it places a single repeating tile (a tiling texture, variants=1, no per-face input)"
+        ));
+    }
     let mode = if c0.tile {
         Layout::All
     } else {
@@ -327,15 +332,39 @@ pub(super) fn bake_material(
                 crate::noise::u01(crate::noise::hash_u32(h ^ 1)),
             ]
         };
+        // `origin=`: every face's UVs start at that world point (its UV, by the face's own
+        // affine map), so joints line up across faces and parts
+        let start = |g: &Geo| -> Vec<[f32; 2]> {
+            let Some(o) = tex.origin else {
+                return vec![[0.0; 2]; g.uvc.len() / 3];
+            };
+            let o = if is_yup { [o[0], o[2], -o[1]] } else { o };
+            let (chart, nc) = charts(g);
+            let mut at: Vec<Option<[f32; 2]>> = vec![None; nc];
+            for (t, &c) in chart.iter().enumerate() {
+                if at[c as usize].is_none() {
+                    at[c as usize] = uv_at(&g.pcw[t * 3..t * 3 + 3], &g.uvc[t * 3..t * 3 + 3], o);
+                }
+            }
+            chart
+                .iter()
+                .map(|&c| at[c as usize].unwrap_or([0.0; 2]))
+                .collect()
+        };
         let uvs = geo
             .iter()
             .map(|g| {
+                let st = start(g);
                 g.uvc
                     .iter()
                     .zip(&g.lab)
-                    .map(|(uv, &l)| {
-                        let o = off(l);
-                        [uv[0] / tile_m + o[0], uv[1] / tile_m + o[1]]
+                    .enumerate()
+                    .map(|(k, (uv, &l))| {
+                        let (o, s) = (off(l), st[k / 3]);
+                        [
+                            (uv[0] - s[0]) / tile_m + o[0],
+                            (uv[1] - s[1]) / tile_m + o[1],
+                        ]
                     })
                     .collect()
             })
@@ -1025,4 +1054,30 @@ pub(super) fn plan_variants(
         });
     }
     (var, variants)
+}
+
+/// UV of the point `o` by the affine map of a triangle (corners `p`, UVs `uv`), `o` projected
+/// on the triangle's plane; `None` for a degenerate triangle.
+fn uv_at(p: &[[f32; 3]], uv: &[[f32; 2]], o: [f32; 3]) -> Option<[f32; 2]> {
+    let d = |a: [f32; 3], b: [f32; 3]| {
+        [
+            (a[0] - b[0]) as f64,
+            (a[1] - b[1]) as f64,
+            (a[2] - b[2]) as f64,
+        ]
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let (e1, e2, q) = (d(p[1], p[0]), d(p[2], p[0]), d(o, p[0]));
+    // least squares: [e1 e2] (a, b) = q
+    let (a11, a12, a22) = (dot(e1, e1), dot(e1, e2), dot(e2, e2));
+    let (b1, b2) = (dot(e1, q), dot(e2, q));
+    let det = a11 * a22 - a12 * a12;
+    if det.abs() < 1e-18 {
+        return None;
+    }
+    let (a, b) = ((b1 * a22 - b2 * a12) / det, (a11 * b2 - a12 * b1) / det);
+    Some([0, 1].map(|k| {
+        (uv[0][k] as f64 + a * (uv[1][k] - uv[0][k]) as f64 + b * (uv[2][k] - uv[0][k]) as f64)
+            as f32
+    }))
 }

@@ -2146,3 +2146,23 @@ fn bake_cache_gives_the_same_bytes_and_report() {
     assert!(run(Some(&dir)).0 == fresh.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bake_origin_starts_every_face_at_one_point() {
+    // a unit cube centred on 0, tile 0.4 m from (0.15, 0.15, 0.15): every face plane lies 0.35 or
+    // 0.65 m from it, so each UV falls on 1/8 + k/4 of a tile, whatever the face's own frame
+    let (g, _) = bake(&textured(
+        make_box(1.0, 1.0, 1.0, 1),
+        TexRef {
+            tile: 0.4,
+            origin: Some([0.15, 0.15, 0.15]),
+            ..tex(TILE)
+        },
+    ));
+    for p in uvs(&g) {
+        for c in p {
+            let f = ((c - c.floor()) * 8.0).round() as i32 % 8;
+            assert!(f % 2 == 1, "uv {c} off the grid of the origin");
+        }
+    }
+}
