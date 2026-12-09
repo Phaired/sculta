@@ -563,6 +563,53 @@ impl Default for LintOptions {
     }
 }
 
+/// What `| allow(...)` can declare intended, with the lint codes each one silences.
+pub const LINT_ALLOW_KINDS: &[(&str, u8, &[&str])] = &[
+    ("intersect", 1, &["PART_INTERSECTION"]),
+    ("shells", 2, &["FLOATING_SHELL", "OVERLAPPING_SHELLS"]),
+    ("thin", 4, &["THIN_WALL", "EXTREME_ASPECT"]),
+    ("floating", 8, &["FLOATING_PART"]),
+    ("gap", 16, &["GRAZING_GAP"]),
+];
+
+/// The `allow` bit of one kind name (`"intersect"`, `"shells"`, ...).
+pub fn lint_allow_bit(kind: &str) -> Result<u8, String> {
+    LINT_ALLOW_KINDS.iter().find(|k| k.0 == kind).map(|k| k.1).ok_or_else(|| {
+        let names: Vec<&str> = LINT_ALLOW_KINDS.iter().map(|k| k.0).collect();
+        format!("unknown allow kind '{kind}' (valid: {})", names.join(", "))
+    })
+}
+
+/// True when `mask` declares the finding `code` intended.
+pub fn lint_allowed(code: &str, mask: u8) -> bool {
+    mask != 0 && LINT_ALLOW_KINDS.iter().any(|k| mask & k.1 != 0 && k.2.contains(&code))
+}
+
+/// Report order: what breaks the object first (open solids, floating or interpenetrating
+/// parts), cosmetic notes last. Unknown codes go after the known ones.
+fn lint_rank(code: &str) -> usize {
+    const ORDER: &[&str] = &[
+        "INVALID_SOLID",
+        "FLOATING_PART",
+        "PART_INTERSECTION",
+        "SELF_INTERSECTION",
+        "OVERLAPPING_SHELLS",
+        "GRAZING_GAP",
+        "FLOATING_SHELL",
+        "CONTACT_CHECK_INCOMPLETE",
+        "THIN_WALL",
+        "EXTREME_ASPECT",
+        "DEGENERATE_FACES",
+        "RAW_BOX",
+    ];
+    ORDER.iter().position(|c| *c == code).unwrap_or(ORDER.len())
+}
+
+/// Sort findings by [`lint_rank`] (stable: same-code findings keep their order).
+pub fn sort_lint_findings(findings: &mut [LintFinding]) {
+    findings.sort_by_key(|f| lint_rank(&f.code));
+}
+
 /// A single deterministic craftsmanship lint finding.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LintFinding {
@@ -578,6 +625,9 @@ pub struct LintReport {
     pub clean: bool,
     pub findings: Vec<LintFinding>,
     pub contacts: Vec<crate::spatial::PartContact>,
+    /// Findings left out because their part declared them with `| allow(...)`.
+    #[serde(default)]
+    pub allowed: usize,
 }
 
 impl LintReport {
@@ -607,10 +657,20 @@ impl LintReport {
     /// Full formatted report for explicit `sculta lint` / MCP `inspect(lint=true)` calls.
     pub fn full_text(&self) -> String {
         let mut lines = Vec::new();
+        let allowed = if self.allowed > 0 { format!(" ({} allowed by allow())", self.allowed) } else { String::new() };
         if self.findings.is_empty() {
-            lines.push("OK lint: 0 findings".to_string());
+            lines.push(format!("OK lint: 0 findings{allowed}"));
         } else {
-            lines.push(format!("LINT: {} finding(s)", self.findings.len()));
+            // counts per code, in report order: the serious ones are seen before the list
+            let mut counts: Vec<(&str, usize)> = Vec::new();
+            for f in &self.findings {
+                match counts.iter_mut().find(|c| c.0 == f.code) {
+                    Some(c) => c.1 += 1,
+                    None => counts.push((&f.code, 1)),
+                }
+            }
+            let summary: Vec<String> = counts.iter().map(|(c, n)| format!("{n} {c}")).collect();
+            lines.push(format!("LINT: {} finding(s): {}{allowed}", self.findings.len(), summary.join(", ")));
             for f in &self.findings {
                 lines.push(format!(
                     "- [{}|{}] {}: {}",
@@ -714,7 +774,7 @@ pub fn lint_part_invariants(
             code: "FLOATING_SHELL".into(),
             part: name.into(),
             message: format!(
-                "{} disconnected shells in one part (overlap/union or split into named parts)",
+                "{} disconnected shells in one part (overlap/union, split into named parts, or `| allow(\"shells\")` if intended)",
                 inv.components
             ),
         });

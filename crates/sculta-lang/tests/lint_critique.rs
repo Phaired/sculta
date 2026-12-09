@@ -301,3 +301,33 @@ fn dag_provenance_profiles_and_text3d_zero_false_positives() {
     );
     assert!(s_gears.lint(LintOptions::default()).clean);
 }
+
+/// `| allow(...)` silences the findings a part declares intended, ranks what remains, and says
+/// how many it left out.
+#[test]
+fn allow_declares_intended_findings_and_serious_ones_come_first() {
+    let src = "table = box(1, 1, 0.05) | move(0, 0, 0.7)\n\
+               bolt = cyl(0.01, 0.1) | move(0, 0, 0.7)\n\
+               lamp = sphere(0.1) | move(0, 0, 2)\n";
+    let lint = |s: &str| {
+        let mut scene = Scene::new();
+        eval_script(&mut scene, Dialect::Pipe, s).expect("script failed");
+        scene.lint(LintOptions::default())
+    };
+    let r = lint(src);
+    let codes: Vec<&str> = r.findings.iter().map(|f| f.code.as_str()).collect();
+    assert_eq!(codes, ["FLOATING_PART", "PART_INTERSECTION"], "{}", r.full_text());
+    assert!(r.full_text().starts_with("LINT: 2 finding(s): 1 FLOATING_PART, 1 PART_INTERSECTION"));
+    let src2 = src
+        .replace("move(0, 0, 0.7)\nlamp", "move(0, 0, 0.7) | allow(\"intersect\") | mat(\"steel\")\nlamp")
+        .replace("move(0, 0, 2)\n", "move(0, 0, 2) | allow(\"floating\")\n");
+    let r = lint(&src2);
+    assert!(r.findings.is_empty() && r.allowed == 2, "{}", r.full_text());
+    assert!(r.full_text().starts_with("OK lint: 0 findings (2 allowed by allow())"));
+    let mut scene = Scene::new();
+    let e = match eval_script(&mut scene, Dialect::Pipe, "x = box(1, 1, 1) | allow(\"nope\")\n") {
+        Ok(obs) => obs.text,
+        Err(e) => e.to_string(),
+    };
+    assert!(e.contains("valid: intersect, shells, thin, floating, gap"), "{e}");
+}

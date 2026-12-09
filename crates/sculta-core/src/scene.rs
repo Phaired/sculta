@@ -2129,7 +2129,7 @@ impl Scene {
                     severity: LintSeverity::Warn,
                     code: "PART_INTERSECTION".into(),
                     part: format!("{}<->{}", a.name, b.name),
-                    message: "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                    message: "parts volumetrically interpenetrate (add clearance, boolean-union, or `| allow(\"intersect\")` on one if embedded on purpose)".into(),
                 }),
                 ContactKind::NearGap => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
@@ -2151,6 +2151,34 @@ impl Scene {
                 message: format!("{line}; seat it with on()/align() (or `eval --allow-floating` for an exploded scene)"),
             });
         }
+        // `| allow(...)`: a pair finding is dropped when either part declares it, a floating
+        // group when any of its parts does.
+        let mut allow: BTreeMap<&str, u8> = BTreeMap::new();
+        for &(name, entry) in &active_parts {
+            allow.insert(name.as_str(), entry.mesh.lint_allow);
+        }
+        for (inst_name, list) in &self.instances {
+            let mask = list.first().map_or(0, |f| f.mesh.lint_allow);
+            allow.insert(inst_name.as_str(), mask);
+            for inst in list {
+                allow.insert(inst.name.as_str(), mask);
+            }
+        }
+        let group_mask = |part: &str| {
+            floating.iter().find(|g| g.part == part).map_or(0, |g| {
+                g.parts.iter().fold(0, |m, p| m | allow.get(p.as_str()).copied().unwrap_or(0))
+            })
+        };
+        let before = findings.len();
+        findings.retain(|f| {
+            let mask = if f.code == "FLOATING_PART" {
+                group_mask(&f.part)
+            } else {
+                f.part.split("<->").fold(0, |m, p| m | allow.get(p).copied().unwrap_or(0))
+            };
+            !crate::invariants::lint_allowed(&f.code, mask)
+        });
+        let allowed = before - findings.len();
         if incomplete {
             findings.push(LintFinding {
                 severity: LintSeverity::Warn,
@@ -2160,10 +2188,12 @@ impl Scene {
             });
         }
 
+        crate::invariants::sort_lint_findings(&mut findings);
         LintReport {
             clean: findings.is_empty(),
             findings,
             contacts,
+            allowed,
         }
     }
 }

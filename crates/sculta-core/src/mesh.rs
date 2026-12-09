@@ -304,7 +304,15 @@ pub struct PolyMesh {
     pub pivot: Option<Pivot>,
     #[serde(default)]
     pub surfaces: Vec<AnalyticSurface>,
+    /// Lint findings this part declares intended (`| allow("intersect")`): bits of
+    /// [`crate::invariants::LINT_ALLOW_KINDS`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lint_allow: u8,
     next_lineage: LineageId,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 impl Default for PolyMesh {
@@ -327,6 +335,7 @@ impl PolyMesh {
             weighted_normals: true,
             pivot: None,
             surfaces: Vec::new(),
+            lint_allow: 0,
             next_lineage: 1,
         }
     }
@@ -878,6 +887,7 @@ impl PolyMesh {
         out.smooth_angle_deg = self.smooth_angle_deg;
         out.weighted_normals = self.weighted_normals;
         out.pivot = self.pivot;
+        out.lint_allow = self.lint_allow;
         out.surfaces = self.surfaces.clone();
         out.next_lineage = self.next_lineage;
         for (fi, f) in self.faces.iter().enumerate() {

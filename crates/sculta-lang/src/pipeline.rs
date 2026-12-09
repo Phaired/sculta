@@ -752,6 +752,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "pattern_linear" | "array" | "pattern_radial" | "radial" => 3,
         "decimate" | "lod" | "remesh" | "group" => 1,
         "flat" => 0,
+        "allow" => 5,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
         "vcolor" | "bake_color" => 1,
@@ -796,7 +797,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow",
 ];
 
 /// " — did you mean 'x'?" for the closest known name, plus the full list of accepted names.
@@ -949,6 +950,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "remesh" => &["voxel_size", "size"],
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
+        "allow" => &[],
         _ => return None,
     })
 }
@@ -3414,7 +3416,13 @@ impl<'a> Parser<'a> {
         kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<PolyMesh, String> {
+        // `| allow(...)` declarations ride along through later ops on the part
+        let allow = mesh.lint_allow;
         self.apply_pipe_op_inner(mesh, op_name, pos, kw, line)
+            .map(|mut out| {
+                out.lint_allow |= allow;
+                out
+            })
             .map_err(|err| attach_topic_usage_hint(op_name, err))
     }
 
@@ -3894,6 +3902,15 @@ impl<'a> Parser<'a> {
             "flat" => {
                 mesh.smooth_angle_deg = None;
                 mesh.weighted_normals = false;
+                Ok(mesh)
+            }
+            "allow" => {
+                if pos.is_empty() {
+                    return Err(format!("{ctx}: name what is intended: allow(\"intersect\", \"shells\", \"thin\", \"floating\", \"gap\")"));
+                }
+                for v in &pos {
+                    mesh.lint_allow |= sculta_core::invariants::lint_allow_bit(v.as_str(&ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+                }
                 Ok(mesh)
             }
             "pivot" => {
