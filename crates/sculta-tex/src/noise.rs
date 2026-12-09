@@ -567,6 +567,78 @@ pub fn pebble(x: f32, y: f32, per: [i32; 2], seed: u32, vary: f32) -> Pebble {
     }
 }
 
+/// Crease network of [`creases`] (distances in cell units of the first level).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Crease {
+    /// 1 on the plateaus, down to 0 at the bottom of the deepest crease.
+    pub h: f32,
+    /// Crease strength 0..1 (every level, finer ones fainter).
+    pub line: f32,
+    /// Distance to the nearest first-level crease.
+    pub edge: f32,
+    /// Random 0..1 per first-level cell.
+    pub id: f32,
+}
+
+/// Parameters of [`creases`].
+#[derive(Clone, Copy, Debug)]
+pub struct CreaseP {
+    /// Nested levels, each twice finer (1..6).
+    pub levels: u32,
+    /// Half-width of a crease, in cells of its level.
+    pub width: f32,
+    /// Strength of each finer level relative to the previous one.
+    pub fade: f32,
+    /// How far crease lines wander, in cells (0: straight Voronoi edges).
+    pub wiggle: f32,
+    /// Share of the crease length faded out (0: closed network).
+    pub breaks: f32,
+    /// Extra shoulder of the cells in `h`, in cells: 0 flat plateaus, 0.3 puffy cushions.
+    pub round: f32,
+}
+
+/// Network of fine creases between flat plateaus, cells subdivided by fainter, finer
+/// creases (grain leather, skin, dried mud, crackle glaze): `levels` warped Voronoi edge
+/// sets, each twice finer, of varying width, partly broken. Exactly periodic for `per`.
+pub fn creases(x: f32, y: f32, per: [i32; 2], seed: u32, k: CreaseP) -> Crease {
+    let mut out = Crease {
+        h: 1.0,
+        ..Crease::default()
+    };
+    let (mut amp, mut m) = (1.0f32, 1i32);
+    for l in 0..k.levels.clamp(1, 6) {
+        let s = seed.wrapping_add(l.wrapping_mul(0x9E37_79B9));
+        let (px, py) = (x * m as f32, y * m as f32);
+        let pk = per.map(|v| v * m);
+        let pn = |f: i32, t: u32| perlin(px * f as f32, py * f as f32, pk.map(|v| v * f), s ^ t);
+        // wander: a periodic displacement two lobes per cell
+        let dx = (pn(2, 0x51A7) - 0.5) * 2.0 * k.wiggle;
+        let dy = (pn(2, 0x2C4F) - 0.5) * 2.0 * k.wiggle;
+        let v = voronoi(px + dx, py + dy, pk, s, 1.0);
+        let w = (k.width * (0.55 + 0.9 * pn(3, 0x7E11))).max(1e-4);
+        let keep = if k.breaks > 0.0 {
+            let b = k.breaks.min(1.0);
+            let t = pn(2, 0x0B5E);
+            ((t - (b - 0.5) * 0.6 - 0.32) / 0.12).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let t = (v.edge / w).min(1.0);
+        // sharp at the bottom, easing into the plateau: puffy cells
+        let line = (1.0 - t) * (1.0 - t) * amp * keep;
+        out.line = out.line.max(line);
+        let r = (v.edge / (w + k.round)).min(1.0);
+        out.h = out.h.min(1.0 - (1.0 - r) * (1.0 - r) * amp * keep);
+        if l == 0 {
+            out.edge = v.edge;
+            out.id = v.id;
+        }
+        amp *= k.fade;
+        m *= 2;
+    }
+    out
+}
+
 /// Parameters of [`rosettes`].
 #[derive(Clone, Copy, Debug)]
 pub struct RosP {
@@ -2166,5 +2238,36 @@ mod ros_density_tests {
                 .fold((1.0f32, 0.0f32), |m, &x| (m.0.min(x), m.1.max(x)));
             assert!(hi < 0.25 && hi - lo < 0.15, "size {size}: {e:?}");
         }
+    }
+
+    #[test]
+    fn creases_are_periodic_plateaus_with_finer_fainter_levels() {
+        let k = CreaseP {
+            levels: 3,
+            width: 0.08,
+            fade: 0.5,
+            wiggle: 0.3,
+            breaks: 0.0,
+            round: 0.0,
+        };
+        let per = [5, 3];
+        let (mut flat, mut n) = (0, 0);
+        for i in 0..4000 {
+            let (x, y) = (u01(hash_u32(i)) * 5.0, u01(hash_u32(i ^ 0xABCD)) * 3.0);
+            let a = creases(x, y, per, 7, k);
+            let b = creases(x + 5.0, y - 3.0, per, 7, k);
+            assert!((a.h - b.h).abs() < 1e-4 && (a.line - b.line).abs() < 1e-4);
+            assert!((0.0..=1.0).contains(&a.h) && (a.h + a.line - 1.0).abs() < 1e-5);
+            flat += (a.h > 0.999) as i32;
+            n += 1;
+        }
+        // thin creases: most of the surface is plateau
+        assert!(flat * 10 > n * 3, "{flat}/{n}");
+        // a lone finer level is at most `fade` deep
+        let one = |levels| creases(0.37, 0.81, per, 7, CreaseP { levels, ..k });
+        assert!(one(3).line >= one(1).line);
+        // `round` shoulders the cells: h drops, line (colour) does not move
+        let r = creases(0.37, 0.81, per, 7, CreaseP { round: 0.3, ..k });
+        assert!(r.h <= one(3).h && r.line == one(3).line);
     }
 }

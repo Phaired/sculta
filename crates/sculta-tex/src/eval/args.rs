@@ -297,8 +297,39 @@ impl Cx {
             }
             "rot" => {
                 let (p, _, lp) = self.typed(name, "p", args[0].unwrap(), true)?;
-                let (d, _, _) = self.typed(name, "deg", args[1].unwrap(), false)?;
+                let (mut d, _, _) = self.typed(name, "deg", args[1].unwrap(), false)?;
                 let m = foot(&lp);
+                // with `tile`, a turned coordinate repeats only at atan(q/m): snap to the nearest
+                if let (true, Some(k)) = (self.tile && lp[0] != [0.0; 2], konst(&d)) {
+                    // the turned rows (stretched coordinates too) must still repeat
+                    let rows = |deg: f32| {
+                        let (s, c) = deg.to_radians().sin_cos();
+                        [0, 1].map(|j| {
+                            [c * lp[0][j] - s * lp[1][j], s * lp[0][j] + c * lp[1][j]]
+                        })
+                    };
+                    let ok = |deg: f32| {
+                        let r = rows(deg);
+                        (0..2).all(|i| match super::tile_fit([r[0][i], r[1][i]], 1) {
+                            Ok(Some((f, _))) => (0.75..=1.34).contains(&f),
+                            Ok(None) => true,
+                            Err(_) => false,
+                        })
+                    };
+                    let to = if ok(k[0]) { k[0] } else { tile_angle(k[0], ok) };
+                    if (to - k[0]).abs() > 1e-3 {
+                        let msg = format!(
+                            "line {}: rot: with `tile`, {}° turns to {to:.1}° (repeats seamlessly)",
+                            self.line, k[0]
+                        );
+                        if !self.warn.contains(&msg) {
+                            self.warn.push(msg);
+                        }
+                        let mut v = k;
+                        v[0] = to;
+                        d = N::Const(v);
+                    }
+                }
                 // constant angle: still linear (derivatives rotated)
                 let nl = match konst(&d) {
                     Some(k) => {
@@ -362,4 +393,39 @@ pub(super) fn sel_idx(i: f32, n: usize) -> usize {
 
 pub(super) fn int_text(v: f32) -> String {
     format!("{}", v.round() as i64)
+}
+
+/// Nearest angle (degrees) whose tangent is a ratio of small integers (0..6): a coordinate
+/// turned by it still repeats over the tile.
+fn tile_angle(deg: f32, ok: impl Fn(f32) -> bool) -> f32 {
+    let mut best = (f32::MAX, deg);
+    for q in 0..=6i32 {
+        for m in 0..=6i32 {
+            if q == 0 && m == 0 {
+                continue;
+            }
+            let base = (q as f32).atan2(m as f32).to_degrees();
+            for turn in [-360.0f32, -270.0, -180.0, -90.0, 0.0, 90.0, 180.0, 270.0, 360.0] {
+                let a = base + turn;
+                let e = (a - deg).abs();
+                if e < best.0 && ok(a) {
+                    best = (e, a);
+                }
+            }
+        }
+    }
+    best.1
+}
+
+#[cfg(test)]
+mod angle_tests {
+    #[test]
+    fn tile_angles_are_rational_and_near() {
+        assert_eq!(super::tile_angle(45.0, |_| true), 45.0);
+        assert_eq!(super::tile_angle(-90.0, |_| true), -90.0);
+        let a = super::tile_angle(30.0, |_| true);
+        assert!((a - 30.0).abs() < 2.0, "{a}");
+        let t = a.to_radians().tan();
+        assert!((1..=6).any(|m| ((t * m as f32) - (t * m as f32).round()).abs() < 1e-3));
+    }
 }

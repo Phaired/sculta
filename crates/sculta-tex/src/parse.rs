@@ -241,6 +241,8 @@ pub struct Program {
     pub aa: u32,
     pub scale: f32,
     pub bump: f32,
+    /// `depth 0.3 mm`: physical peak-to-valley of `height` 0..1, in metres (0: unset, `bump` rules).
+    pub depth: f32,
     /// Look of the baked images: nearest filtering (`filter nearest`), lossless base colour
     /// (`lossless`), no lighting in viewers (`unlit`).
     pub look: Look,
@@ -712,6 +714,7 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
         aa: 1,
         scale: 1.0,
         bump: 1.0,
+        depth: 0.0,
         look: Look::default(),
         stmts: vec![],
         defs: vec![],
@@ -795,6 +798,7 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
                             | "aa"
                             | "scale"
                             | "bump"
+                            | "depth"
                             | "tile"
                             | "filter"
                             | "lossless"
@@ -838,7 +842,7 @@ fn parse_here(src: &str, depth: u8) -> Result<Program, Error> {
                 _ => {
                     return err(
                         line,
-                        "expected `name = expression` or a header (size, aa, scale, bump)",
+                        "expected `name = expression` or a header (size, aa, scale, bump, depth)",
                     );
                 }
             }
@@ -963,6 +967,20 @@ fn header(p: &mut Program, k: &str, rest: &[Tok], line: usize) -> Result<(), Err
         "aa" => p.aa = (num(0)? as u32).clamp(1, 4),
         "scale" => p.scale = num(0)?,
         "bump" => p.bump = num(0)?,
+        "depth" => {
+            let v = num(0)?;
+            let unit = match rest.get(1) {
+                None => 0.001,
+                Some(Tok::Id(u)) if u == "mm" => 0.001,
+                Some(Tok::Id(u)) if u == "cm" => 0.01,
+                Some(Tok::Id(u)) if u == "m" => 1.0,
+                Some(t) => return err(line, format!("`depth` unit is mm, cm or m, found {}", show(t))),
+            };
+            if !(v > 0.0 && v.is_finite()) {
+                return err(line, "`depth` expects a positive size, e.g. `depth 0.3 mm`");
+            }
+            p.depth = v * unit;
+        }
         "filter" => match rest.first() {
             Some(Tok::Id(f)) if f == "nearest" => p.look.nearest = true,
             Some(Tok::Id(f)) if f == "linear" => p.look.nearest = false,
