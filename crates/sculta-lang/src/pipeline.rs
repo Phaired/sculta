@@ -703,6 +703,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "atan2" => 2,
         "floor" | "ceil" | "round" => 1,
         "pow" | "rand" => 2,
+        "noise" => 3,
         "clamp" => 3,
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
@@ -722,6 +723,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "pipe" | "hollow_cyl" => 5,
         "loft" => 3,
         "sheet" => 3,
+        "heightfield" => 2,
         "thread" | "helix" => 5,
         "sweep" => 2,
         "text3d" | "text" => 3,
@@ -807,7 +809,7 @@ const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "load_scene", "load_solid", "bezier", "nurbs",
     "bspline", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "group", "inst", "instance", "sqrt", "sin",
-    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "str",
+    "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad", "floor", "ceil", "round", "min", "max", "clamp", "pow", "rand", "noise", "heightfield", "str",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -888,6 +890,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "clamp" => &["x", "lo", "hi"],
         "pow" => &["base", "exp"],
         "rand" => &["i", "seed"],
+        "noise" => &["x", "y", "z", "seed", "oct"],
+        "heightfield" => &["h", "heights", "size", "base", "rot", "rotate", "at", "center", "z0"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -2672,6 +2676,15 @@ impl<'a> Parser<'a> {
                 let exp = get_num(1, "exp", None)?;
                 return finite_result(base.powf(exp), &ctx);
             }
+            "noise" => {
+                let x = get_num(0, "x", None)?;
+                let y = get_num(1, "y", Some(0.0))?;
+                let z = get_num(2, "z", Some(0.0))?;
+                let seed = get_num(3, "seed", Some(0.0))?;
+                let oct = get_num(4, "oct", Some(1.0))?;
+                let v = sculta_core::displace::fbm3(sculta_core::math::Vec3::new(x, y, z), oct.max(1.0) as u32, seed as u32);
+                return Ok(Val::Num(check_finite(v, "noise")?));
+            }
             "rand" => {
                 let i = rand_arg(get_num(0, "i", None)?, "i", &ctx)?;
                 let seed = rand_arg(get_num(1, "seed", Some(0.0))?, "seed", &ctx)?;
@@ -3213,6 +3226,32 @@ impl<'a> Parser<'a> {
                 warn_if_clamped(self.scene, "loft", "segs", segs, 8, 128);
                 sculta_core::primitives::make_loft_ext(&sections, segs, thickness, align, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?
+            }
+            "heightfield" => {
+                let hv = kw.get("h").or_else(|| kw.get("heights")).or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing heights [[z, ...], ...] (rows along y, columns along x)"))?;
+                let mut h: Vec<Vec<f64>> = Vec::new();
+                match hv {
+                    Val::List(rows) => {
+                        for r in rows {
+                            match r {
+                                Val::List(cells) => h.push(cells.iter().map(|c| c.as_num(&ctx)).collect::<Result<_, _>>()?),
+                                _ => return Err(format!("{ctx}: heights must be a list of rows (lists of numbers)")),
+                            }
+                        }
+                    }
+                    _ => return Err(format!("{ctx}: heights must be a list of rows (lists of numbers)")),
+                }
+                let (sx, sy) = match kw.get("size").or_else(|| pos.get(1)) {
+                    Some(Val::List(v)) if v.len() == 2 => (v[0].as_num(&ctx)?, v[1].as_num(&ctx)?),
+                    Some(v) => {
+                        let s = v.as_num(&ctx)?;
+                        (s, s)
+                    }
+                    None => ((h.first().map_or(2, |r| r.len()) - 1) as f64, (h.len().max(2) - 1) as f64),
+                };
+                let base = kw.get("base").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
+                sculta_core::primitives::make_heightfield(&h, sx, sy, base, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "sheet" => {
                 let rows_val = kw

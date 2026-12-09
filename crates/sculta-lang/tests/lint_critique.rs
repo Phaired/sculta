@@ -331,3 +331,26 @@ fn allow_declares_intended_findings_and_serious_ones_come_first() {
     };
     assert!(e.contains("valid: intersect, shells, thin, floating, gap"), "{e}");
 }
+
+/// A terrain from a grid of noise heights is a closed block on its base.
+#[test]
+fn heightfield_of_noise_is_a_closed_terrain_block() {
+    let src = "t = heightfield([[0.5 + 0.3*noise(i*0.2, j*0.2, seed=1, oct=3) for i in range(20)] for j in range(12)], size=(4, 2))";
+    let mut scene = Scene::new();
+    let obs = eval_script(&mut scene, Dialect::Pipe, src).expect("script failed");
+    assert!(obs.ok, "{}", obs.text);
+    let line = obs.text.lines().find(|l| l.starts_with("- t:")).unwrap();
+    assert!(line.contains("WT=ok") && line.contains("size=[4.00,2.00,"), "{line}");
+    let mut scene = Scene::new();
+    let e = match eval_script(&mut scene, Dialect::Pipe, "t = heightfield([[1, 2], [3]])") {
+        Ok(o) => o.text,
+        Err(e) => e,
+    };
+    assert!(e.contains("rows must all have 2 heights"), "{e}");
+    let mut scene = Scene::new();
+    let e = match eval_script(&mut scene, Dialect::Pipe, "t = heightfield([[1, -2], [3, 1]])") {
+        Ok(o) => o.text,
+        Err(e) => e,
+    };
+    assert!(e.contains("lower base"), "{e}");
+}

@@ -1017,6 +1017,89 @@ pub fn make_loft_ext(
     Ok(m)
 }
 
+/// Watertight terrain block from a grid of heights: `h[j][i]` is the top at column `i` (along x)
+/// of row `j` (along y), the grid spans `sx` x `sy` centred on the origin, and the block is
+/// closed by vertical walls down to a flat bottom at `base`.
+pub fn make_heightfield(h: &[Vec<f64>], sx: f64, sy: f64, base: f64, op_id: u32) -> Result<PolyMesh, String> {
+    let ny = h.len();
+    if ny < 2 {
+        return Err("heightfield needs at least 2 rows of heights".into());
+    }
+    let nx = h[0].len();
+    if nx < 2 {
+        return Err("heightfield needs at least 2 heights per row".into());
+    }
+    if let Some(j) = h.iter().position(|r| r.len() != nx) {
+        return Err(format!("heightfield rows must all have {nx} heights (row {j} has {})", h[j].len()));
+    }
+    if nx * ny > 65_536 {
+        return Err(format!("heightfield grid too large ({nx}x{ny} > 65536 heights)"));
+    }
+    if !(sx > 0.0 && sy > 0.0 && sx.is_finite() && sy.is_finite()) {
+        return Err(format!("heightfield size must be positive (got {sx} x {sy})"));
+    }
+    let lo = h.iter().flatten().fold(f64::INFINITY, |m, &v| m.min(v));
+    if !h.iter().flatten().all(|v| v.is_finite()) {
+        return Err("heightfield heights must be finite numbers".into());
+    }
+    if lo <= base {
+        return Err(format!("heightfield: the lowest height {lo} is not above base={base} (lower base)"));
+    }
+    let mut m = PolyMesh::new();
+    let x = |i: usize| -sx / 2.0 + sx * i as f64 / (nx - 1) as f64;
+    let y = |j: usize| -sy / 2.0 + sy * j as f64 / (ny - 1) as f64;
+    let mut top = vec![vec![0usize; nx]; ny];
+    for j in 0..ny {
+        for i in 0..nx {
+            m.verts.push(Vec3::new(x(i), y(j), h[j][i]));
+            top[j][i] = m.verts.len() - 1;
+        }
+    }
+    // each cell split along the diagonal that keeps it closer to flat
+    for j in 0..ny - 1 {
+        for i in 0..nx - 1 {
+            let (a, b, c, d) = (top[j][i], top[j][i + 1], top[j + 1][i + 1], top[j + 1][i]);
+            let (ha, hb, hc, hd) = (h[j][i], h[j][i + 1], h[j + 1][i + 1], h[j + 1][i]);
+            if (ha - hc).abs() <= (hb - hd).abs() {
+                m.add_face(smallvec![a, b, c], op_id, Some("top"));
+                m.add_face(smallvec![a, c, d], op_id, Some("top"));
+            } else {
+                m.add_face(smallvec![a, b, d], op_id, Some("top"));
+                m.add_face(smallvec![b, c, d], op_id, Some("top"));
+            }
+        }
+    }
+    // the rim, counter-clockwise seen from above, and its bottom copy
+    let mut rim: Vec<usize> = Vec::new();
+    rim.extend((0..nx).map(|i| top[0][i]));
+    rim.extend((1..ny).map(|j| top[j][nx - 1]));
+    rim.extend((0..nx - 1).rev().map(|i| top[ny - 1][i]));
+    rim.extend((1..ny - 1).rev().map(|j| top[j][0]));
+    let bottom: Vec<usize> = rim
+        .iter()
+        .map(|&v| {
+            let p = m.verts[v];
+            m.verts.push(Vec3::new(p.x, p.y, base));
+            m.verts.len() - 1
+        })
+        .collect();
+    let n = rim.len();
+    for k in 0..n {
+        let k1 = (k + 1) % n;
+        m.add_face(smallvec![bottom[k], bottom[k1], rim[k1], rim[k]], op_id, Some("side"));
+    }
+    // the bottom as a fan from its centre: the rim has collinear runs along each side
+    m.verts.push(Vec3::new(0.0, 0.0, base));
+    let centre = m.verts.len() - 1;
+    let sid = m.add_surface(AnalyticSurface::plane(Vec3::new(0.0, 0.0, base), -Vec3::Z));
+    for k in 0..n {
+        let fi = m.add_face(smallvec![centre, bottom[(k + 1) % n], bottom[k]], op_id, Some("bottom"));
+        m.faces[fi].surface = Some(SurfaceRef::new(sid, true));
+    }
+    m.ensure_outward_winding();
+    Ok(m)
+}
+
 /// Watertight thickened 3D parametric surface sheet built from a `rows x cols` grid of 3D points.
 /// When `wrap_u == false`, emits an open-edged curved cloth/panel/cape/canopy patch (genus 0)
 /// sealed cleanly along all four rims. When `wrap_u == true`, wraps seamlessly around the U
