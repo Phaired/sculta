@@ -251,6 +251,10 @@ pub fn displace_mesh_report(
     // the exact surfaces no longer describe the faces
     for f in &mut out.faces {
         f.surface = None;
+        // named in a later boolean's failure: a roughened surface does not cut cleanly
+        if !f.tags.iter().any(|t| t == "displace") {
+            f.tags.push("displace".into());
+        }
     }
     out.surfaces.clear();
     out.lint_allow = mesh.lint_allow;

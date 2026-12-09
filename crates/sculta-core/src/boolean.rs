@@ -4159,6 +4159,8 @@ pub fn diagnose_pinch_verts(mesh: &PolyMesh) -> Option<String> {
 fn bulge_hint(mesh: &PolyMesh) -> &'static str {
     if mesh.faces.iter().any(|f| f.tags.iter().any(|t| t == "bulge")) {
         "; parts swollen by bulge() meet almost tangent: join the boxes first, then bulge the union (union([...]) | bulge(d))"
+    } else if mesh.faces.iter().any(|f| f.tags.iter().any(|t| t == "displace")) {
+        "; a surface roughened by displace() does not cut or join cleanly: do the cut or union first, then displace the result"
     } else {
         ""
     }

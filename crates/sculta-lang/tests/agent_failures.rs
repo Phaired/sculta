@@ -61,3 +61,18 @@ fn inst_takes_a_part_by_name() {
     let err = eval("legs = inst(\"leg\", at=[(0, 0, 0)])").expect_err("no such part");
     assert!(err.contains("no part named \"leg\""), "{err}");
 }
+
+#[test]
+fn a_cut_through_a_displaced_part_says_to_cut_first() {
+    // a cake roughened by displace(), then a slice cut out: the boolean on the bumpy surface
+    // fails; the message gives the order that works, and that order builds
+    let err = eval("a = cyl(0.125, 0.06, segs=64) | displace(0.001) | cut(box(0.2,0.2,0.1, at=(0.1,0.1,0)))");
+    match err {
+        // the boolean may succeed on another platform's rounding: then there is nothing to say
+        Ok(obs) if obs.ok => {}
+        Ok(obs) => assert!(obs.text.contains("then displace the result"), "{}", obs.text),
+        Err(e) => assert!(e.contains("then displace the result"), "{e}"),
+    }
+    let obs = eval("a = cyl(0.125, 0.06, segs=64) | cut(box(0.2,0.2,0.1, at=(0.1,0.1,0))) | displace(0.001)").expect("cut, then displace");
+    assert!(obs.ok, "{}", obs.text);
+}
