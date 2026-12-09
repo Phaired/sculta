@@ -10,6 +10,7 @@
 pub mod ao;
 pub mod bake;
 pub mod brick;
+mod codec;
 #[expect(
     clippy::unwrap_used,
     reason = "ported from forma-tex: compiler invariants"
@@ -25,6 +26,7 @@ pub mod library;
 pub mod natural;
 pub mod noise;
 pub mod output;
+mod par;
 pub mod parse;
 #[expect(
     clippy::unwrap_used,
@@ -41,7 +43,6 @@ pub mod uvgen;
 
 use eval::{ev, ev_text, BlurPass, Buf, Compiled, Ctx, Lazy, Ty, N, V};
 use output::Images;
-use rayon::prelude::*;
 use std::cell::Cell;
 use std::path::Path;
 
@@ -188,29 +189,10 @@ fn run(
     }
 }
 
-/// Thread pool of the renders: the evaluator recurses up to `parse::MAX_DEPTH` levels, more
-/// than the default 2 MB stack of a worker holds in unoptimised builds. `None` when the pool
-/// cannot be built (the global pool is used then).
-fn render_pool() -> Option<&'static rayon::ThreadPool> {
-    static POOL: std::sync::OnceLock<Option<rayon::ThreadPool>> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        rayon::ThreadPoolBuilder::new()
-            .thread_name(|i| format!("sculta-tex-render-{i}"))
-            .stack_size(32 << 20)
-            .build()
-            .ok()
-    })
-    .as_ref()
-}
-
-/// Runs `f` on the large-stack render pool (see `render_pool`). Runs it in place when already
-/// on a rayon worker: installing from another pool's worker would let that worker steal and
-/// nest more of its own jobs while it waits, growing its stack without bound.
+/// Runs `f` on a thread with a large stack (see `par`): the evaluator recurses deeper than
+/// the default stack of a thread holds in unoptimised builds.
 pub(crate) fn on_render_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    match render_pool() {
-        Some(p) if rayon::current_thread_index().is_none() => p.install(f),
-        _ => f(),
-    }
+    par::on_large_stack(f)
 }
 
 /// Full render at resolution `res` (blur passes, then the supersampled main pass), on a pool
@@ -236,19 +218,19 @@ pub fn render_surface(c: &Compiled, surf: &surface::Surface, aa: u32) -> Images 
 pub fn sample(c: &Compiled, slot: u16, uvs: &[[f32; 2]], res: u32) -> Vec<V> {
     on_render_pool(|| {
         let bufs = passes(c, res);
-        uvs.par_iter()
-            .map_init(
-                || Slots::new(c.nslots),
-                |slots: &mut Slots, &uv| {
-                    let px = [
-                        (uv[0] * res as f32).max(0.0) as u32,
-                        (uv[1] * res as f32).max(0.0) as u32,
-                    ];
-                    run(c, slots, uv, px, res, &bufs, None);
-                    slots.get(slot)
-                },
-            )
-            .collect()
+        crate::par::map_init(
+            uvs.len(),
+            || Slots::new(c.nslots),
+            |slots: &mut Slots, i| {
+                let uv = uvs[i];
+                let px = [
+                    (uv[0] * res as f32).max(0.0) as u32,
+                    (uv[1] * res as f32).max(0.0) as u32,
+                ];
+                run(c, slots, uv, px, res, &bufs, None);
+                slots.get(slot)
+            },
+        )
     })
 }
 
@@ -323,37 +305,34 @@ fn raw_pass(
 ) -> (Vec<f32>, f32) {
     let r = res as usize;
     let ch = bp.w as usize;
-    let rows: Vec<(Vec<f32>, f32)> = (0..r)
-        .into_par_iter()
-        .map(|y| {
-            let mut slots = Slots::new(c.nslots);
-            let mut row = Vec::with_capacity(r * ch);
-            let mut text = f32::INFINITY;
-            for x in 0..r {
-                let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
-                run(
-                    c,
-                    &mut slots,
-                    uv,
-                    [x as u32, y as u32],
-                    res,
-                    bufs,
-                    Some(&c.pass_need[i]),
-                );
-                let cx = slots.ctx(c, uv, [x as u32, y as u32], res, bufs);
-                let v = if bp_text {
-                    slots.ink.set(f32::INFINITY);
-                    let v = ev_text(&bp.node, &cx);
-                    text = text.min(slots.ink.get());
-                    v
-                } else {
-                    ev(&bp.node, &cx)
-                };
-                row.extend_from_slice(&v[..ch]);
-            }
-            (row, text)
-        })
-        .collect();
+    let rows: Vec<(Vec<f32>, f32)> = crate::par::map(r, |y| {
+        let mut slots = Slots::new(c.nslots);
+        let mut row = Vec::with_capacity(r * ch);
+        let mut text = f32::INFINITY;
+        for x in 0..r {
+            let uv = [(x as f32 + 0.5) / res as f32, (y as f32 + 0.5) / res as f32];
+            run(
+                c,
+                &mut slots,
+                uv,
+                [x as u32, y as u32],
+                res,
+                bufs,
+                Some(&c.pass_need[i]),
+            );
+            let cx = slots.ctx(c, uv, [x as u32, y as u32], res, bufs);
+            let v = if bp_text {
+                slots.ink.set(f32::INFINITY);
+                let v = ev_text(&bp.node, &cx);
+                text = text.min(slots.ink.get());
+                v
+            } else {
+                ev(&bp.node, &cx)
+            };
+            row.extend_from_slice(&v[..ch]);
+        }
+        (row, text)
+    });
     let text = rows.iter().map(|r| r.1).fold(f32::INFINITY, f32::min);
     // an inf or NaN pixel would spread over the whole blur: it counts as 0, like the outputs
     let data: Vec<f32> = rows
@@ -377,92 +356,89 @@ fn render_rest(
     let inv = 1.0 / (aa * aa) as f32;
     let nx = c.extras.len();
     type Px = ([f32; 10], Vec<[f32; 3]>);
-    let rows: Vec<Vec<Px>> = (0..r)
-        .into_par_iter()
-        .map(|y| {
-            let mut slots = Slots::new(c.nslots);
-            let outputs: Vec<u16> = [
-                Some(c.base.0),
-                c.rough,
-                c.metal,
-                c.height,
-                c.alpha,
-                c.emit.map(|e| e.0),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(c.extras.iter().map(|e| e.1))
-            .collect();
-            let mut text = f32::INFINITY;
-            let mut out = Vec::with_capacity(r);
-            for x in 0..r {
-                let mut acc = [0.0f32; 10];
-                let mut accx = vec![[0.0f32; 3]; nx];
-                for sy in 0..aa {
-                    for sx in 0..aa {
-                        let mut uv = [
-                            (x as f32 + (sx as f32 + 0.5) / aa as f32) / res as f32,
-                            (y as f32 + (sy as f32 + 0.5) / aa as f32) / res as f32,
-                        ];
-                        // surface bake: the user uv and the mesh values of the triangle here,
-                        // anti-aliasing widths per user uv unit
-                        let mut rres = res;
-                        if let Some(s) = surf {
-                            match s.at(uv[0] * res as f32, uv[1] * res as f32) {
-                                None => continue,
-                                Some((u, m)) => {
-                                    uv = u;
-                                    slots.mesh = m;
-                                    rres = s.px_per_uv.round().max(1.0) as u32;
-                                }
-                            }
-                        }
-                        run(c, &mut slots, uv, [x as u32, y as u32], rres, &bufs, None);
-                        // only text that reaches an output map counts for legibility
-                        text = text.min(slots.text_of(outputs.iter().copied()));
-                        let rgb = |(s, t): (u16, Ty)| {
-                            let b = slots.get(s);
-                            if t == Ty::F {
-                                [b[0], b[0], b[0]]
-                            } else {
-                                [b[0], b[1], b[2]]
-                            }
-                        };
-                        let [br, bg, bb] = rgb(c.base);
-                        let [er, eg, eb] = c.emit.map(rgb).unwrap_or([0.0; 3]);
-                        let g = |s: Option<u16>, d: f32| s.map(|s| slots.get(s)[0]).unwrap_or(d);
-                        let vals = [
-                            br,
-                            bg,
-                            bb,
-                            g(c.rough, 0.5),
-                            g(c.metal, 0.0),
-                            g(c.height, 0.5),
-                            g(c.alpha, 1.0),
-                            er,
-                            eg,
-                            eb,
-                        ];
-                        for k in 0..10 {
-                            acc[k] += vals[k];
-                        }
-                        for (a, &e) in accx.iter_mut().zip(&c.extras) {
-                            let v = rgb((e.1, e.2));
-                            for k in 0..3 {
-                                a[k] += v[k];
+    let rows: Vec<Vec<Px>> = crate::par::map(r, |y| {
+        let mut slots = Slots::new(c.nslots);
+        let outputs: Vec<u16> = [
+            Some(c.base.0),
+            c.rough,
+            c.metal,
+            c.height,
+            c.alpha,
+            c.emit.map(|e| e.0),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(c.extras.iter().map(|e| e.1))
+        .collect();
+        let mut text = f32::INFINITY;
+        let mut out = Vec::with_capacity(r);
+        for x in 0..r {
+            let mut acc = [0.0f32; 10];
+            let mut accx = vec![[0.0f32; 3]; nx];
+            for sy in 0..aa {
+                for sx in 0..aa {
+                    let mut uv = [
+                        (x as f32 + (sx as f32 + 0.5) / aa as f32) / res as f32,
+                        (y as f32 + (sy as f32 + 0.5) / aa as f32) / res as f32,
+                    ];
+                    // surface bake: the user uv and the mesh values of the triangle here,
+                    // anti-aliasing widths per user uv unit
+                    let mut rres = res;
+                    if let Some(s) = surf {
+                        match s.at(uv[0] * res as f32, uv[1] * res as f32) {
+                            None => continue,
+                            Some((u, m)) => {
+                                uv = u;
+                                slots.mesh = m;
+                                rres = s.px_per_uv.round().max(1.0) as u32;
                             }
                         }
                     }
+                    run(c, &mut slots, uv, [x as u32, y as u32], rres, &bufs, None);
+                    // only text that reaches an output map counts for legibility
+                    text = text.min(slots.text_of(outputs.iter().copied()));
+                    let rgb = |(s, t): (u16, Ty)| {
+                        let b = slots.get(s);
+                        if t == Ty::F {
+                            [b[0], b[0], b[0]]
+                        } else {
+                            [b[0], b[1], b[2]]
+                        }
+                    };
+                    let [br, bg, bb] = rgb(c.base);
+                    let [er, eg, eb] = c.emit.map(rgb).unwrap_or([0.0; 3]);
+                    let g = |s: Option<u16>, d: f32| s.map(|s| slots.get(s)[0]).unwrap_or(d);
+                    let vals = [
+                        br,
+                        bg,
+                        bb,
+                        g(c.rough, 0.5),
+                        g(c.metal, 0.0),
+                        g(c.height, 0.5),
+                        g(c.alpha, 1.0),
+                        er,
+                        eg,
+                        eb,
+                    ];
+                    for k in 0..10 {
+                        acc[k] += vals[k];
+                    }
+                    for (a, &e) in accx.iter_mut().zip(&c.extras) {
+                        let v = rgb((e.1, e.2));
+                        for k in 0..3 {
+                            a[k] += v[k];
+                        }
+                    }
                 }
-                for a in acc.iter_mut().chain(accx.iter_mut().flatten()) {
-                    *a = if a.is_finite() { *a * inv } else { 0.0 };
-                }
-                out.push((acc, accx));
             }
-            c.record_text(text);
-            out
-        })
-        .collect();
+            for a in acc.iter_mut().chain(accx.iter_mut().flatten()) {
+                *a = if a.is_finite() { *a * inv } else { 0.0 };
+            }
+            out.push((acc, accx));
+        }
+        c.record_text(text);
+        out
+    });
     let (px, pxx): (Vec<[f32; 10]>, Vec<Vec<[f32; 3]>>) = rows.into_iter().flatten().unzip();
     let extras = c
         .extras
@@ -728,7 +704,7 @@ pub fn has_tex(glb: &[u8]) -> bool {
 }
 
 fn png_rgb(w: u32, h: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
-    util::png(w, h, 3, rgb, false)
+    util::png(w, h, 3, rgb)
 }
 
 /// Textured preview of a (baked, Y-up) GLB as PNG bytes, `size` x `size`, for the Sculta view

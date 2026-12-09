@@ -1150,7 +1150,6 @@ pub fn distance(data: &[f32], res: usize, tile: [bool; 2]) -> Vec<f32> {
 
 /// Squared distance (pixels) to the nearest pixel whose `inside` equals `target`.
 fn edt(inside: &[bool], res: usize, tile: [bool; 2], target: bool) -> Vec<f32> {
-    use rayon::prelude::*;
     let far = (2 * res * res) as f32;
     let f: Vec<f32> = inside
         .iter()
@@ -1165,16 +1164,14 @@ fn edt(inside: &[bool], res: usize, tile: [bool; 2], target: bool) -> Vec<f32> {
             edt_1d(src)
         }
     };
-    let rows: Vec<f32> = f.par_chunks(res).flat_map(|r| line(r, tile[0])).collect();
-    let cols: Vec<Vec<f32>> = (0..res)
-        .into_par_iter()
-        .map(|x| {
-            line(
-                &(0..res).map(|y| rows[y * res + x]).collect::<Vec<_>>(),
-                tile[1],
-            )
-        })
-        .collect();
+    let rows: Vec<f32> =
+        crate::par::map(res, |y| line(&f[y * res..(y + 1) * res], tile[0])).concat();
+    let cols: Vec<Vec<f32>> = crate::par::map(res, |x| {
+        line(
+            &(0..res).map(|y| rows[y * res + x]).collect::<Vec<_>>(),
+            tile[1],
+        )
+    });
     let mut out = vec![0.0; res * res];
     for (x, c) in cols.iter().enumerate() {
         for (y, &v) in c.iter().enumerate() {
@@ -1222,9 +1219,8 @@ fn edt_1d(f: &[f32]) -> Vec<f32> {
 
 /// Separable in-place Gaussian blur of a `res`x`res` image with `ch` interleaved channels.
 /// sigma in pixels. tile=true: wrapped edges, otherwise clamp. Approximated by 3 successive
-/// box blurs (O(n) sliding window). Rows are parallelized with rayon.
+/// box blurs (O(n) sliding window). Rows run in parallel.
 pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: [bool; 2]) {
-    use rayon::prelude::*;
     if res == 0 || ch == 0 || sigma.is_nan() || sigma <= 0.0 {
         return;
     }
@@ -1239,14 +1235,14 @@ pub fn blur(data: &mut [f32], res: usize, ch: usize, sigma: f32, tile: [bool; 2]
     let stride = res * ch;
 
     let rows = |buf: &mut [f32], tile: bool| {
-        buf.par_chunks_mut(stride)
-            .for_each_init(Vec::new, |pad: &mut Vec<f32>, row| {
-                for &r in &radii {
-                    if r > 0 {
-                        box_pass(row, pad, res, ch, r, tile);
-                    }
+        crate::par::rows(buf, stride, |_, row| {
+            let mut pad = Vec::new();
+            for &r in &radii {
+                if r > 0 {
+                    box_pass(row, &mut pad, res, ch, r, tile);
                 }
-            });
+            }
+        });
     };
 
     // Rows (along u), then columns (along v).
@@ -1496,15 +1492,12 @@ fn box_pass(row: &mut [f32], pad: &mut Vec<f32>, n: usize, ch: usize, r: usize, 
 
 /// dst(x, y) = src(y, x), pixel by pixel (ch floats).
 fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
-    use rayon::prelude::*;
-    dst.par_chunks_mut(res * ch)
-        .enumerate()
-        .for_each(|(y, row)| {
-            for x in 0..res {
-                let s = (x * res + y) * ch;
-                row[x * ch..(x + 1) * ch].copy_from_slice(&src[s..s + ch]);
-            }
-        });
+    crate::par::rows(dst, res * ch, |y, row| {
+        for x in 0..res {
+            let s = (x * res + y) * ch;
+            row[x * ch..(x + 1) * ch].copy_from_slice(&src[s..s + ch]);
+        }
+    });
 }
 
 /// Cast shadow of a height field (`res`², 1 channel): each pixel looks back toward the light,
@@ -1512,7 +1505,6 @@ fn transpose(src: &[f32], dst: &mut [f32], res: usize, ch: usize) {
 /// casts a shadow `len` long. Returns clamp(depth below the occluders' horizon / `soft`) in 0..1.
 /// Wrapped axes sample across the border, the others clamp.
 pub fn shadow(data: &[f32], res: usize, s: [f32; 4], tile: [bool; 2]) -> Vec<f32> {
-    use rayon::prelude::*;
     let n = res as f32;
     let [ux, uy, len, soft] = s;
     // length in pixels, at most 512 samples (a stride beyond that)
@@ -1538,20 +1530,17 @@ pub fn shadow(data: &[f32], res: usize, s: [f32; 4], tile: [bool; 2]) -> Vec<f32
         let b = fetch(x0, y0 + 1) * (1.0 - fx) + fetch(x0 + 1, y0 + 1) * fx;
         a * (1.0 - fy) + b * fy
     };
-    (0..res * res)
-        .into_par_iter()
-        .map(|i| {
-            let (x, y) = ((i % res) as f32, (i / res) as f32);
-            let h = data[i];
-            let mut depth = 0.0f32;
-            for k in 1..=steps {
-                let t = k as f32 * step;
-                let o = sample(x - ux * t, y - uy * t);
-                depth = depth.max(o - h - t / px);
-            }
-            (depth / soft).clamp(0.0, 1.0)
-        })
-        .collect()
+    crate::par::map(res * res, |i| {
+        let (x, y) = ((i % res) as f32, (i / res) as f32);
+        let h = data[i];
+        let mut depth = 0.0f32;
+        for k in 1..=steps {
+            let t = k as f32 * step;
+            let o = sample(x - ux * t, y - uy * t);
+            depth = depth.max(o - h - t / px);
+        }
+        (depth / soft).clamp(0.0, 1.0)
+    })
 }
 
 #[cfg(test)]

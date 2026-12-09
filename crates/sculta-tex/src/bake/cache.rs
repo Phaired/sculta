@@ -250,9 +250,9 @@ pub(super) fn cell(c: &Compiled, size: u32, aa: u32, xs: &[usize], dir: Option<&
 }
 
 fn load(p: &Path) -> Option<Cell> {
-    let f = std::fs::File::open(p).ok()?;
-    let mut r = flate2::read::DeflateDecoder::new(std::io::BufReader::new(f));
-    let cell = Cell::read(&mut r).ok()?;
+    let z = std::fs::read(p).ok()?;
+    let data = crate::codec::deflate::unzlib(&z, z.len() * 3).ok()?;
+    let cell = Cell::read(&mut &data[..]).ok()?;
     // refresh the age: pruning removes the cells not used for longest
     let _ = std::fs::File::options()
         .append(true)
@@ -266,15 +266,9 @@ fn store(p: &Path, cell: &Cell) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     // write then rename: a concurrent bake never reads a half-written cell
     let tmp = p.with_extension(format!("tmp{}", std::process::id()));
-    {
-        let f = std::fs::File::create(&tmp)?;
-        let mut w = flate2::write::DeflateEncoder::new(
-            std::io::BufWriter::new(f),
-            flate2::Compression::fast(),
-        );
-        cell.write(&mut w)?;
-        w.finish()?.flush()?;
-    }
+    let mut data = Vec::new();
+    cell.write(&mut data)?;
+    std::fs::write(&tmp, crate::codec::deflate::zlib(&data))?;
     std::fs::rename(&tmp, p)?;
     prune(dir, CACHE_MAX_BYTES);
     Ok(())

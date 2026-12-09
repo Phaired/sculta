@@ -54,7 +54,7 @@ pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>,
 /// Textured preview of the scene (or its last part) written to `png`: framed by `view`
 /// (`quad`, `iso`...) or by the upstream `--camera` JSON frame (eye, target in script units,
 /// width, height, fov_y_degrees).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "mirrors the render flags of `sculta eval`")]
 pub fn render(
     scene: &Scene,
     whole_scene: bool,

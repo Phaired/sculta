@@ -22,20 +22,15 @@ pub(super) fn mul_n(m: &[f32; 16], n: [f32; 3]) -> [f32; 3] {
 pub(super) use crate::util::q8;
 
 pub(super) fn png_bytes(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String> {
-    crate::util::png(w, h, ch, data, true)
+    crate::util::png(w, h, ch, data)
 }
 
 /// Above this many image bytes per material the bake warns (mobile/web budgets).
 pub(super) const MAT_BYTES_WARN: usize = 2 << 20;
 
 pub(super) fn jpeg_bytes(w: u32, h: u32, rgb: &[u8], q: u8) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut enc = jpeg_encoder::Encoder::new(&mut out, q);
     // no chroma subsampling at any quality: the 8 px edge swatches stay one colour
-    enc.set_sampling_factor(jpeg_encoder::SamplingFactor::F_1_1);
-    enc.encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
-        .map_err(|e| e.to_string())?;
-    Ok(out)
+    crate::codec::jpeg::encode(w, h, rgb, q)
 }
 
 /// A PNG normal map above this many bytes is written as a JPEG of quality [`NORMAL_JPEG_Q`].

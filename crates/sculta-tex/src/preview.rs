@@ -1,4 +1,4 @@
-//! Headless 3D preview of a GLB: software rasterizer (CPU, rayon) -> PNG.
+//! Headless 3D preview of a GLB: software rasterizer (CPU, parallel rows) -> PNG.
 //!
 //! Purpose: visually check texturing (orientation, scale, seams) without a 3D engine.
 //!
@@ -24,7 +24,6 @@
 //!
 //! Limitations: TEXCOORD_0 and _1 only, no KHR_texture_transform, triangles only, no inter-object reflections (IBL only).
 use crate::glb::{Glb, CLAMP_TO_EDGE, REPEAT};
-use rayon::prelude::*;
 use serde_json::Value;
 use std::path::Path;
 
@@ -169,59 +168,9 @@ impl Tex {
 /// Decodes PNG or JPEG to RGBA8.
 fn decode_image(bytes: &[u8]) -> Result<(usize, usize, Vec<[u8; 4]>), String> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
-        d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut r = d.read_info().map_err(|e| format!("png: {e}"))?;
-        let mut buf = vec![0u8; r.output_buffer_size().ok_or("png: image too large")?];
-        let info = r.next_frame(&mut buf).map_err(|e| format!("png: {e}"))?;
-        let (w, h) = (info.width as usize, info.height as usize);
-        let nc = match info.color_type {
-            png::ColorType::Grayscale => 1,
-            png::ColorType::GrayscaleAlpha => 2,
-            png::ColorType::Rgb => 3,
-            png::ColorType::Rgba => 4,
-            c => return Err(format!("png: unsupported color type {c:?}")),
-        };
-        let px = buf[..w * h * nc]
-            .chunks_exact(nc)
-            .map(|c| match nc {
-                1 => [c[0], c[0], c[0], 255],
-                2 => [c[0], c[0], c[0], c[1]],
-                3 => [c[0], c[1], c[2], 255],
-                _ => [c[0], c[1], c[2], c[3]],
-            })
-            .collect();
-        Ok((w, h, px))
+        crate::codec::png::decode(bytes)
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        let mut d = jpeg_decoder::Decoder::new(bytes);
-        let buf = d.decode().map_err(|e| format!("jpeg: {e}"))?;
-        let info = d.info().ok_or("jpeg: no header")?;
-        let (w, h) = (info.width as usize, info.height as usize);
-        use jpeg_decoder::PixelFormat as P;
-        let px: Vec<[u8; 4]> = match info.pixel_format {
-            P::L8 => buf.iter().map(|&l| [l, l, l, 255]).collect(),
-            P::L16 => buf
-                .chunks_exact(2)
-                .map(|c| [c[0], c[0], c[0], 255])
-                .collect(),
-            P::RGB24 => buf
-                .chunks_exact(3)
-                .map(|c| [c[0], c[1], c[2], 255])
-                .collect(),
-            P::CMYK32 => buf
-                .chunks_exact(4)
-                .map(|c| {
-                    let k = c[3] as u32;
-                    [
-                        (c[0] as u32 * k / 255) as u8,
-                        (c[1] as u32 * k / 255) as u8,
-                        (c[2] as u32 * k / 255) as u8,
-                        255,
-                    ]
-                })
-                .collect(),
-        };
-        Ok((w, h, px))
+        crate::codec::jpeg::decode(bytes)
     } else {
         Err("image is neither PNG nor JPEG".into())
     }
@@ -575,32 +524,32 @@ impl Scene {
         });
 
         // --- textures (decoded in parallel)
-        let texs: Vec<Tex> = arr("textures")
-            .par_iter()
-            .enumerate()
-            .map(|(i, t)| -> Result<Tex, String> {
-                let Some(srgb) = tex_srgb[i] else {
-                    return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2]));
-                    // unused
-                };
-                let img = &j["images"][t["source"].as_u64().unwrap_or(u64::MAX) as usize];
-                let bv = &j["bufferViews"][img["bufferView"].as_u64().ok_or(format!(
-                    "texture {i}: image without bufferView (external URI not supported)"
-                ))? as usize];
-                let o = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
-                let l = bv["byteLength"].as_u64().unwrap_or(0) as usize;
-                let bytes = bin
-                    .get(o..o + l)
-                    .ok_or(format!("texture {i}: bufferView out of buffer bounds"))?;
-                let (w, h, px) = decode_image(bytes).map_err(|e| format!("texture {i}: {e}"))?;
-                let s = &j["samplers"][t["sampler"].as_u64().unwrap_or(u64::MAX) as usize];
-                let wrap = [
-                    s["wrapS"].as_u64().unwrap_or(REPEAT as u64) as u32,
-                    s["wrapT"].as_u64().unwrap_or(REPEAT as u64) as u32,
-                ];
-                Ok(build_tex(w, h, &px, srgb, wrap))
-            })
-            .collect::<Result<_, _>>()?;
+        let textures = arr("textures");
+        let texs: Vec<Tex> = crate::par::map(textures.len(), |i| -> Result<Tex, String> {
+            let t = &textures[i];
+            let Some(srgb) = tex_srgb[i] else {
+                return Ok(build_tex(1, 1, &[[255; 4]], false, [REPEAT; 2]));
+                // unused
+            };
+            let img = &j["images"][t["source"].as_u64().unwrap_or(u64::MAX) as usize];
+            let bv = &j["bufferViews"][img["bufferView"].as_u64().ok_or(format!(
+                "texture {i}: image without bufferView (external URI not supported)"
+            ))? as usize];
+            let o = bv["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let l = bv["byteLength"].as_u64().unwrap_or(0) as usize;
+            let bytes = bin
+                .get(o..o + l)
+                .ok_or(format!("texture {i}: bufferView out of buffer bounds"))?;
+            let (w, h, px) = decode_image(bytes).map_err(|e| format!("texture {i}: {e}"))?;
+            let s = &j["samplers"][t["sampler"].as_u64().unwrap_or(u64::MAX) as usize];
+            let wrap = [
+                s["wrapS"].as_u64().unwrap_or(REPEAT as u64) as u32,
+                s["wrapT"].as_u64().unwrap_or(REPEAT as u64) as u32,
+            ];
+            Ok(build_tex(w, h, &px, srgb, wrap))
+        })
+        .into_iter()
+        .collect::<Result<_, _>>()?;
 
         // --- geometry, per node instance
         let prims = glb.primitives();
@@ -787,70 +736,74 @@ impl Scene {
 
         // --- projection + near-plane clipping
         let (sw, sh) = (ws as f64, hs as f64);
-        let projected: Vec<(RTri, STri)> = self
-            .tris
-            .par_iter()
-            .chain(floor.par_iter())
-            .flat_map_iter(|t| {
-                let cv: Vec<(V3, Vert)> = t.v.iter().map(|v| (cam.to_cam(v.p), *v)).collect();
-                let mut poly: Vec<(V3, Vert)> = Vec::with_capacity(4);
-                for i in 0..3 {
-                    let (a, b) = (&cv[i], &cv[(i + 1) % 3]);
-                    let (ia, ib) = (a.0[2] >= cam.near, b.0[2] >= cam.near);
-                    if ia {
-                        poly.push(*a);
-                    }
-                    if ia != ib {
-                        let s = (cam.near - a.0[2]) / (b.0[2] - a.0[2]);
-                        let l = |x: f32, y: f32| x + (y - x) * s;
-                        let l3 = |x: V3, y: V3| mix(x, y, s);
-                        let v = Vert {
-                            p: l3(a.1.p, b.1.p),
-                            n: l3(a.1.n, b.1.n),
-                            uv: [0, 1].map(|k| {
-                                [l(a.1.uv[k][0], b.1.uv[k][0]), l(a.1.uv[k][1], b.1.uv[k][1])]
-                            }),
-                            t: [
-                                l(a.1.t[0], b.1.t[0]),
-                                l(a.1.t[1], b.1.t[1]),
-                                l(a.1.t[2], b.1.t[2]),
-                                a.1.t[3],
-                            ],
-                        };
-                        poly.push((l3(a.0, b.0), v));
-                    }
+        let nt = self.tris.len();
+        let projected: Vec<(RTri, STri)> = crate::par::map(nt + floor.len(), |i| {
+            let t = if i < nt {
+                &self.tris[i]
+            } else {
+                &floor[i - nt]
+            };
+            let cv: Vec<(V3, Vert)> = t.v.iter().map(|v| (cam.to_cam(v.p), *v)).collect();
+            let mut poly: Vec<(V3, Vert)> = Vec::with_capacity(4);
+            for i in 0..3 {
+                let (a, b) = (&cv[i], &cv[(i + 1) % 3]);
+                let (ia, ib) = (a.0[2] >= cam.near, b.0[2] >= cam.near);
+                if ia {
+                    poly.push(*a);
                 }
-                let mut out = Vec::new();
-                for k in 1..poly.len().saturating_sub(1) {
-                    let c = [poly[0], poly[k], poly[k + 1]];
-                    let s = c.map(|(p, _)| {
-                        let iz = 1.0 / p[2] as f64;
-                        [
-                            (0.5 + 0.5 * p[0] as f64 * iz / (cam.tan * cam.aspect) as f64) * sw,
-                            (0.5 - 0.5 * p[1] as f64 * iz / cam.tan as f64) * sh,
-                        ]
-                    });
-                    let Some(r) = RTri::new(s, c.map(|(p, _)| 1.0 / p[2])) else {
-                        continue;
+                if ia != ib {
+                    let s = (cam.near - a.0[2]) / (b.0[2] - a.0[2]);
+                    let l = |x: f32, y: f32| x + (y - x) * s;
+                    let l3 = |x: V3, y: V3| mix(x, y, s);
+                    let v = Vert {
+                        p: l3(a.1.p, b.1.p),
+                        n: l3(a.1.n, b.1.n),
+                        uv: [0, 1].map(|k| {
+                            [l(a.1.uv[k][0], b.1.uv[k][0]), l(a.1.uv[k][1], b.1.uv[k][1])]
+                        }),
+                        t: [
+                            l(a.1.t[0], b.1.t[0]),
+                            l(a.1.t[1], b.1.t[1]),
+                            l(a.1.t[2], b.1.t[2]),
+                            a.1.t[3],
+                        ],
                     };
-                    // face normal in camera space, facing the viewer (for AO)
-                    let mut nc = norm(cross(sub(c[1].0, c[0].0), sub(c[2].0, c[0].0)));
-                    if dot(nc, c[0].0) > 0.0 {
-                        nc = mul(nc, -1.0);
-                    }
-                    out.push((
-                        r,
-                        STri {
-                            v: c.map(|(_, v)| v),
-                            mat: t.mat,
-                            has_t: t.has_t,
-                            nc,
-                        },
-                    ));
+                    poly.push((l3(a.0, b.0), v));
                 }
-                out
-            })
-            .collect();
+            }
+            let mut out = Vec::new();
+            for k in 1..poly.len().saturating_sub(1) {
+                let c = [poly[0], poly[k], poly[k + 1]];
+                let s = c.map(|(p, _)| {
+                    let iz = 1.0 / p[2] as f64;
+                    [
+                        (0.5 + 0.5 * p[0] as f64 * iz / (cam.tan * cam.aspect) as f64) * sw,
+                        (0.5 - 0.5 * p[1] as f64 * iz / cam.tan as f64) * sh,
+                    ]
+                });
+                let Some(r) = RTri::new(s, c.map(|(p, _)| 1.0 / p[2])) else {
+                    continue;
+                };
+                // face normal in camera space, facing the viewer (for AO)
+                let mut nc = norm(cross(sub(c[1].0, c[0].0), sub(c[2].0, c[0].0)));
+                if dot(nc, c[0].0) > 0.0 {
+                    nc = mul(nc, -1.0);
+                }
+                out.push((
+                    r,
+                    STri {
+                        v: c.map(|(_, v)| v),
+                        mat: t.mat,
+                        has_t: t.has_t,
+                        nc,
+                    },
+                ));
+            }
+            out
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         let (rtris, stris): (Vec<RTri>, Vec<STri>) = projected.into_iter().unzip();
         lap("projection");
 
@@ -918,7 +871,7 @@ impl Scene {
             _ => 0,
         };
         let mut col = vec![[0.0f32; 3]; n];
-        col.par_chunks_mut(ws).enumerate().for_each(|(y, row)| {
+        crate::par::rows(&mut col, ws, |y, row| {
             for (x, out) in row.iter_mut().enumerate() {
                 let k = y * ws + x;
                 let (px, py) = (x as f64 + 0.5, y as f64 + 0.5);
@@ -1325,62 +1278,62 @@ fn raster(
             bin.push(i as u32);
         }
     }
-    zb.par_chunks_mut(w * BAND_ROWS)
-        .zip(ib.par_chunks_mut(w * BAND_ROWS))
-        .zip(bins.par_iter())
-        .enumerate()
-        .for_each(|(bi, ((z, id), bin))| {
-            let ybase = bi * BAND_ROWS;
-            let rows = z.len() / w;
-            for &ti in bin {
-                let t = &tris[ti as usize];
-                let xa = t.x0.floor().max(0.0) as usize;
-                let xb = t.x1.ceil().min(w as f64 - 1.0).max(0.0) as usize;
-                let ya = (t.y0.floor().max(0.0) as usize).max(ybase);
-                let yb = (t.y1.ceil().max(0.0) as usize).min(ybase + rows - 1);
-                for y in ya..=yb {
-                    let py = y as f64 + 0.5;
-                    let row = (y - ybase) * w;
-                    // x bounds of the row: intersection of the three half-planes
-                    let (mut lo, mut hi) = (xa as f64, xb as f64 + 1.0);
-                    for e in &t.e {
-                        let (a, c) = (e[0], e[1] * py + e[2]);
-                        if a.abs() < 1e-15 {
-                            if c < -1e-9 {
-                                hi = lo - 1.0;
-                            }
+    let bands = zb
+        .chunks_mut(w * BAND_ROWS)
+        .zip(ib.chunks_mut(w * BAND_ROWS))
+        .zip(bins.iter())
+        .enumerate();
+    crate::par::each(bands, |(bi, ((z, id), bin))| {
+        let ybase = bi * BAND_ROWS;
+        let rows = z.len() / w;
+        for &ti in bin {
+            let t = &tris[ti as usize];
+            let xa = t.x0.floor().max(0.0) as usize;
+            let xb = t.x1.ceil().min(w as f64 - 1.0).max(0.0) as usize;
+            let ya = (t.y0.floor().max(0.0) as usize).max(ybase);
+            let yb = (t.y1.ceil().max(0.0) as usize).min(ybase + rows - 1);
+            for y in ya..=yb {
+                let py = y as f64 + 0.5;
+                let row = (y - ybase) * w;
+                // x bounds of the row: intersection of the three half-planes
+                let (mut lo, mut hi) = (xa as f64, xb as f64 + 1.0);
+                for e in &t.e {
+                    let (a, c) = (e[0], e[1] * py + e[2]);
+                    if a.abs() < 1e-15 {
+                        if c < -1e-9 {
+                            hi = lo - 1.0;
+                        }
+                    } else {
+                        let x = (-1e-9 - c) / a - 0.5; // b >= -1e-9 at centre x+0.5
+                        if a > 0.0 {
+                            lo = lo.max(x.floor());
                         } else {
-                            let x = (-1e-9 - c) / a - 0.5; // b >= -1e-9 at centre x+0.5
-                            if a > 0.0 {
-                                lo = lo.max(x.floor());
-                            } else {
-                                hi = hi.min(x.ceil() + 1.0);
-                            }
-                        }
-                    }
-                    let (lo, hi) = (lo.max(xa as f64) as usize, hi.min(xb as f64 + 1.0));
-                    if hi <= lo as f64 {
-                        continue;
-                    }
-                    for x in lo..hi as usize {
-                        let px = x as f64 + 0.5;
-                        let b0 = t.e[0][0] * px + t.e[0][1] * py + t.e[0][2];
-                        let b1 = t.e[1][0] * px + t.e[1][1] * py + t.e[1][2];
-                        let b2 = 1.0 - b0 - b1;
-                        if b0 < -1e-9 || b1 < -1e-9 || b2 < -1e-9 {
-                            continue;
-                        }
-                        let key =
-                            (b0 * t.k[0] as f64 + b1 * t.k[1] as f64 + b2 * t.k[2] as f64) as f32;
-                        let k = row + x;
-                        if key > z[k] && keep.is_none_or(|f| f(ti as usize, [b0, b1, b2])) {
-                            z[k] = key;
-                            id[k] = ti;
+                            hi = hi.min(x.ceil() + 1.0);
                         }
                     }
                 }
+                let (lo, hi) = (lo.max(xa as f64) as usize, hi.min(xb as f64 + 1.0));
+                if hi <= lo as f64 {
+                    continue;
+                }
+                for x in lo..hi as usize {
+                    let px = x as f64 + 0.5;
+                    let b0 = t.e[0][0] * px + t.e[0][1] * py + t.e[0][2];
+                    let b1 = t.e[1][0] * px + t.e[1][1] * py + t.e[1][2];
+                    let b2 = 1.0 - b0 - b1;
+                    if b0 < -1e-9 || b1 < -1e-9 || b2 < -1e-9 {
+                        continue;
+                    }
+                    let key = (b0 * t.k[0] as f64 + b1 * t.k[1] as f64 + b2 * t.k[2] as f64) as f32;
+                    let k = row + x;
+                    if key > z[k] && keep.is_none_or(|f| f(ti as usize, [b0, b1, b2])) {
+                        z[k] = key;
+                        id[k] = ti;
+                    }
+                }
             }
-        });
+        }
+    });
 }
 
 /// Interleaved gradient noise (Jimenez): per-sample rotation, erased by downsampling.
@@ -1417,7 +1370,7 @@ fn ssao(
         ]
     };
     let mut raw = vec![1.0f32; w * h];
-    raw.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    crate::par::rows(&mut raw, w, |y, row| {
         for (x, o) in row.iter_mut().enumerate() {
             let k = y * w + x;
             if to[k] == NONE {
@@ -1459,7 +1412,7 @@ fn ssao(
     });
     // 4×4 bilateral blur (weights by relative depth difference)
     let mut out = vec![1.0f32; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    crate::par::rows(&mut out, w, |y, row| {
         for (x, o) in row.iter_mut().enumerate() {
             let k = y * w + x;
             if to[k] == NONE {
@@ -1564,30 +1517,28 @@ impl Shadow {
         }
         // visible points window (one sample in 4 per axis is enough)
         let step = 4;
-        let vis = (0..hs.div_ceil(step))
-            .into_par_iter()
-            .map(|yi| {
-                let y = yi * step;
-                let mut b = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-                for x in (0..ws).step_by(step) {
-                    let iz = zo[y * ws + x];
-                    if iz <= 0.0 {
-                        continue;
-                    }
-                    let p = cam.unproject(
-                        (x as f64 + 0.5) / ws as f64,
-                        (y as f64 + 0.5) / hs as f64,
-                        1.0 / iz,
-                    );
-                    let (u, v) = (dot(p, ax), dot(p, ay));
-                    b = (b.0.min(u), b.1.max(u), b.2.min(v), b.3.max(v));
+        let vis = crate::par::map(hs.div_ceil(step), |yi| {
+            let y = yi * step;
+            let mut b = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+            for x in (0..ws).step_by(step) {
+                let iz = zo[y * ws + x];
+                if iz <= 0.0 {
+                    continue;
                 }
-                b
-            })
-            .reduce(
-                || (f32::MAX, f32::MIN, f32::MAX, f32::MIN),
-                |a, b| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3)),
-            );
+                let p = cam.unproject(
+                    (x as f64 + 0.5) / ws as f64,
+                    (y as f64 + 0.5) / hs as f64,
+                    1.0 / iz,
+                );
+                let (u, v) = (dot(p, ax), dot(p, ay));
+                b = (b.0.min(u), b.1.max(u), b.2.min(v), b.3.max(v));
+            }
+            b
+        })
+        .into_iter()
+        .fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |a, b| {
+            (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3))
+        });
         let m = pen * 2.0;
         let u0 = (vis.0 - m).max(cu0 - m);
         let u1 = (vis.1 + m).min(cu1 + m);
@@ -1602,19 +1553,19 @@ impl Shadow {
             ((v1 - v0) * scale).ceil() as usize + 1,
         );
         let dmin = dmin - 1.0;
-        let (rt, src): (Vec<RTri>, Vec<usize>) = tris
-            .par_iter()
-            .enumerate()
-            .filter_map(|(i, t)| {
-                let s = t.v.map(|v| {
-                    [
-                        ((dot(v.p, ax) - u0) * scale) as f64,
-                        ((v1 - dot(v.p, ay)) * scale) as f64,
-                    ]
-                });
-                RTri::new(s, t.v.map(|v| dot(v.p, l) - dmin)).map(|r| (r, i))
-            })
-            .unzip();
+        let (rt, src): (Vec<RTri>, Vec<usize>) = crate::par::map(tris.len(), |i| {
+            let t = &tris[i];
+            let s = t.v.map(|v| {
+                [
+                    ((dot(v.p, ax) - u0) * scale) as f64,
+                    ((v1 - dot(v.p, ay)) * scale) as f64,
+                ]
+            });
+            RTri::new(s, t.v.map(|v| dot(v.p, l) - dmin)).map(|r| (r, i))
+        })
+        .into_iter()
+        .flatten()
+        .unzip();
         let mut z = vec![0.0f32; w * h];
         let mut ids = vec![NONE; w * h];
         // orthographic: the screen weights are the true ones
@@ -1690,21 +1641,18 @@ fn uv_dir(u: f32, v: f32) -> V3 {
 impl LatLong {
     /// Evaluates `f` at texel centres, supersampled `s`×`s`.
     fn new(w: usize, h: usize, s: usize, f: &(dyn Fn(V3) -> V3 + Sync)) -> LatLong {
-        let px = (0..w * h)
-            .into_par_iter()
-            .map(|i| {
-                let (x, y) = (i % w, i / w);
-                let mut c = [0.0; 3];
-                for sy in 0..s {
-                    for sx in 0..s {
-                        let u = (x as f32 + (sx as f32 + 0.5) / s as f32) / w as f32;
-                        let v = (y as f32 + (sy as f32 + 0.5) / s as f32) / h as f32;
-                        c = add(c, f(uv_dir(u, v)));
-                    }
+        let px = crate::par::map(w * h, |i| {
+            let (x, y) = (i % w, i / w);
+            let mut c = [0.0; 3];
+            for sy in 0..s {
+                for sx in 0..s {
+                    let u = (x as f32 + (sx as f32 + 0.5) / s as f32) / w as f32;
+                    let v = (y as f32 + (sy as f32 + 0.5) / s as f32) / h as f32;
+                    c = add(c, f(uv_dir(u, v)));
                 }
-                mul(c, 1.0 / (s * s) as f32)
-            })
-            .collect();
+            }
+            mul(c, 1.0 / (s * s) as f32)
+        });
         LatLong { w, h, px }
     }
 
@@ -1998,7 +1946,7 @@ fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize
     };
     // horizontal pass: ws×hs -> w×hs
     let mut tmp = vec![[0.0f32; 3]; w * hs];
-    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    crate::par::rows(&mut tmp, w, |y, row| {
         let src = &col[y * ws..(y + 1) * ws];
         for (x, o) in row.iter_mut().enumerate() {
             let mut a = [0.0; 3];
@@ -2011,7 +1959,7 @@ fn resolve(col: &[[f32; 3]], ws: usize, hs: usize, w: usize, h: usize, ss: usize
     });
     // vertical pass + encoding
     let mut out = vec![0u8; w * h * 3];
-    out.par_chunks_mut(w * 3).enumerate().for_each(|(y, row)| {
+    crate::par::rows(&mut out, w * 3, |y, row| {
         for x in 0..w {
             let mut a = [0.0; 3];
             for &(k, wt) in &taps {
@@ -2171,13 +2119,8 @@ pub fn write_png(path: &Path, w: u32, h: u32, rgb: &[u8]) -> Result<(), String> 
     if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
-    enc.set_color(png::ColorType::Rgb);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut wr = enc.write_header().map_err(|e| format!("png: {e}"))?;
-    wr.write_image_data(rgb).map_err(|e| format!("png: {e}"))?;
-    wr.finish().map_err(|e| format!("png: {e}"))
+    let png = crate::util::png(w, h, 3, rgb)?;
+    std::fs::write(path, png).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Syntax of `forma-tex preview` (options after the two paths).
