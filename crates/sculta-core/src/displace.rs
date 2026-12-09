@@ -335,7 +335,7 @@ pub fn pinch_mesh(
             for (i, v) in out.verts.iter().enumerate() {
                 let d = (*v - *p).len();
                 if d < r {
-                    n = n + normals[i] * (1.0 - d / r);
+                    n += normals[i] * (1.0 - d / r);
                 }
             }
             let n = if n.len_sq() > 1e-24 {
