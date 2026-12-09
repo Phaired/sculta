@@ -749,3 +749,44 @@ fn test_low_poly_torus_revolve_pipe() {
     // The core spec advertises the facet controls on torus.
     assert!(sculta_lang::SPEC_PIPE.contains("torus(R,r,segs=32,rings=)"));
 }
+
+/// A strict self-intersection names the two crossing faces, their tags and why, not just a point
+/// (a lamp shade profile whose two walls, 1.5 mm apart, come back face to face).
+#[test]
+fn self_intersection_names_the_crossing_faces() {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let script = "a = revolve([(0,0),(0.020,0),(0.023,-0.003),(0.023,-0.040),(0.030,-0.052),(0.088,-0.165),(0.0905,-0.166),(0.0905,-0.169),(0.0885,-0.169),(0.0865,-0.1648),(0.0285,-0.0528),(0.0215,-0.041),(0.0215,-0.0015),(0,-0.0015)], segs=64)";
+    let msg = match eval_script(&mut s, Dialect::Pipe, script) {
+        Err(e) => e.to_string(),
+        Ok(obs) => obs.text,
+    };
+    assert!(msg.contains("self-intersecting surface"), "{msg}");
+    assert!(msg.contains("crosses face") && msg.contains("[profile]") && msg.contains("apart"), "{msg}");
+    assert!(!msg.contains("reduce bevel/shell/solidify thickness"), "{msg}");
+}
+
+/// `def f(...):` with local `name = expr` lines and a final `return`; locals stay in the call.
+#[test]
+fn block_def_with_locals_and_let() {
+    let (s, _) = eval_strict(
+        "let H = 0.45\n\
+         def pied(x, h=H):\n    r = 0.02\n    let top = r * 0.5\n    return cone(r, top, h, z0=0) | move(x, 0, 0)\n\
+         pieds = union([pied(-0.2), pied(0.2)])\n\
+         def plate(w): t = 0.03; return box(w, w, t, z0=H)\n\
+         seat = plate(0.5)\n\
+         r = 7\n\
+         probe = box(r, 1, 1)",
+    );
+    let inv = MeshInvariants::compute(s.get_part("pieds").unwrap());
+    assert!((inv.bbox_max[2] - 0.45).abs() < 1e-9 && (inv.bbox_max[0] - 0.22).abs() < 1e-9, "{:?}", inv.bbox_max);
+    let seat = MeshInvariants::compute(s.get_part("seat").unwrap());
+    assert!((seat.bbox_min[2] - 0.45).abs() < 1e-9 && (seat.bbox_max[2] - 0.48).abs() < 1e-9);
+    // The local `r` of pied() did not leak: the top-level r is 7.
+    let probe = MeshInvariants::compute(s.get_part("probe").unwrap());
+    assert!((probe.bbox_max[0] - 3.5).abs() < 1e-9);
+    // A block without `return` says what is missing.
+    let mut s = Scene::new();
+    let err = eval_script(&mut s, Dialect::Pipe, "def f(x):\n    y = x * 2\nb = box(1, 1, 1)").unwrap_err().to_string();
+    assert!(err.contains("no `return expr` line"), "{err}");
+}

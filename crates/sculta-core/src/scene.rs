@@ -1019,20 +1019,15 @@ impl Scene {
                 ),
             });
         }
-        match crate::boolean::check_self_intersections_with_witness(
+        match crate::boolean::check_self_intersections_detail(
             mesh,
             crate::boolean::SELF_INTERSECTION_BUDGET,
         ) {
             (OverlapCheck::Clear, _) => Ok((Some(overlap), Some(OverlapCheck::Clear))),
-            (OverlapCheck::Overlap, witness) => {
-                let loc = witness
-                    .filter(|p| p.is_finite())
-                    .map(|p| {
-                        format!(
-                            " near ({:.3}, {:.3}, {:.3}); reduce bevel/shell/solidify thickness or widen overlap/clearance",
-                            p.x, p.y, p.z
-                        )
-                    })
+            (OverlapCheck::Overlap, hit) => {
+                let loc = hit
+                    .filter(|h| h.at.is_finite())
+                    .map(|h| self_hit_text(mesh, h))
                     .unwrap_or_default();
                 Err(SceneError::InvariantViolation {
                     part: name.to_string(),
@@ -2232,6 +2227,51 @@ pub fn resolve_confined_path(
         "filesystem import path '{path_or_key}' is outside the allowed --root folder(s): {}",
         list.join(", ")
     ))
+}
+
+/// Where a self-intersection is and what it is made of: the point, the two crossing faces with
+/// their tags (e.g. `front`/`back`: the two skins of a `sheet(t=)` or `solidify(t)` cross where
+/// the surface bends tighter than the thickness), how far apart their centres are, and a remedy
+/// that fits whether the faces face each other or the surface folds over itself.
+fn self_hit_text(mesh: &PolyMesh, h: crate::boolean::SelfHit) -> String {
+    let [fa, fb] = h.faces;
+    let face = |fi: usize| {
+        let tags = mesh.faces.get(fi).map(|f| f.tags.join(",")).unwrap_or_default();
+        if tags.is_empty() {
+            format!("face {fi}")
+        } else {
+            format!("face {fi} [{tags}]")
+        }
+    };
+    let (na, nb) = (mesh.face_normal(fa), mesh.face_normal(fb));
+    let gap = (mesh.face_centroid(fa) - mesh.face_centroid(fb)).len();
+    let cos = na.dot(nb);
+    let tags = |fi: usize| mesh.faces.get(fi).map(|f| f.tags.join(",")).unwrap_or_default();
+    let (ta, tb) = (tags(fa), tags(fb));
+    let has = |t: &str, k: &str| t.split(',').any(|x| x == k);
+    let skins = [("front", "back"), ("top", "bottom"), ("outer", "inner"), ("outer", "cavity")]
+        .iter()
+        .any(|(x, y)| (has(&ta, x) && has(&tb, y)) || (has(&ta, y) && has(&tb, x)));
+    let why = if cos < 0.3 && skins {
+        format!(
+            "the {ta} and {tb} skins cross: the wall is thinner than its thickness there (a bend tighter than t); lower t or soften the bend"
+        )
+    } else if cos < -0.3 {
+        "two parts of the same surface come back face to face, closer than the wall thickness (a fold, a pinch, or a profile that doubles back); move them apart or lower t".to_string()
+    } else if cos > 0.3 {
+        "the surface folds back over itself (points out of order, a profile that crosses itself, or a bevel/offset wider than the face)".to_string()
+    } else {
+        "two faces at an angle pass through each other (a sharp crease, or a bevel/offset wider than its face)".to_string()
+    };
+    format!(
+        " near ({:.3}, {:.3}, {:.3}): {} crosses {} (centres {:.4} apart); {why}",
+        h.at.x,
+        h.at.y,
+        h.at.z,
+        face(fa),
+        face(fb),
+        gap
+    )
 }
 
 #[cfg(test)]
