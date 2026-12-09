@@ -1008,3 +1008,21 @@ fn issue_281_gear_shell_top_tear() {
         }
     }
 }
+
+/// A tube that meets itself says where: the two coils of a helix closer than its diameter.
+#[test]
+fn tube_self_intersection_names_the_close_segments() {
+    use sculta_core::primitives::make_tube;
+    // a helix of pitch 0.1 with a 0.08 radius tube: coils 0.1 apart, diameter 0.16
+    let pts: Vec<Vec3> = (0..=48)
+        .map(|k| {
+            let a = k as f64 / 16.0 * std::f64::consts::TAU;
+            Vec3::new(0.5 * a.cos(), 0.5 * a.sin(), 0.1 * k as f64 / 16.0)
+        })
+        .collect();
+    let err = make_tube(&pts, 0.08, 12, false, 1).unwrap_err();
+    assert!(err.contains("segments") && err.contains("less than the diameter 0.160"), "{err}");
+    // spaced coils build
+    let wide: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p.x, p.y, p.z * 4.0)).collect();
+    assert!(make_tube(&wide, 0.08, 12, false, 1).is_ok());
+}

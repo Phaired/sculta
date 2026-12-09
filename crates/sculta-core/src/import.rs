@@ -816,6 +816,12 @@ fn read_glb_geometry(
                         .and_then(|e| e.get("transmissionFactor"))
                         .and_then(|v| v.as_f64())
                         .unwrap_or(0.0) as f32;
+                    // the alpha fallback written beside a transmission factor (export) is not
+                    // a real transparency: back to opaque
+                    let mut col = col;
+                    if transmission > 1e-4 && (col[3] - crate::export::glass_alpha(transmission)).abs() < 1e-4 {
+                        col[3] = 1.0;
+                    }
                     let ior = exts
                         .and_then(|e| e.get("KHR_materials_ior"))
                         .and_then(|e| e.get("ior"))

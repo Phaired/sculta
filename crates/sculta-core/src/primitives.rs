@@ -508,7 +508,8 @@ pub fn make_tube(points: &[Vec3], radius: f64, ring_segs: usize, closed: bool, o
     m.ensure_outward_winding();
     if crate::boolean::has_self_intersections(&m) {
         return Err(format!(
-            "tube: sweep self-intersects (the path folds back or turns tighter than radius {radius} allows; widen the turn or reduce r)"
+            "tube: sweep self-intersects ({}; widen the turn, space the path or reduce r)",
+            tube_clash(points, closed, radius)
         ));
     }
     // Tag each straight cylindrical tube segment (exact even across mitered elbow joints!) and planar caps.
@@ -1622,6 +1623,74 @@ const MIN_MITER_COS: f64 = 1e-6;
 ///
 /// Errors name what cannot be built instead of returning a folded solid: a duplicate point, a turn
 /// that doubles back (it has no miter plane), and a segment too short for the miters at its ends.
+/// Where a tube of `radius` along `points` most likely meets itself: the two non-adjacent
+/// segments closest together when they pass within the diameter (coils of a helix), else the
+/// sharpest turn.
+fn tube_clash(points: &[Vec3], closed: bool, radius: f64) -> String {
+    let n = points.len();
+    let seg_count = if closed { n } else { n.saturating_sub(1) };
+    let seg = |i: usize| (points[i], points[(i + 1) % n]);
+    let mut best: Option<(f64, usize, usize)> = None;
+    for i in 0..seg_count {
+        for k in i + 2..seg_count {
+            if closed && i == 0 && k + 1 == seg_count {
+                continue; // neighbours across the closing point
+            }
+            let ((a0, a1), (b0, b1)) = (seg(i), seg(k));
+            let d = segment_distance(a0, a1, b0, b1);
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, i, k));
+            }
+        }
+    }
+    if let Some((d, i, k)) = best.filter(|b| b.0 < 2.0 * radius) {
+        let p = points[k];
+        return format!(
+            "segments {i} and {k} (near ({:.3}, {:.3}, {:.3})) pass {d:.3} apart, less than the diameter {:.3}",
+            p.x,
+            p.y,
+            p.z,
+            2.0 * radius
+        );
+    }
+    // the sharpest turn: its inner side folds when the bend is tighter than the radius
+    let mut sharp: Option<(f64, usize)> = None;
+    for i in 1..n.saturating_sub(1) {
+        let (a, b) = ((points[i] - points[i - 1]).normalized(), (points[i + 1] - points[i]).normalized());
+        let turn = a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+        if sharp.is_none_or(|s| turn > s.0) {
+            sharp = Some((turn, i));
+        }
+    }
+    match sharp {
+        Some((t, i)) => {
+            let p = points[i];
+            format!(
+                "sharpest turn {t:.0} degrees at point {i} ({:.3}, {:.3}, {:.3}), tighter than radius {radius} allows",
+                p.x, p.y, p.z
+            )
+        }
+        None => format!("the path folds back or turns tighter than radius {radius} allows"),
+    }
+}
+
+/// Shortest distance between segments `a0 a1` and `b0 b1`.
+fn segment_distance(a0: Vec3, a1: Vec3, b0: Vec3, b1: Vec3) -> f64 {
+    let (u, v, w) = (a1 - a0, b1 - b0, a0 - b0);
+    let (a, b, c, d, e) = (u.dot(u), u.dot(v), v.dot(v), u.dot(w), v.dot(w));
+    let den = a * c - b * b;
+    let mut s = if den > 1e-18 { ((b * e - c * d) / den).clamp(0.0, 1.0) } else { 0.0 };
+    let mut t = if c > 1e-18 { (b * s + e) / c } else { 0.0 };
+    if t < 0.0 {
+        t = 0.0;
+        s = if a > 1e-18 { (-d / a).clamp(0.0, 1.0) } else { 0.0 };
+    } else if t > 1.0 {
+        t = 1.0;
+        s = if a > 1e-18 { ((b - d) / a).clamp(0.0, 1.0) } else { 0.0 };
+    }
+    ((a0 + u * s) - (b0 + v * t)).len()
+}
+
 pub(crate) fn add_sweep_rings(
     m: &mut PolyMesh,
     path: &[Vec3],

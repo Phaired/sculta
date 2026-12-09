@@ -207,7 +207,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `bezier([(x,y,z),...], segs=24)` -> returns 3D path list for `tube()`, `sweep()`, `deform(\"curve\")`\n\
              - `nurbs([(x,y,z),...], degree=3, segs=32, weights=)` -> clamped Cox-de Boor NURBS 3D path\n\
              - `extrude2d(outer, z0, z1, holes=[[(x,y),...], ...])` -> watertight extrusion with inner holes (no booleans)\n\
-             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep"
+             - `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` -> tapered/twisted 3D rail sweep. Profile (x, y) at each path point: level path: x -> right of travel (outside of a CCW loop), y -> down (-Z); vertical path: x -> +Y, y -> -X. Sharp corners are mitred; closed=true rings a footprint (cornice: profile x out, y down).\n\
+             - Helix path: `[(r*cos(t*0.2618), r*sin(t*0.2618), pitch*t/24) for t in range(24*turns+1)]` (24 points per turn) for tube()/sweep(); coils closer than the tube's diameter are reported with the segments."
         ),
         "uv" | "normals" => Ok(
             "Sculta-Pipe // Smooth Normals & LSCM UVs:\n\
