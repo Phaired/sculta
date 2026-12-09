@@ -2858,9 +2858,14 @@ impl<'a> Parser<'a> {
                     }
                     "lattice" => {
                         let pts = kw.get("corners").or_else(|| pos.get(1))
-                            .ok_or(format!("{ctx}: deform('lattice') missing 8 corner points"))?.as_vec3_list(&ctx)?;
+                            .ok_or(format!("{ctx}: deform('lattice') missing corners=[8 points] or [27 points]"))?.as_vec3_list(&ctx)?;
+                        // 8 corners: trilinear; 27 points (3x3x3, x fastest): quadratic, the middles pull
+                        if pts.len() == 27 {
+                            let p27: [Vec3; 27] = pts.try_into().expect("27 points");
+                            return sculta_core::deform::deform_lattice27(&mesh, &p27, op_id).map_err(|e| format!("{ctx}: {e}"));
+                        }
                         let corners: [Vec3; 8] = pts.try_into().map_err(|pts: Vec<Vec3>| {
-                            format!("{ctx}: deform('lattice') requires exactly 8 corner points, got {}", pts.len())
+                            format!("{ctx}: deform('lattice') takes 8 corner points or a 3x3x3 lattice of 27, got {}", pts.len())
                         })?;
                         sculta_core::deform::deform_lattice(&mesh, &corners, op_id).map_err(|e| format!("{ctx}: {e}"))
                     }
