@@ -441,6 +441,67 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     }
 }
 
+/// 3D Voronoi (cells of jittered points of the unit lattice): `f1`, `f2`, `edge` (distance to
+/// the nearest bisector plane, 0 on the border), `id`; `cx, cy` = the winning point's x, y and
+/// `vtx` = 0 (no corner distance in 3D). Not periodic.
+pub fn voronoi3(p: [f32; 3], seed: u32, jitter: f32) -> Vor {
+    let i0 = p.map(|v| v.floor());
+    let f = [p[0] - i0[0], p[1] - i0[1], p[2] - i0[2]];
+    let ii = i0.map(|v| v as i32);
+    let jit = jitter.clamp(0.0, 1.0);
+    let point = |c: [i32; 3]| -> ([f32; 3], u32) {
+        let h = h3(ii[0] + c[0], ii[1] + c[1], ii[2] + c[2], seed);
+        let (h1, h2) = (hash_u32(h), hash_u32(hash_u32(h)));
+        (
+            [
+                c[0] as f32 + 0.5 + jit * (u01(h) - 0.5) - f[0],
+                c[1] as f32 + 0.5 + jit * (u01(h1) - 0.5) - f[1],
+                c[2] as f32 + 0.5 + jit * (u01(h2) - 0.5) - f[2],
+            ],
+            h,
+        )
+    };
+    let (mut d1, mut d2, mut best, mut m, mut bh) =
+        (f32::MAX, f32::MAX, [0i32; 3], [0.0f32; 3], 0u32);
+    for c in cube(1) {
+        let (r, h) = point(c);
+        let d = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        if d < d1 {
+            (d2, d1, best, m, bh) = (d1, d, c, r, h);
+        } else if d < d2 {
+            d2 = d;
+        }
+    }
+    // the border: nearest bisector plane between the winner and its neighbours
+    let mut edge = f32::MAX;
+    for o in cube(2) {
+        if o == [0, 0, 0] {
+            continue;
+        }
+        let (r, _) = point([best[0] + o[0], best[1] + o[1], best[2] + o[2]]);
+        let dl = [r[0] - m[0], r[1] - m[1], r[2] - m[2]];
+        let l2 = dl[0] * dl[0] + dl[1] * dl[1] + dl[2] * dl[2];
+        if l2 > 1e-12 {
+            let c = 0.5 * ((m[0] + r[0]) * dl[0] + (m[1] + r[1]) * dl[1] + (m[2] + r[2]) * dl[2]);
+            edge = edge.min(c / l2.sqrt());
+        }
+    }
+    Vor {
+        f1: d1.sqrt(),
+        f2: d2.sqrt(),
+        edge: edge.max(0.0),
+        id: u01(hash_u32(bh ^ 0x68E3_1DA4)),
+        cx: p[0] + m[0],
+        cy: p[1] + m[1],
+        vtx: 0.0,
+    }
+}
+
+/// Offsets of the cube of half-side `r` around a lattice cell.
+fn cube(r: i32) -> impl Iterator<Item = [i32; 3]> {
+    (-r..=r).flat_map(move |k| (-r..=r).flat_map(move |j| (-r..=r).map(move |i| [i, j, k])))
+}
+
 /// Pebble grain of [`pebble`] (distances in cell units).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pebble {
@@ -2009,5 +2070,33 @@ mod tests {
             diff += (a.ring.max(a.spot) - b.ring.max(b.spot)).abs();
         }
         assert!(diff / 200.0 < 0.25, "{}", diff / 200.0);
+    }
+}
+
+#[cfg(test)]
+mod voronoi3_tests {
+    use super::*;
+
+    /// Without jitter the cells are the unit cubes: f1 from the centre, edge to the nearest face.
+    #[test]
+    fn regular_3d_cells_are_unit_cubes() {
+        let v = voronoi3([2.6, -0.3, 5.9], 7, 0.0);
+        let c = [2.5f32, -0.5, 5.5];
+        let f1 =
+            ((2.6f32 - c[0]).powi(2) + (-0.3f32 - c[1]).powi(2) + (5.9f32 - c[2]).powi(2)).sqrt();
+        assert!((v.f1 - f1).abs() < 1e-4, "{} vs {f1}", v.f1);
+        assert!((v.edge - 0.1).abs() < 1e-4, "edge {}", v.edge);
+        assert!(v.f2 >= v.f1);
+        // a point and its neighbour across a face are in different cells, same cell inside
+        let a = voronoi3([0.4, 0.4, 0.4], 7, 1.0).id;
+        assert_eq!(a, voronoi3([0.41, 0.4, 0.4], 7, 1.0).id);
+        let ids: std::collections::BTreeSet<u32> = (0..50)
+            .map(|k| (voronoi3([k as f32 * 0.37, 0.2, -1.3], 7, 1.0).id * 1e6) as u32)
+            .collect();
+        assert!(
+            ids.len() > 8,
+            "few distinct cells along a line: {}",
+            ids.len()
+        );
     }
 }
