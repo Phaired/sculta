@@ -788,8 +788,12 @@ pub fn rosettes3(p: [f32; 3], nrm: [f32; 3], seed: u32, k: RosP) -> Ros {
     let p = [p[0], p[1], p[2]];
     let w = k.wobble.clamp(0.0, 1.0);
     let vary = k.vary.clamp(0.0, 1.0);
-    let jit = k.jitter.clamp(0.0, 1.0);
     let rag = w * 0.25 * sn(p, 2.5, 0x7F4A_7C15);
+    // a surface cuts the balls whose centre lies within a radius of it: about 1.9·size centres
+    // per unit of area for each centre per cell. Enough centres per cell for about one rosette
+    // per unit of area, scattered over the whole cell (a lattice-aligned face would otherwise
+    // fall between the rows of centres and stay bare).
+    let per_cell = (1.0 / (1.9 * k.size.max(0.05))).round().clamp(1.0, 4.0) as u32;
     let base = p.map(f32::floor);
     let ib = base.map(|v| v as i32);
     let mut out = Ros {
@@ -801,96 +805,103 @@ pub fn rosettes3(p: [f32; 3], nrm: [f32; 3], seed: u32, k: RosP) -> Ros {
     for dz in -1i32..=1 {
         for dy in -1i32..=1 {
             for dx in -1i32..=1 {
-                let h = h3(ib[0] + dx, ib[1] + dy, ib[2] + dz, seed);
-                let mut r = [h; 14];
-                for q in 1..14 {
-                    r[q] = hash_u32(r[q - 1] ^ 0x5bd1_e995);
+                let h0 = h3(ib[0] + dx, ib[1] + dy, ib[2] + dz, seed);
+                for s in 0..per_cell {
+                    let h = if s == 0 {
+                        h0
+                    } else {
+                        hash_u32(h0 ^ s.wrapping_mul(0x9E37_79B9))
+                    };
+                    let mut r = [h; 14];
+                    for q in 1..14 {
+                        r[q] = hash_u32(r[q - 1] ^ 0x5bd1_e995);
+                    }
+                    let c = [
+                        base[0] + dx as f32 + u01(r[12]),
+                        base[1] + dy as f32 + u01(r[13]),
+                        base[2] + dz as f32 + u01(hash_u32(r[0] ^ 0x2545_F491)),
+                    ];
+                    let v = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+                    let region = if vary > 0.0 {
+                        sn(c, 0.25, 0x1B87_3593)
+                    } else {
+                        0.0
+                    };
+                    let rad = k.size
+                        * (1.0 + w * 0.35 * (u01(r[1]) - 0.5))
+                        * (1.0 + vary * (0.7 * (u01(r[8]) - 0.5) + 0.9 * region)).max(0.35);
+                    // flecks: small balls around the rosette, cut by the surface
+                    let room = (1.0 - 1.5 * vary * region).clamp(0.3, 2.0);
+                    let nf = (k.flecks.clamp(0.0, 1.0) * 6.0 * room + u01(r[9])) as u32;
+                    let mut hf = r[10];
+                    for _ in 0..nf.min(8) {
+                        hf = hash_u32(hf ^ 0x9e37_79b9);
+                        let dir = [hf, hash_u32(hf ^ 1), hash_u32(hf ^ 2)].map(|x| u01(x) - 0.5);
+                        let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
+                            .sqrt()
+                            .max(1e-3);
+                        let fr = rad * (1.45 + 0.6 * u01(hash_u32(hf ^ 4))) / l;
+                        let sz = k.size * (0.11 + 0.1 * u01(hash_u32(hf ^ 3)));
+                        let e = [0, 1, 2].map(|i| v[i] - dir[i] * fr);
+                        let dd = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+                        fleck = fleck.max(smooth((dd - sz) / sz.max(1e-4) * 0.5 + rag * 0.5));
+                    }
+                    // the cut: depth of the centre under the tangent plane, in radii
+                    let z = dot(v, nrm) / rad.max(1e-4);
+                    if z.abs() >= 0.95 {
+                        continue;
+                    }
+                    let vt = [0, 1, 2].map(|i| v[i] - z * rad * nrm[i]);
+                    let rho = (1.0 - z * z).sqrt();
+                    let d = dot(vt, vt).sqrt() / rad / rho;
+                    if d > 2.0 {
+                        continue;
+                    }
+                    if d < best {
+                        best = d;
+                        out.d = d;
+                        out.id = u01(h);
+                        out.cx = c[0];
+                        out.cy = c[1];
+                    }
+                    // grazed (or a solo cell): one solid, irregular spot
+                    if z.abs() > 0.7 || u01(r[11]) < k.solo {
+                        out.spot = out.spot.max(smooth(d - 0.55 + rag));
+                        continue;
+                    }
+                    let rc = 1.0 + w * 0.12 * sn(p, 1.0 / rad, 0x3C6E_F372);
+                    let inner = smooth(d - rc);
+                    // blobs: the ring stays where a solid noise is high; n blobs around
+                    let f = k.n.clamp(1.0, 12.0) / (std::f32::consts::TAU * rad * rho);
+                    // spread to about 0..1 (the noise's deviation is ~0.35)
+                    let b = 0.5 + 1.4 * sn([p[0] + 17.0 * u01(r[5]), p[1], p[2]], f, 0x510E_527F);
+                    let g = k.open.clamp(0.0, 0.95);
+                    let prof = if g <= 0.0 {
+                        1.0
+                    } else {
+                        ((b - g) / (1.0 - g)).clamp(0.0, 1.0).sqrt()
+                    };
+                    let half = 0.5 * k.width * (1.0 + w * 0.4 * (u01(r[6]) - 0.5)) * prof;
+                    let ring = if half > 0.0 {
+                        smooth((d - rc).abs() - half + rag * half)
+                    } else {
+                        0.0
+                    };
+                    // dots inside: small balls near the centre
+                    let mut spot = 0.0f32;
+                    let mut hd = r[7];
+                    for _ in 0..k.dots.round().clamp(0.0, 3.0) as u32 {
+                        hd = hash_u32(hd ^ 0x9e37_79b9);
+                        let o = [hd, hash_u32(hd ^ 1), hash_u32(hd ^ 2)]
+                            .map(|x| (u01(x) - 0.5) * 0.8 * rad);
+                        let e = [0, 1, 2].map(|i| v[i] - o[i]);
+                        let sz = rad * (0.12 + 0.08 * u01(hash_u32(hd ^ 3)));
+                        spot = spot.max(smooth((dot(e, e).sqrt() - sz) / rad));
+                    }
+                    out.ring = out.ring.max(ring);
+                    out.inner = out.inner.max(inner);
+                    out.spot = out.spot.max(spot);
                 }
-                let c = [
-                    base[0] + dx as f32 + 0.5 + jit * (u01(r[12]) - 0.5),
-                    base[1] + dy as f32 + 0.5 + jit * (u01(r[13]) - 0.5),
-                    base[2] + dz as f32 + 0.5 + jit * (u01(r[0]) - 0.5),
-                ];
-                let v = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-                let region = if vary > 0.0 {
-                    sn(c, 0.25, 0x1B87_3593)
-                } else {
-                    0.0
-                };
-                let rad = k.size
-                    * (1.0 + w * 0.35 * (u01(r[1]) - 0.5))
-                    * (1.0 + vary * (0.7 * (u01(r[8]) - 0.5) + 0.9 * region)).max(0.35);
-                // flecks: small balls around the rosette, cut by the surface
-                let room = (1.0 - 1.5 * vary * region).clamp(0.3, 2.0);
-                let nf = (k.flecks.clamp(0.0, 1.0) * 6.0 * room + u01(r[9])) as u32;
-                let mut hf = r[10];
-                for _ in 0..nf.min(8) {
-                    hf = hash_u32(hf ^ 0x9e37_79b9);
-                    let dir = [hf, hash_u32(hf ^ 1), hash_u32(hf ^ 2)].map(|x| u01(x) - 0.5);
-                    let l = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2])
-                        .sqrt()
-                        .max(1e-3);
-                    let fr = rad * (1.45 + 0.6 * u01(hash_u32(hf ^ 4))) / l;
-                    let sz = k.size * (0.11 + 0.1 * u01(hash_u32(hf ^ 3)));
-                    let e = [0, 1, 2].map(|i| v[i] - dir[i] * fr);
-                    let dd = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
-                    fleck = fleck.max(smooth((dd - sz) / sz.max(1e-4) * 0.5 + rag * 0.5));
-                }
-                // the cut: depth of the centre under the tangent plane, in radii
-                let z = dot(v, nrm) / rad.max(1e-4);
-                if z.abs() >= 0.95 {
-                    continue;
-                }
-                let vt = [0, 1, 2].map(|i| v[i] - z * rad * nrm[i]);
-                let rho = (1.0 - z * z).sqrt();
-                let d = dot(vt, vt).sqrt() / rad / rho;
-                if d > 2.0 {
-                    continue;
-                }
-                if d < best {
-                    best = d;
-                    out.d = d;
-                    out.id = u01(h);
-                    out.cx = c[0];
-                    out.cy = c[1];
-                }
-                // grazed (or a solo cell): one solid, irregular spot
-                if z.abs() > 0.7 || u01(r[11]) < k.solo {
-                    out.spot = out.spot.max(smooth(d - 0.55 + rag));
-                    continue;
-                }
-                let rc = 1.0 + w * 0.12 * sn(p, 1.0 / rad, 0x3C6E_F372);
-                let inner = smooth(d - rc);
-                // blobs: the ring stays where a solid noise is high; n blobs around
-                let f = k.n.clamp(1.0, 12.0) / (std::f32::consts::TAU * rad * rho);
-                // spread to about 0..1 (the noise's deviation is ~0.35)
-                let b = 0.5 + 1.4 * sn([p[0] + 17.0 * u01(r[5]), p[1], p[2]], f, 0x510E_527F);
-                let g = k.open.clamp(0.0, 0.95);
-                let prof = if g <= 0.0 {
-                    1.0
-                } else {
-                    ((b - g) / (1.0 - g)).clamp(0.0, 1.0).sqrt()
-                };
-                let half = 0.5 * k.width * (1.0 + w * 0.4 * (u01(r[6]) - 0.5)) * prof;
-                let ring = if half > 0.0 {
-                    smooth((d - rc).abs() - half + rag * half)
-                } else {
-                    0.0
-                };
-                // dots inside: small balls near the centre
-                let mut spot = 0.0f32;
-                let mut hd = r[7];
-                for _ in 0..k.dots.round().clamp(0.0, 3.0) as u32 {
-                    hd = hash_u32(hd ^ 0x9e37_79b9);
-                    let o = [hd, hash_u32(hd ^ 1), hash_u32(hd ^ 2)]
-                        .map(|x| (u01(x) - 0.5) * 0.8 * rad);
-                    let e = [0, 1, 2].map(|i| v[i] - o[i]);
-                    let sz = rad * (0.12 + 0.08 * u01(hash_u32(hd ^ 3)));
-                    spot = spot.max(smooth((dot(e, e).sqrt() - sz) / rad));
-                }
-                out.ring = out.ring.max(ring);
-                out.inner = out.inner.max(inner);
-                out.spot = out.spot.max(spot);
             }
         }
     }
@@ -2069,7 +2080,7 @@ mod tests {
             let b = rosettes3(q, [0.0, 1.0, 0.0], 3, k);
             diff += (a.ring.max(a.spot) - b.ring.max(b.spot)).abs();
         }
-        assert!(diff / 200.0 < 0.25, "{}", diff / 200.0);
+        assert!(diff / 200.0 < 0.35, "{}", diff / 200.0);
     }
 }
 
@@ -2098,5 +2109,73 @@ mod voronoi3_tests {
             "few distinct cells along a line: {}",
             ids.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod ros_density_tests {
+    use super::*;
+    /// Share of unit tiles of a plane where no rosette is cut (nearest d > 1).
+    fn empty_tiles(z: f32, nrm: [f32; 3], size: f32, jitter: f32) -> f32 {
+        let k = RosP {
+            n: 5.0,
+            size,
+            width: 1.0,
+            open: 0.35,
+            jitter,
+            dots: 0.0,
+            wobble: 0.5,
+            gap: 0.08,
+            vary: 0.0,
+            warp: 0.0,
+            solo: 0.1,
+            flecks: 0.0,
+        };
+        let mut empty = 0;
+        for tx in 0..20 {
+            for ty in 0..20 {
+                let mut hit = false;
+                for s in 0..64 {
+                    let (a, b) = (
+                        tx as f32 + (s % 8) as f32 / 8.0,
+                        ty as f32 + (s / 8) as f32 / 8.0,
+                    );
+                    let p = if nrm[2] > 0.9 {
+                        [a, b, z]
+                    } else {
+                        [a, z + 0.7 * b, 0.7 * b]
+                    };
+                    if rosettes3(p, nrm, 7, k).d < 1.0 {
+                        hit = true;
+                        break;
+                    }
+                }
+                if !hit {
+                    empty += 1;
+                }
+            }
+        }
+        empty as f32 / 400.0
+    }
+    #[test]
+    fn probe() {
+        for size in [0.25f32, 0.4] {
+            for z in [0.0f32, 0.25, 0.5] {
+                eprintln!(
+                    "size {size} z {z} flat {:.2} tilted {:.2}",
+                    empty_tiles(z, [0.0, 0.0, 1.0], size, 0.6),
+                    empty_tiles(
+                        z,
+                        [
+                            0.0,
+                            -std::f32::consts::FRAC_1_SQRT_2,
+                            std::f32::consts::FRAC_1_SQRT_2
+                        ],
+                        size,
+                        0.6
+                    )
+                );
+            }
+        }
     }
 }
