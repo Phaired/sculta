@@ -283,7 +283,6 @@ pub(super) fn bake_material(
                 n(&laid)
             ));
         }
-        let first_chart = laid.iter().map(|t| t.chart + 1).max().unwrap_or(0);
         let surf = Surface::build_ao(&laid, res, tile_m, seed, c0.uses_ao)?;
         if surf.overlap > 0 {
             warn.push(format!(
@@ -329,8 +328,8 @@ pub(super) fn bake_material(
             uvs,
             CLAMP_TO_EDGE,
             format!(
-                "surface atlas {res}px, {:.0} px/m, {first_chart} charts",
-                surf.density
+                "surface atlas {res}px, {:.0} px/m, {} charts",
+                surf.density, surf.charts
             ),
             c0.text_px(res),
             xs.iter().map(|&i| constant(&[&c0], i)).collect(),
