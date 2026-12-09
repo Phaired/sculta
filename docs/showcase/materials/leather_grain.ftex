@@ -1,0 +1,8 @@
+# Full-grain pebble leather at real scale: a 6 cm tile, cells of 0.6 to 2 mm
+size 1024 tile
+p = warp(pos*40, amount=0.15, freq=3)
+v = pebble(p, vary=0.8, round=0.7)
+crease = voronoi(warp(pos*6, amount=0.35, freq=2), jitter=1)
+line = 1 - smoothstep(0.0, 0.05, crease.f2 - crease.f1)
+height = 0.5 + 0.07*v.h - 0.04*line + 0.008*perlin(pos*300)
+base = #808080

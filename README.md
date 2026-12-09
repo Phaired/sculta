@@ -80,6 +80,295 @@ Beyond the flat swatch: materials that need more than a colour map.
 </tr>
 </table>
 
+## Materials
+
+Sixteen materials, each with the code that makes it and what that code costs an LLM to write (o200k tokens for the whole file). Most are rendered with [Jolteon](https://github.com/wrong-nebula/jolteon), a GPU path tracer; the shell fur and the glass come from Blender Cycles.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/leather_bag.jpg" alt="Leather tote, rendered with Jolteon" width="100%">
+<br><b>Leather tote</b> · 612 tokens · <a href="docs/showcase/materials/leather_dye.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Two layers: an object-scale dye that wears where the leather bends (<code>bend</code>) and darkens in hollows (<code>ao</code>), plus a 6 cm pebble-grain tile laid over it with <code>detail=</code>. Excerpt of the dye; tokens count both whole files.</sub>
+
+```ftex
+param usure = 1 [0..1]
+tone = fbm(wpos*5, oct=5)
+edge_w = smoothstep(10, 30, bend)
+seat_w = smoothstep(0.55, 0.95, n.z) * smoothstep(0.45, 0.75, fbm(wpos*2.5 + 3, oct=3))
+wear = usure*clamp(edge_w + 0.6*seat_w, 0, 1) * smoothstep(0.25, 0.65, fbm(wpos*22, oct=4) + 0.15)
+dirt = 0.7*smoothstep(0.8, 0.35, ao) * (0.55 + 0.45*fbm(wpos*9 + 2, oct=3))
+c = mix(c, c*1.2 + vec(0.08, 0.055, 0.035), 0.85*wear)
+c = mix(c, c*0.5, 0.7*dirt)
+rough = 0.7 + 0.08*tone - 0.3*wear - 0.15*seat_w + 0.08*dirt
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/chesterfield.jpg" alt="Chesterfield tufting, rendered with Jolteon" width="100%">
+<br><b>Chesterfield tufting</b> · 98 tokens · <a href="docs/showcase/materials/leather_dye.ftex">dye</a>, <a href="docs/showcase/materials/leather_grain.ftex">grain</a> · <sub>Jolteon</sub><br>
+<sub>Shape, not texture: <code>cushion(tufts=, pleats=true)</code> folds the diamonds, <code>pinch()</code> pulls the leather in under each button. Simplified excerpt of the armchair scene.</sub>
+
+```sculta
+back = cushion(0.56, 0.56, 0.1, seam=0.5, tufts=(5, 4), tuft_r=0.22, pleats=true)
+  | pinch(at=buttons, r=0.05, depth=0.009, folds=6)
+  | mat("leather", tex="leather_dye.ftex", detail="leather_grain.ftex", detail_tile=0.06)
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/leopard.jpg" alt="3D leopard, rendered with Jolteon" width="100%">
+<br><b>3D leopard</b> · 120 tokens · <a href="examples/textures/leopard.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub><code>rosettes()</code> gives one broken ring per cell, read in 3D so the spots run across seams.</sub>
+
+```ftex
+size 1024 tile
+r = rosettes(pos*6)
+fond = mix(#c89a4e, #e8cf98, 0.5 + 0.5*fbm(pos*10))
+coeur = mix(fond, #a56a2a, 0.7)
+base = mix(mix(fond, coeur, r.inner), #2a1a10, r.ring)
+rough = 0.8
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/fur_shells.jpg" alt="Shell fur, rendered with Cycles" width="100%">
+<br><b>Shell fur</b> · 245 tokens · <a href="examples/textures/fur.ftex">source</a> · <sub>Cycles</sub><br>
+<sub><code>shells 24</code> exports 24 alpha-masked layers; <code>strands()</code> draws the hair and <code>comb</code> leans it.</sub>
+
+```ftex
+size 1024 tile
+shells 24 0.025 0.4
+s = strands(pos*60, len=3, width=0.5, angle=90, flow=0.3, freq=3, n=2, field=1)
+tab = smoothstep(0.45, 0.6, fbm(warp(pos*vec(2, 5), amount=0.3), oct=3))
+hair = mix(#c47a35, #3a2414, tab) * (0.85 + 0.3*hash(s.id))
+base = mix(rgb(0.08, 0.05, 0.03), mix(hair, #e8c08a, 0.3*s.t), s.mask)
+alpha = (0.55 + 0.45*hash(s.id + 0.3)) * s.mask * (1 - 0.5*s.t)
+comb = 0.8*s.dir
+rough = 0.75
+sheen = #5a3a20
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/glass.jpg" alt="Tinted glass, rendered with Cycles" width="100%">
+<br><b>Tinted glass</b> · 122 tokens · <sub>Cycles</sub><br>
+<sub>No texture: <code>transmission</code>, <code>ior</code> and a coloured, partly opaque body.</sub>
+
+```sculta
+mat("glass", color=(1,1,1), roughness=0.0, transmission=1, ior=1.5, alpha=0.35)
+mat("green_glass", color=(0.36,0.66,0.28), roughness=0.02, transmission=1, ior=1.52, alpha=0.7)
+mat("wine", color=(0.60,0.03,0.07), roughness=0.0, transmission=1, ior=1.34, alpha=0.92)
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/oak.jpg" alt="Oak, rendered with Jolteon" width="100%">
+<br><b>Oak</b> · 209 tokens · <a href="docs/showcase/palette/01_oak.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub><code>wood()</code>: rings, pores, rays and knots of a flat-sawn board.</sub>
+
+```ftex
+size 512 tile
+scale 3
+w = wood(pos, rings=22, depth=0.3, irr=0.6, pores=120, rays=40, knots=0.05)
+e = 1 - smoothstep(0, 0.3, w.ring)
+c = #b88d60*(0.9 + 0.15*hash(w.board*5.3))
+base = mix(c, c*vec(0.72, 0.62, 0.52), 0.7*e)*(1 - 0.3*w.pore)*(1 + 0.06*w.ray)
+base = mix(base, c*0.45, w.knot)
+rough = 0.5 + 0.1*w.pore
+height = 0.5 - 0.04*w.pore - 0.02*e
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/parquet.jpg" alt="Oak parquet, rendered with Jolteon" width="100%">
+<br><b>Oak parquet</b> · 264 tokens · <a href="docs/showcase/palette/25_parquet.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub><code>bricks()</code> lays the planks, each cut from its own board (<code>b.id</code>).</sub>
+
+```ftex
+size 1024 tile
+scale 1
+b = bricks(pos*vec(3, 5), w=3, h=1, mortar=0.012, offset=0.37, bevel=0.015)
+w = wood(vec(pos.x*5 + 7*b.id, pos.y*5), rings=12, depth=0.3, irr=0.7, pores=110)
+e = 1 - smoothstep(0, 0.3, w.ring)
+c = mix(#c39a68, #8f6a42, hash(b.id*9.1))*(0.92 + 0.1*hash(w.board))
+base = mix(#3b2a1c, mix(c, c*vec(0.74, 0.64, 0.54), 0.65*e)*(1 - 0.25*w.pore), b.mask)
+rough = 0.32 + 0.1*w.pore
+height = 0.2 + 0.7*smoothstep(0, 0.02, b.edge) - 0.03*w.pore
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/chrome.jpg" alt="Chrome, rendered with Jolteon" width="100%">
+<br><b>Chrome</b> · 59 tokens · <a href="examples/textures/chrome.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Six lines: a mirror metal with faint polishing streaks.</sub>
+
+```ftex
+size 256 tile
+s = fbm(pos*vec(2,200), oct=3)
+base = rgb(0.95 + 0.03*s)
+metal = 1
+rough = 0.04 + 0.03*s
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/brass.jpg" alt="Brushed brass, rendered with Jolteon" width="100%">
+<br><b>Brushed brass</b> · 107 tokens · <a href="examples/textures/brass.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Warm metal, brushed along one axis (<code>pos*vec(2,200)</code>).</sub>
+
+```ftex
+size 512 tile
+s = fbm(pos*vec(2,200), oct=3)
+t = fbm(pos*3, oct=4)
+base = #e0b05a*(0.92 + 0.08*s + 0.08*t)
+metal = 1
+rough = 0.16 + 0.06*s + 0.04*t
+height = 0.5 + 0.01*s
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/rust.jpg" alt="Rusted steel, rendered with Jolteon" width="100%">
+<br><b>Rusted steel</b> · 210 tokens · <a href="docs/showcase/palette/09_rust.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Metal where the steel shows, matte where the rust grows (<code>metal = 1 - mask</code>).</sub>
+
+```ftex
+size 512 tile
+scale 3
+r = fbm(warp(pos*2, amount=0.5), oct=6)
+mask = smoothstep(0.38, 0.55, r)
+pit = 1 - smoothstep(0.05, 0.15, voronoi(pos*30).f1)
+rc = mix(#6e2a12, #b5602e, fbm(pos*18))*(0.8 + 0.3*fbm(pos*60))
+base = mix(#7d7f84*(0.85 + 0.2*fbm(pos*8)), rc, mask)*(1 - 0.35*pit*mask)
+metal = 1 - mask
+rough = mix(0.4, 0.95, mask)
+height = 0.5 + 0.15*mask - 0.1*pit*mask
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/granite.jpg" alt="Granite, rendered with Jolteon" width="100%">
+<br><b>Granite</b> · 161 tokens · <a href="docs/showcase/palette/05_granite.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Two <code>voronoi()</code> scales for feldspar and dark mica grains, polished.</sub>
+
+```ftex
+size 512 tile
+scale 6
+a = voronoi(pos*8)
+b = voronoi(pos*19)
+c = mix(#b9aea4, #e8e1d8, smoothstep(0.4, 0.6, a.id))
+c = mix(c, #2b2626, step(0.82, b.id))
+base = mix(c, #a0675a, step(0.9, a.id)*0.7)*(0.9 + 0.2*noise(pos*40))
+rough = 0.18 + 0.2*step(0.82, b.id)
+height = 0.5
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/brick.jpg" alt="Red brick, rendered with Jolteon" width="100%">
+<br><b>Red brick</b> · 163 tokens · <a href="docs/showcase/palette/17_brick.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Running bond with varied bricks and chipped edges.</sub>
+
+```ftex
+size 512 tile
+scale 4
+b = bricks(pos*vec(1, 2), w=2, h=1, mortar=0.08, jitter=0.1)
+n = fbm(pos*8)
+c = mix(#7c2f1f, #b5543a, b.id)*(0.8 + 0.4*n)
+base = mix(#b8b0a2*(0.8 + 0.3*n), c, b.mask)
+rough = 0.85
+height = 0.25 + 0.6*smoothstep(0, 0.08, b.edge + 0.05*(n - 0.5))
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/denim.jpg" alt="Denim, rendered with Jolteon" width="100%">
+<br><b>Denim</b> · 148 tokens · <a href="docs/showcase/palette/12_denim.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub><code>weave()</code>: a 3/1 twill, indigo warp over white weft, faded.</sub>
+
+```ftex
+size 512 tile
+bump 0.5
+scale 64
+t = weave(pos, pat=1, a=3, b=1, w=0.92, irr=0.4)
+fade = fbm(pos*0.05, oct=3)
+c = mix(#e8e4da, mix(#1f2f57, #4a6496, fade), t.warp)
+base = c*(0.65 + 0.4*t.h)*(0.9 + 0.15*t.fiber)
+rough = 0.85
+height = t.h
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/ceramic.jpg" alt="Glazed ceramic, rendered with Jolteon" width="100%">
+<br><b>Glazed ceramic</b> · 135 tokens · <a href="docs/showcase/palette/13_ceramic_tiles.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Glossy glaze on the tiles, matte grout (<code>rough = mix(0.8, 0.08, t.mask)</code>).</sub>
+
+```ftex
+size 512 tile
+scale 4
+t = tiles(pos, w=1, h=1, mortar=0.05)
+c = mix(#2f6f8f, #3f86a6, t.id)*(0.95 + 0.08*fbm(pos*3))
+base = mix(#d8d4cc, c, t.mask)
+rough = mix(0.8, 0.08, t.mask)
+height = 0.3 + 0.6*smoothstep(0, 0.04, t.edge)
+```
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/concrete.jpg" alt="Cast concrete, rendered with Jolteon" width="100%">
+<br><b>Cast concrete</b> · 147 tokens · <a href="docs/showcase/palette/07_concrete.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>Mottled grey, <code>scatter()</code> air holes, faint formwork joints.</sub>
+
+```ftex
+size 512 tile
+scale 4
+m = fbm(pos*2, oct=6)
+holes = scatter(pos*12, density=0.15, size=0.25)
+j = stripes(pos.y*1, width=0.02, soft=0.01)
+base = #9a9893*(0.8 + 0.4*m)*(1 - 0.5*holes.mask)*(1 - 0.08*j)
+rough = 0.85
+height = 0.5 + 0.1*(m - 0.5) - 0.3*holes.mask
+```
+
+</td>
+<td width="50%" valign="top">
+<img src="docs/showcase/materials/lowpoly.jpg" alt="Low-poly terrain, rendered with Jolteon" width="100%">
+<br><b>Low-poly terrain</b> · 158 tokens · <a href="examples/textures/lowpoly/terrain.ftex">source</a> · <sub>Jolteon</sub><br>
+<sub>One colour per face (<code>fid</code>, <code>filter nearest</code>): grass, rock by slope, snow by height.</sub>
+
+```ftex
+size 1024
+filter nearest
+slope = 1 - n.z
+h = fpos.z
+grass = ramp(fid, #4f8a2e, #6aa83a, #84bd4a)
+rock = ramp(fid, #6d655c, #857b70, #9b9184)
+snow = mix(#e8eef2, #ffffff, fid)
+c = mix(grass, rock, step(0.28, slope))
+c = mix(c, #c9b27a, step(h, -0.12))
+base = mix(c, snow, step(0.55, h + 0.15*fid)*step(slope, 0.5))
+```
+
+</td>
+</tr>
+</table>
+
 ## From ten lines to a material
 
 Each card is the whole source of the material next to its Cycles render. The swatches stand for the colour literals.
@@ -232,7 +521,7 @@ The loop that produced the palette:
 - **CPU baking.** Multi-threaded; big atlases with many variants take seconds, not milliseconds.
 - **Tiling is strict.** Rotations that are not multiples of 45° and non-integer ratios are refused, with an error that suggests the fix.
 
-<sub>All images on this page are Sculta output rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched (alpha masks keep their glTF cutoff). Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
+<sub>All images on this page are Sculta output. The Materials gallery is rendered with Jolteon (GPU path tracer, studio light), except the shell fur and the glass. Everything else is rendered in Blender Cycles (CPU): the palette from the PNGs that <code>sculta tex</code> bakes (at 1024 px), the scenes from the exported GLBs with their materials untouched (alpha masks keep their glTF cutoff). Only the lights, camera and backdrop were added; the banner text, labels and code cards were composited afterwards. Token counts use the o200k tokenizer.</sub>
 
 ## About this fork
 

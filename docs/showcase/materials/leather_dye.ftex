@@ -1,0 +1,19 @@
+# Leather dye and wear at object scale (atlas): shade, wear on rounded edges and seats, grime in hollows
+size 2048
+param fonce = #24120a
+param clair = #4e2a16
+# usure: strength of edge and seat wear (1 = worn armchair, 0 = new)
+param usure = 1 [0..1]
+tone = fbm(wpos*5, oct=5)
+blot = fbm(wpos*1.2 + 7, oct=3)
+streak = fbm(wpos*vec(3, 3, 14), oct=3)
+edge_w = smoothstep(10, 30, bend)
+seat_w = smoothstep(0.55, 0.95, n.z) * smoothstep(0.45, 0.75, fbm(wpos*2.5 + 3, oct=3))
+wear = usure*clamp(edge_w + 0.6*seat_w, 0, 1) * smoothstep(0.25, 0.65, fbm(wpos*22, oct=4) + 0.15)
+# soft grime read from occlusion (curvature varies per triangle and would facet the stains), broken by noise
+dirt = 0.7*smoothstep(0.8, 0.35, ao) * (0.55 + 0.45*fbm(wpos*9 + 2, oct=3))
+c = mix(fonce, clair, clamp(0.3 + 0.35*tone + 0.4*blot + 0.12*streak, 0, 1))
+c = mix(c, c*1.2 + vec(0.08, 0.055, 0.035), 0.85*wear)
+c = mix(c, c*0.5, 0.7*dirt)
+base = c
+rough = 0.7 + 0.08*tone - 0.3*wear - 0.15*seat_w + 0.08*dirt
