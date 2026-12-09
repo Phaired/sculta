@@ -835,7 +835,7 @@ fn pinched_union_names_the_point_and_pieces() {
     s.strict_manifold = true;
     let text = match eval_script(&mut s, Dialect::Pipe, "t = union([box(1,1,1), box(1,1,1, at=(1,1,1))])") {
         Ok(obs) => obs.text,
-        Err(e) => e.to_string(),
+        Err(e) => e,
     };
     assert!(text.contains("pinches to a single vertex, first at (0.5000, 0.5000, 0.5000)") && text.contains("meet only there"), "{text}");
 }
