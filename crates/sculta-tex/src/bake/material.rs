@@ -206,6 +206,11 @@ pub(super) fn bake_material(
         ));
     }
     let one_tile = c0.tile && n_var <= 1 && !by_face;
+    if c0.tile && by_face {
+        warn.push(format!(
+            "'{name}' tiles but reads `face`: each face gets its own copy of the tile, stretched to the face (no metric repeat). For a metric grain with a per-face tint, read `n` (the normal) or split the faces into parts"
+        ));
+    }
     if tex.shift && !one_tile {
         warn.push(format!(
             "shift= of '{name}' ignored: it offsets a single repeating tile (a tiling texture, variants=1, no per-face input)"

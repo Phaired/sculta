@@ -2240,3 +2240,10 @@ fn detail_blends_into_a_tile_with_its_own_relief() {
         .count();
     assert!(flat < px.len() / 2, "{flat}/{}", px.len());
 }
+
+#[test]
+fn a_tile_that_reads_face_says_it_stretches() {
+    let src = "size 32 tile\nbase = mix(rgb(0.5), rgb(0.2), face)";
+    let (_, rep) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(rep.warnings.iter().any(|w| w.contains("reads `face`")), "{:?}", rep.warnings);
+}
