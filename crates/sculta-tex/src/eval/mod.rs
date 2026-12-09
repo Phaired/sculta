@@ -1176,7 +1176,9 @@ fn compile_here(p: &Program, seed: u32, set: &[(String, Value)]) -> Result<Compi
         tile: p.tile,
         wrap: p.wrap,
         aa: p.aa,
-        bump: p.bump,
+        // `depth` without a mat (preview, `sculta tex`): the default 0.5 m tile; the bake
+        // sets it again from the mat's own tile
+        bump: if p.depth > 0.0 { p.depth / (0.03 * 0.5) } else { p.bump },
         depth: p.depth,
         look: p.look,
         uses_face: cx.used[0],
