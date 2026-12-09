@@ -2594,7 +2594,7 @@ impl<'a> Parser<'a> {
                 if e0 == e1 {
                     return Ok(Val::Num(if x < e0 { 0.0 } else { 1.0 }));
                 }
-                let t = ((x - e0) / (e1 - e0)).max(0.0).min(1.0);
+                let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
                 return finite_result(t * t * (3.0 - 2.0 * t), &ctx);
             }
             "lerp" if kw.is_empty() && pos.len() == 3 => {
