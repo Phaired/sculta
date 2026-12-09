@@ -100,6 +100,10 @@ pub struct TexRef {
     /// parts sharing one material do not repeat the same image.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shift: bool,
+    /// World point (script frame, metres) where a tile texture starts on every face (`origin=`):
+    /// joints and courses line up with it; `None` = each face's own UV origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<[f32; 3]>,
 }
 
 fn is_zero_f32(x: &f32) -> bool {
@@ -123,6 +127,7 @@ impl Default for TexRef {
             detail: String::new(),
             detail_tile: 0.0,
             shift: false,
+            origin: None,
         }
     }
 }

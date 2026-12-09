@@ -641,6 +641,10 @@ fn parse_tex_ref(
     if let Some(v) = kw.get("shift") {
         t.shift = v.as_num(&format!("{ctx}: shift="))? != 0.0;
     }
+    if let Some(v) = kw.get("origin") {
+        let o = v.as_vec3(&format!("{ctx}: origin= expects a point (x,y,z)"))?;
+        t.origin = Some([o.x, o.y, o.z].map(|c| (c * meters_per_unit) as f32));
+    }
     if let Some(v) = kw.get("edge") {
         // "#rrggbb", a colour name or (r,g,b); the colour itself is checked by the bake
         t.edge = match tex_val(v, true, "edge", ctx) {
@@ -652,7 +656,7 @@ fn parse_tex_ref(
         .keys()
         .filter(|k| {
             !regular.contains(&k.as_str())
-                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along" | "detail" | "detail_tile" | "shift")
+                && !matches!(k.as_str(), "seed" | "variants" | "tile" | "size" | "order" | "layout" | "edge" | "along" | "detail" | "detail_tile" | "shift" | "origin")
         })
         .collect();
     keys.sort_unstable();
