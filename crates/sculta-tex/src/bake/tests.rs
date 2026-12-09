@@ -2286,3 +2286,56 @@ fn volume_outputs_export_khr_materials_volume() {
     ));
     assert!(format!("{r:?}").contains("need `transmission`"), "{r:?}");
 }
+
+/// Fur over a concave crease (an L section, hair longer than the arms are wide): no layer
+/// keeps a triangle wound against the normals it shades with (Preview drops those faces).
+#[test]
+fn shells_keep_no_triangle_turned_over() {
+    let l = sculta_core::primitives::make_extrude_2d(
+        &[
+            (0.0, 0.0),
+            (0.03, 0.0),
+            (0.03, 0.008),
+            (0.008, 0.008),
+            (0.008, 0.03),
+            (0.0, 0.03),
+        ],
+        0.0,
+        0.05,
+        1,
+    )
+    .unwrap();
+    let src = "size 64 tile\nshells 8 0.02 0.3\nbase = rgb(0.5)\nalpha = 1\ncomb = vec(0.5, 0.2)";
+    let g = bake(&textured(l, tex(src))).0;
+    let prims = g.json["meshes"][0]["primitives"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(prims.len(), 9, "skin + 8 layers");
+    let skin_tris = g
+        .indices(prims[0]["indices"].as_u64().unwrap() as usize)
+        .unwrap()
+        .len()
+        / 3;
+    for p in &prims[1..] {
+        let at = &p["attributes"];
+        let get = |k: &str| {
+            let (a, _) = g.accessor_f32(at[k].as_u64().unwrap() as usize).unwrap();
+            a.chunks_exact(3)
+                .map(|c| [c[0], c[1], c[2]])
+                .collect::<Vec<_>>()
+        };
+        let (pos, nrm) = (get("POSITION"), get("NORMAL"));
+        let idx = g.indices(p["indices"].as_u64().unwrap() as usize).unwrap();
+        assert!(idx.len() / 3 * 2 > skin_tris, "most of the layer stays");
+        for t in idx.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+            let g = crate::util::cross(
+                crate::util::sub(pos[b], pos[a]),
+                crate::util::sub(pos[c], pos[a]),
+            );
+            let n = [0, 1, 2].map(|k| nrm[a][k] + nrm[b][k] + nrm[c][k]);
+            assert!(crate::util::dot(g, n) > 0.0, "triangle {t:?} turned over");
+        }
+    }
+}

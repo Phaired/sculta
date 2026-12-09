@@ -72,6 +72,215 @@ pub struct Surface {
     pub corner_uv: Vec<[[f32; 2]; 3]>,
     /// Texels claimed by two triangles (a chart whose UVs overlap themselves).
     pub overlap: usize,
+    /// Each instance's own frame (centre, main axes as rows) and the frame of each triangle:
+    /// `opos`/`onrm` follow the part wherever it is moved or turned.
+    frames: Vec<Frame>,
+    frame_of: Vec<u32>,
+}
+
+/// An instance's frame: centre, and its main axes (rows).
+type Frame = ([f32; 3], [[f32; 3]; 3]);
+
+/// Copies of a part share their atlas charts: the instances whose triangles match another's,
+/// in order, in their own frames (up to a half-turn about an axis, for symmetric parts), are
+/// left out. Returns the triangles to lay out and, per input triangle, the one it shares.
+pub fn share_copies(tris: &[SurfTri]) -> (Vec<SurfTri>, Vec<usize>) {
+    let (frames, of) = instance_frames(tris);
+    let mut members: Vec<Vec<usize>> = vec![vec![]; frames.len()];
+    // rank of each triangle within its instance
+    let mut rank = vec![0usize; tris.len()];
+    for (i, &f) in of.iter().enumerate() {
+        rank[i] = members[f as usize].len();
+        members[f as usize].push(i);
+    }
+    // size of each instance, for the tolerance
+    let local = |f: usize, p: [f32; 3], flip: [f32; 3]| {
+        let (o, e) = frames[f];
+        let d = sub(p, o);
+        [0, 1, 2].map(|k| dot(d, e[k]) * flip[k])
+    };
+    const FLIPS: [[f32; 3]; 4] = [
+        [1.0, 1.0, 1.0],
+        [-1.0, -1.0, 1.0],
+        [-1.0, 1.0, -1.0],
+        [1.0, -1.0, -1.0],
+    ];
+    let mut rep: Vec<usize> = (0..frames.len()).collect();
+    let mut reps: Vec<usize> = vec![];
+    for f in 0..frames.len() {
+        let m = &members[f];
+        let ext = m
+            .iter()
+            .flat_map(|&i| tris[i].p)
+            .map(|p| {
+                let q = local(f, p, [1.0; 3]);
+                q[0].abs().max(q[1].abs()).max(q[2].abs())
+            })
+            .fold(0.0f32, f32::max);
+        let tol = (ext * 1e-4).max(1e-7);
+        let same = |r: usize| {
+            let mr = &members[r];
+            mr.len() == m.len()
+                && FLIPS.iter().any(|&fl| {
+                    m.iter().zip(mr).all(|(&i, &j)| {
+                        (0..3).all(|c| {
+                            let (a, b) =
+                                (local(f, tris[i].p[c], fl), local(r, tris[j].p[c], [1.0; 3]));
+                            (0..3).all(|k| (a[k] - b[k]).abs() <= tol)
+                        })
+                    })
+                })
+        };
+        match reps.iter().find(|&&r| same(r)) {
+            Some(&r) => rep[f] = r,
+            None => reps.push(f),
+        }
+    }
+    let mut kept = vec![usize::MAX; tris.len()];
+    let mut out = vec![];
+    // the kept charts, numbered again from 0 (no empty chart left for the packer)
+    let mut charts: HashMap<u32, u32> = HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        if rep[of[i] as usize] == of[i] as usize {
+            kept[i] = out.len();
+            let n = charts.len() as u32;
+            let chart = *charts.entry(t.chart).or_insert(n);
+            out.push(SurfTri { chart, ..*t });
+        }
+    }
+    let map = (0..tris.len())
+        .map(|i| {
+            let f = of[i] as usize;
+            let r = rep[f];
+            if r == f {
+                kept[i]
+            } else {
+                kept[members[r][rank[i]]]
+            }
+        })
+        .collect();
+    (out, map)
+}
+
+/// Eigenvectors (rows, by decreasing eigenvalue) of a symmetric 3x3 matrix (Jacobi).
+fn eigen3(mut a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _ in 0..32 {
+        let (mut p, mut q, mut big) = (0, 1, 0.0f64);
+        for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+            if a[i][j].abs() > big {
+                (p, q, big) = (i, j, a[i][j].abs());
+            }
+        }
+        if big < 1e-18 {
+            break;
+        }
+        let th = 0.5 * (2.0 * a[p][q]).atan2(a[q][q] - a[p][p]);
+        let (c, s) = (th.cos(), th.sin());
+        // a <- Jᵀ a J, v <- v J (columns of v are the eigenvectors)
+        for row in a.iter_mut() {
+            let (akp, akq) = (row[p], row[q]);
+            row[p] = c * akp - s * akq;
+            row[q] = s * akp + c * akq;
+        }
+        let (rp, rq) = (a[p], a[q]);
+        for k in 0..3 {
+            a[p][k] = c * rp[k] - s * rq[k];
+            a[q][k] = s * rp[k] + c * rq[k];
+        }
+        for row in v.iter_mut() {
+            let (vp, vq) = (row[p], row[q]);
+            row[p] = c * vp - s * vq;
+            row[q] = s * vp + c * vq;
+        }
+    }
+    let mut order = [0usize, 1, 2];
+    order.sort_by(|&i, &j| {
+        a[j][j]
+            .partial_cmp(&a[i][i])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    order.map(|i| [v[0][i], v[1][i], v[2][i]])
+}
+
+/// The frame of each instance: area-weighted centre, and the main axes of its surface (the
+/// longest first), each pointing to the side where more of the surface lies (third moment),
+/// right-handed. Copies of a part, moved or turned, get the same pattern in it.
+fn instance_frames(tris: &[SurfTri]) -> (Vec<Frame>, Vec<u32>) {
+    let mut ids: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+    let frame_of: Vec<u32> = tris
+        .iter()
+        .map(|t| {
+            let n = ids.len();
+            *ids.entry(t.inst).or_insert(n) as u32
+        })
+        .collect();
+    let nf = ids.len();
+    let tri_c = |t: &SurfTri| [0, 1, 2].map(|k| (t.p[0][k] + t.p[1][k] + t.p[2][k]) as f64 / 3.0);
+    let tri_a = |t: &SurfTri| {
+        0.5 * (dot(
+            cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])),
+            cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0])),
+        ))
+        .sqrt() as f64
+    };
+    let mut area = vec![0.0f64; nf];
+    let mut cen = vec![[0.0f64; 3]; nf];
+    for (t, &f) in tris.iter().zip(&frame_of) {
+        let (a, c) = (tri_a(t), tri_c(t));
+        area[f as usize] += a;
+        for k in 0..3 {
+            cen[f as usize][k] += a * c[k];
+        }
+    }
+    for f in 0..nf {
+        let a = area[f].max(1e-30);
+        cen[f] = cen[f].map(|x| x / a);
+    }
+    let mut cov = vec![[[0.0f64; 3]; 3]; nf];
+    for (t, &f) in tris.iter().zip(&frame_of) {
+        let a = tri_a(t);
+        // the corners and the centre stand for the triangle
+        let pts =
+            [t.p[0], t.p[1], t.p[2]].map(|p| [0, 1, 2].map(|k| p[k] as f64 - cen[f as usize][k]));
+        let c = tri_c(t).map(|x| x);
+        let cc = [0, 1, 2].map(|k| c[k] - cen[f as usize][k]);
+        for (q, w) in pts.iter().map(|q| (*q, 1.0 / 12.0)).chain([(cc, 0.75)]) {
+            for i in 0..3 {
+                for j in 0..3 {
+                    cov[f as usize][i][j] += a * w * q[i] * q[j];
+                }
+            }
+        }
+    }
+    let mut skew = vec![[[0.0f64; 3]; 3]; nf];
+    let axes: Vec<[[f64; 3]; 3]> = cov.into_iter().map(eigen3).collect();
+    for (t, &f) in tris.iter().zip(&frame_of) {
+        let a = tri_a(t);
+        let c = tri_c(t);
+        let d = [0, 1, 2].map(|k| c[k] - cen[f as usize][k]);
+        for (i, e) in axes[f as usize].iter().enumerate() {
+            let x = d[0] * e[0] + d[1] * e[1] + d[2] * e[2];
+            skew[f as usize][i][0] += a * x * x * x;
+        }
+    }
+    let frames = (0..nf)
+        .map(|f| {
+            let mut e = axes[f];
+            for i in 0..2 {
+                if skew[f][i][0] < 0.0 {
+                    e[i] = e[i].map(|x| -x);
+                }
+            }
+            e[2] = [
+                e[0][1] * e[1][2] - e[0][2] * e[1][1],
+                e[0][2] * e[1][0] - e[0][0] * e[1][2],
+                e[0][0] * e[1][1] - e[0][1] * e[1][0],
+            ];
+            (cen[f].map(|x| x as f32), e.map(|r| r.map(|x| x as f32)))
+        })
+        .collect();
+    (frames, frame_of)
 }
 
 use crate::util::{cross, dot, sub, uf_find as find};
@@ -754,7 +963,10 @@ impl Surface {
                 }
             }
         }
+        let (frames, frame_of) = instance_frames(tris);
         Ok(Surface {
+            frames,
+            frame_of,
             res,
             density: d,
             px_per_uv: d * tile,
@@ -807,6 +1019,10 @@ impl Surface {
             }
         }
         let c = self.centre[t.facet as usize];
+        let (fo, fe) = self.frames[self.frame_of[ti as usize] as usize];
+        let po = sub(p, fo);
+        let op = fe.map(|e| dot(po, e));
+        let on = fe.map(|e| dot(n, e));
         let round = w[0] * t.bend[0] + w[1] * t.bend[1] + w[2] * t.bend[2];
         Some((
             uv,
@@ -826,6 +1042,12 @@ impl Surface {
                 c[2],
                 round,
                 w[0] * t.ao[0] + w[1] * t.ao[1] + w[2] * t.ao[2],
+                op[0],
+                op[1],
+                op[2],
+                on[0],
+                on[1],
+                on[2],
             ],
         ))
     }
@@ -1067,5 +1289,92 @@ mod bend_tests {
                 assert!((mean * r - 1.0).abs() < 0.2, "seg {seg} r {r}: {mean}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+
+    /// A part and a copy turned 90° about z and moved: the same point of each has the same
+    /// `opos` and `onrm` (the pattern follows the part).
+    #[test]
+    fn instance_frames_follow_a_moved_turned_copy() {
+        let v = [
+            [0.0, 0.0, 0.0],
+            [0.4, 0.0, 0.0],
+            [0.0, 0.2, 0.0],
+            [0.0, 0.0, 0.1],
+        ];
+        let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let turn = |p: [f32; 3]| [1.0 - p[1], 0.5 + p[0], 0.3 + p[2]];
+        let tri = |inst: u32, f: [usize; 3], m: &dyn Fn([f32; 3]) -> [f32; 3]| SurfTri {
+            p: f.map(|i| m(v[i])),
+            n: [[0.0, 0.0, 1.0]; 3],
+            uv: [[0.0; 2]; 3],
+            inst,
+            chart: 0,
+        };
+        let mut tris: Vec<SurfTri> = faces.iter().map(|&f| tri(0, f, &|p| p)).collect();
+        tris.extend(faces.iter().map(|&f| tri(1, f, &turn)));
+        let (frames, of) = instance_frames(&tris);
+        assert_eq!(frames.len(), 2);
+        let local = |inst: usize, p: [f32; 3]| {
+            let (o, e) = frames[of[inst * 4] as usize];
+            e.map(|a| dot(sub(p, o), a))
+        };
+        for p in v {
+            let (a, b) = (local(0, p), local(1, turn(p)));
+            for k in 0..3 {
+                assert!((a[k] - b[k]).abs() < 1e-4, "{p:?}: {a:?} vs {b:?}");
+            }
+        }
+        // the axes are orthonormal, the longest first
+        let e = frames[0].1;
+        for a in e {
+            assert!((dot(a, a) - 1.0).abs() < 1e-4);
+        }
+        assert!(dot(e[0], e[1]).abs() < 1e-4);
+        assert!(e[0][0].abs() > 0.9, "{e:?}");
+    }
+
+    /// Copies (moved, turned) share the first one's triangles; another shape keeps its own.
+    #[test]
+    fn copies_share_their_charts() {
+        let v = [
+            [0.0, 0.0, 0.0],
+            [0.4, 0.0, 0.0],
+            [0.0, 0.2, 0.0],
+            [0.0, 0.0, 0.1],
+        ];
+        let faces = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let tri = |inst: u32, f: [usize; 3], m: &dyn Fn([f32; 3]) -> [f32; 3]| SurfTri {
+            p: f.map(|i| m(v[i])),
+            n: [[0.0, 0.0, 1.0]; 3],
+            uv: [[0.0; 2]; 3],
+            inst,
+            chart: inst,
+        };
+        let mut tris: Vec<SurfTri> = faces.iter().map(|&f| tri(0, f, &|p| p)).collect();
+        tris.extend(
+            faces
+                .iter()
+                .map(|&f| tri(1, f, &|p| [1.0 - p[1], 0.5 + p[0], p[2]])),
+        );
+        tris.extend(
+            faces
+                .iter()
+                .map(|&f| tri(2, f, &|p| [p[0] * 2.0, p[1], p[2] + 3.0])),
+        );
+        let (laid, map) = share_copies(&tris);
+        assert_eq!(
+            laid.len(),
+            8,
+            "the turned copy shares, the stretched one does not"
+        );
+        assert_eq!(&map[4..8], &[0, 1, 2, 3]);
+        assert_eq!(&map[8..12], &[4, 5, 6, 7]);
+        // charts numbered again without gaps
+        assert_eq!(laid.iter().map(|t| t.chart).max(), Some(1));
     }
 }

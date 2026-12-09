@@ -13,7 +13,7 @@ One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Eac
 `base` (rgb or grey, required), `rough` (0.5), `metal` (0), `height` (0..1, 0.5), `alpha`, `emit` (rgb glow).
 
 ## Functions
-`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
+`rgb(r,g,b)`/`rgb(grey)`, `vec(a,b[,c])`, `mix(a,b,t)`, `clamp`, `smoothstep(e0,e1,x)`, `step(e,x)`, `fract floor round abs sign sin cos sqrt exp pow mod length dot atan2(y,x)`, `min`/`max` (2+), `posterize(x,n)`, `lum(rgb)`, `hash(x)` (0..1 per value), `sel(i, a0, …)` → a_floor(i), `ramp(t, c0, c1, …)`. Loops `sum|prod|min|max(i, 0..3, expr)` (≤ 256). Per seed: `rand(a,b)`, `pick(a,b,…)`.
 
 Noise (0..1, mean 0.5, frequency = coordinate multiplier): `noise(p)` (blocky), `perlin(p)` (fine grain), `fbm(p, oct=5, gain=0.5, lac=2)`, `ridged(…)` (veins), `warp(p, amount=0.3, oct=3, freq=1)` → distorted vec2, `gauss()`, `blur(e, r=0.01)`, `grad(x)` → vec2.
 

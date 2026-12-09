@@ -48,7 +48,7 @@ fn smooth_frame(
     uv: &[[f32; 2]],
     idx: &[u32],
     comb: &[[f32; 2]],
-) -> (Vec<V3>, Vec<V3>) {
+) -> (Vec<V3>, Vec<V3>, Vec<usize>) {
     let nv = pos.len();
     // vertices at the same position form a group
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -128,7 +128,34 @@ fn smooth_frame(
             c
         })
         .collect();
-    (normal, lean)
+    (normal, lean, group)
+}
+
+/// Per vertex: the height (mesh units) at which a layer moved along `normal` folds over. In a
+/// concave crease the normals of an edge converge and the edge shrinks to nothing at
+/// `h = |d|² / -((nb - na)·d)`; above that the layer is wound backwards. Shared by the
+/// vertices of a position group, so the layers stay closed. Infinite where nothing converges.
+fn fold_height(pos: &[V3], normal: &[V3], idx: &[u32], group: &[usize]) -> Vec<f32> {
+    let nv = pos.len();
+    let ng = group.iter().copied().max().map_or(0, |g| g + 1);
+    let mut cap = vec![f32::INFINITY; ng];
+    for t in idx.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (a as usize, b as usize);
+            if a.max(b) >= nv {
+                continue;
+            }
+            let d = sub(pos[b], pos[a]);
+            let c = -dot(sub(normal[b], normal[a]), d);
+            if c > 1e-12 {
+                let h = dot(d, d) / c;
+                for v in [a, b] {
+                    cap[group[v]] = cap[group[v]].min(h);
+                }
+            }
+        }
+    }
+    (0..nv).map(|v| cap[group[v]]).collect()
 }
 
 impl Glb {
@@ -218,7 +245,9 @@ impl Glb {
                     Some(f) => f(&uv),
                     None => vec![[0.0; 2]; pos.len()],
                 };
-                let (normal, lean) = smooth_frame(&pos, &nrm, &uv, &idx, &lean_uv);
+                let (normal, lean, group) = smooth_frame(&pos, &nrm, &uv, &idx, &lean_uv);
+                // in a crease the hair is pressed down: no layer above half the fold height
+                let fold = fold_height(&pos, &normal, &idx, &group);
                 // the layers move along the averaged normals (closed over sharp edges) but shade
                 // with the part's own: in a sharp crease the averaged normals of a face's corners
                 // can point apart (one up, one down) and light the layer from behind
@@ -228,16 +257,52 @@ impl Glb {
                     let v: Vec<V3> = (0..pos.len())
                         .map(|k| {
                             let mut q = pos[k];
-                            add(&mut q, normal[k], l * t);
-                            add(&mut q, lean[k], l * t * t);
-                            add(&mut q, down, l * s.droop * t * t);
+                            let h = l.min(0.5 * fold[k]);
+                            add(&mut q, normal[k], h * t);
+                            add(&mut q, lean[k], h * t * t);
+                            add(&mut q, down, h * s.droop * t * t);
                             q
                         })
+                        .collect();
+                    // a triangle turned over by the offsets (a sliver, a tight crease) leaves
+                    // this layer: a hair less, instead of a face lit from behind
+                    let keep: Vec<u32> = idx
+                        .chunks_exact(3)
+                        .filter(|t| {
+                            let [a, b, c] = [t[0], t[1], t[2]].map(|i| i as usize);
+                            if a.max(b).max(c) >= v.len() {
+                                return false;
+                            }
+                            let g0 = cross(sub(pos[b], pos[a]), sub(pos[c], pos[a]));
+                            let g = cross(sub(v[b], v[a]), sub(v[c], v[a]));
+                            {
+                                // nor tilted past the normals it shades with
+                                let mut n = nrm[a];
+                                add(&mut n, nrm[b], 1.0);
+                                add(&mut n, nrm[c], 1.0);
+                                dot(g, g0) > 0.0 && dot(g, n) > 0.0
+                            }
+                        })
+                        .flatten()
+                        .copied()
                         .collect();
                     let data = v.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
                     let acc = self.add_accessor(F32, "VEC3", 3, data, true);
                     let mut q = p.clone();
                     q["attributes"]["POSITION"] = json!(acc);
+                    if keep.len() != idx.len() {
+                        let (ct, data): (u32, Vec<u8>) = if v.len() <= 65535 {
+                            (
+                                5123,
+                                keep.iter()
+                                    .flat_map(|&i| (i as u16).to_le_bytes())
+                                    .collect(),
+                            )
+                        } else {
+                            (5125, keep.iter().flat_map(|&i| i.to_le_bytes()).collect())
+                        };
+                        q["indices"] = json!(self.add_accessor(ct, "SCALAR", 1, data, false));
+                    }
                     if let Some(a) = q["attributes"].as_object_mut() {
                         a.remove("TANGENT");
                     }

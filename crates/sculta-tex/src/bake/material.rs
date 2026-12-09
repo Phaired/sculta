@@ -263,9 +263,31 @@ pub(super) fn bake_material(
         }
         // the header size is the atlas side (no automatic increase: the charts share it)
         let mut res = pot_size(size, max_size);
-        // A draft atlas keeps room for its charts: at least ~24 px per chart side, and doubled
-        // while they do not fit, up to the final size. At 512 px a crumpled or displaced surface
-        // either failed where the final bake passed or showed white specks on sub-texel charts.
+        // copies of a part share their charts when the texture reads nothing that tells them
+        // apart (wpos, n, iid...): the atlas holds each distinct part once
+        let (laid, shared) = if c0.uses_world {
+            (tris.clone(), (0..tris.len()).collect())
+        } else {
+            crate::surface::share_copies(&tris)
+        };
+        if laid.len() < tris.len() {
+            let n = |v: &[SurfTri]| {
+                v.iter()
+                    .map(|t| t.inst)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len()
+            };
+            warn.push(format!(
+                "'{name}': {} copies share the charts of {} part(s) (the texture reads no world input)",
+                n(&tris),
+                n(&laid)
+            ));
+        }
+        let first_chart = laid.iter().map(|t| t.chart + 1).max().unwrap_or(0);
+        // A draft atlas keeps room for its (shared) charts: at least ~24 px per chart side, and
+        // doubled while they do not fit, up to the final size. At 512 px a crumpled or displaced
+        // surface either failed where the final bake passed or showed white specks on sub-texel
+        // charts.
         let final_res = pot_size(if tex.size > 0 { tex.size } else { c0.size }.max(size), AUTO_SIZE_MAX);
         if opts.draft {
             let need = ((first_chart as f32).sqrt() * 24.0).ceil() as u32;
@@ -276,7 +298,7 @@ pub(super) fn bake_material(
             }
         }
         let surf = loop {
-            match Surface::build_ao(&tris, res, tile_m, seed, c0.uses_ao) {
+            match Surface::build_ao(&laid, res, tile_m, seed, c0.uses_ao) {
                 Err(e) if opts.draft && e.contains("do not fit") && res < final_res => {
                     res *= 2;
                     warn.push(format!("'{name}': draft atlas raised to {res}px ({e} at {}px)", res / 2));
@@ -316,7 +338,9 @@ pub(super) fn bake_material(
             .iter()
             .map(|g| {
                 let nt = g.pc.len() / 3;
-                let v: Vec<[f32; 2]> = (k..k + nt).flat_map(|t| surf.corner_uv[t]).collect();
+                let v: Vec<[f32; 2]> = (k..k + nt)
+                    .flat_map(|t| surf.corner_uv[shared[t]])
+                    .collect();
                 k += nt;
                 v
             })
