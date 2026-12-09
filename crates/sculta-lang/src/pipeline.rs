@@ -893,7 +893,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "rand" => &["i", "seed"],
         "noise" => &["x", "y", "z", "seed", "oct"],
         "heightfield" => &["h", "heights", "size", "base", "rot", "rotate", "at", "center", "z0"],
-        "cushion" => &["w", "d", "h", "seam", "round", "tufts", "depth", "tuft_r", "rot", "rotate", "at", "center", "z0"],
+        "cushion" => &["w", "d", "h", "seam", "round", "tufts", "depth", "tuft_r", "pleats", "rot", "rotate", "at", "center", "z0"],
         "bezier" => &["points", "pts", "segs", "segments"],
         "nurbs" | "bspline" => &["points", "pts", "degree", "deg", "segs", "segments", "weights"],
         "clearance" => &["a", "b"],
@@ -3335,7 +3335,8 @@ impl<'a> Parser<'a> {
                 let tuft_depth = kw.get("depth").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.4);
                 let tuft_r = kw.get("tuft_r").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.3);
                 let round = kw.get("round").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5);
-                let o = sculta_core::cushion::CushionOpts { w, d, h, seam, round, tufts, tuft_depth, tuft_r };
+                let pleats = kw.get("pleats").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                let o = sculta_core::cushion::CushionOpts { w, d, h, seam, round, tufts, tuft_depth, tuft_r, pleats };
                 sculta_core::cushion::make_cushion(o, op_id).map_err(|e| format!("{ctx}: {e}"))?
             }
             "heightfield" => {

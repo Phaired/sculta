@@ -25,6 +25,17 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
 /// Split edges longer than `target_len` by midpoints, in at most `passes` rounds (each round
 /// halves the long edges; the whole refinement stops at 40k triangles).
 pub fn subdivide_to_length(mesh: &PolyMesh, target_len: f64, passes: usize, op_id: u32) -> PolyMesh {
+    subdivide_to_length_capped(mesh, target_len, passes, 40_000, op_id)
+}
+
+/// [`subdivide_to_length`] with its own triangle budget (`max_tris`) instead of 40k.
+pub fn subdivide_to_length_capped(
+    mesh: &PolyMesh,
+    target_len: f64,
+    passes: usize,
+    max_tris: usize,
+    op_id: u32,
+) -> PolyMesh {
 
     // Triangulate first so midpoint splits never create T-junctions across shared edges
     let mut cur = PolyMesh::new();
@@ -60,7 +71,7 @@ pub fn subdivide_to_length(mesh: &PolyMesh, target_len: f64, passes: usize, op_i
             }
         }
         // Each long edge is seen from both of its faces and adds at most 2 triangles to each.
-        if long_edges == 0 || cur.faces.len() + long_edges * 2 > 40_000 {
+        if long_edges == 0 || cur.faces.len() + long_edges * 2 > max_tris {
             break;
         }
         let mut next = PolyMesh::new();
