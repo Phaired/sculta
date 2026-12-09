@@ -326,15 +326,23 @@ pub fn apply_rig(
         for (path, g) in &rig.groups {
             let i = group_of[path];
             let mut s = serde_json::json!({ "group": path });
+            // Every vector here is in glTF space (Y-up, metres), like the node itself and the
+            // joint axis; the `*_script` copies keep the script's own frame (Z-up, script units).
+            let r6 = |v: [f64; 3]| v.map(|c| (c * 1e6).round() / 1e6);
             if let Some(pv) = g.pivot {
-                s["pivot"] = serde_json::json!([pv.x, pv.y, pv.z]);
+                s["pivot"] = serde_json::json!(r6(world[path]));
+                s["pivot_script"] = serde_json::json!([pv.x, pv.y, pv.z]);
             }
             if g.joint.is_some() || g.spin.is_some() {
                 let kind = g.joint.unwrap_or(JointKind::Hinge);
+                let a = g.axis.unwrap_or(Vec3::Z);
+                let l = a.len().max(1e-12);
+                let axis_script = r6([a.x / l, a.y / l, a.z / l]);
                 let mut j = serde_json::json!({
                     "type": kind.label(),
                     // In the node's own glTF frame; the anchor is the node origin.
-                    "axis": to_gltf_dir(g.axis.unwrap_or(Vec3::Z), yup).map(|c| (c * 1e6).round() / 1e6),
+                    "axis": r6(to_gltf_dir(g.axis.unwrap_or(Vec3::Z), yup)),
+                    "axis_script": axis_script,
                     "anchor": "origin",
                 });
                 if let Some([a, b]) = g.limits {

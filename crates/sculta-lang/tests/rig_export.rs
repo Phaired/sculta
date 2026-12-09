@@ -79,6 +79,13 @@ fn joint_writes_extras_socket_and_looping_spin_clip() {
     // Z up in the script is +Y in the glTF node frame.
     assert_eq!(j["axis"][1].as_f64(), Some(1.0));
     assert_eq!(j["limits_deg"][1].as_f64(), Some(30.0));
+    // The pivot is in the same glTF frame as the axis (mm script: (300, 100, 50) -> metres,
+    // Y-up), with the script's own coordinates kept beside it.
+    let sc = &json["nodes"][rotor]["extras"]["sculta"];
+    let p: Vec<f64> = sc["pivot"].as_array().expect("pivot").iter().map(|v| v.as_f64().unwrap()).collect();
+    assert!((p[0] - 0.3).abs() < 1e-6 && (p[1] - 0.05).abs() < 1e-6 && (p[2] + 0.1).abs() < 1e-6, "{p:?}");
+    assert_eq!(sc["pivot_script"][0].as_f64(), Some(300.0));
+    assert_eq!(j["axis_script"][2].as_f64(), Some(1.0));
     // The empty group `wheel/ball` is created so it can be animated.
     let ball = idx(&json, "ball");
     // The socket sits under the rotor, at its world point.
