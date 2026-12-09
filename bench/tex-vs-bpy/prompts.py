@@ -3,6 +3,7 @@ the paragraph that names the tool and its output contract."""
 import json, pathlib, sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+BLENDER = "5.3"  # the version the runs use; the 2026-12-09-blender3 run used 3.0
 COMMON = """You are writing a procedural material for a 3D asset pipeline.
 
 Material: {desc}
@@ -18,7 +19,7 @@ TOOLS = {
 Write one .ftex file. It is applied with mat(tex="file.ftex", tile=1), so one texture tile
 covers 1 m x 1 m of surface. Use the header `size 1024 tile`. The bake makes the base colour,
 roughness/metal and a normal map from `height`.""",
-    "bpy": """Tool: Blender 3.0 Python API (bpy). Write a Python script that defines make_material(),
+    "bpy": """Tool: Blender {blender} Python API (bpy). Write a Python script that defines make_material(),
 which returns a new bpy.types.Material whose node tree builds this material procedurally
 (shader nodes only, no image files; a Principled BSDF into the Material Output, relief through
 a Bump node into its Normal input). A harness assigns it to the cube, bakes base colour,
@@ -29,7 +30,7 @@ coordinates are in metres.""",
 
 def prompt(material: str, tool: str, out: str) -> str:
     desc = json.loads((HERE / "materials.json").read_text())[material]
-    t = TOOLS[tool].format(spec=HERE / "ftex_spec.md")
+    t = TOOLS[tool].format(spec=HERE / "ftex_spec.md", blender=BLENDER)
     return COMMON.format(desc=desc, tool=t, out=out)
 
 

@@ -101,9 +101,10 @@ def tex(img):
 
 bl.new(tex(maps["base"]).outputs["Color"], p.inputs["Base Color"])
 for key, sock in (("rough", "Roughness"), ("metal", "Metallic")):
-    sep = bn.new("ShaderNodeSeparateRGB")
-    bl.new(tex(maps[key]).outputs["Color"], sep.inputs["Image"])
-    bl.new(sep.outputs["R"], p.inputs[sock])
+    # Separate Color since Blender 3.3, Separate RGB before
+    sep = bn.new("ShaderNodeSeparateColor" if hasattr(bpy.types, "ShaderNodeSeparateColor") else "ShaderNodeSeparateRGB")
+    bl.new(tex(maps[key]).outputs["Color"], sep.inputs[0])
+    bl.new(sep.outputs[0], p.inputs[sock])
 nm = bn.new("ShaderNodeNormalMap")
 bl.new(tex(maps["normal"]).outputs["Color"], nm.inputs["Color"])
 bl.new(nm.outputs["Normal"], p.inputs["Normal"])
