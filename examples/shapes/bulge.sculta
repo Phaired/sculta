@@ -1,0 +1,10 @@
+# bulge(d) swells flat panels by up to d in their middle, like a cushion; sharp edges stay put.
+# faces="top|sides" picks which faces move (the bottom stays flat on the floor).
+# A club armchair made of boxes, and a barrel from a cylinder.
+floor = box(2.2, 1.4, 0.04, z0=0) | mat("slate", color=(0.32, 0.33, 0.36), roughness=0.8)
+base = box(0.9, 0.8, 0.22, z0=0.1) | bevel(all, 0.02, segs=2) | bulge(0.02, faces="top|sides") | mat("cognac", color=(0.55, 0.27, 0.12), roughness=0.45)
+seat = box(0.62, 0.62, 0.14, z0=0.32, at=(0, 0.06, 0)) | bevel(all, 0.025, segs=2) | bulge(0.035) | mat("cognac")
+arms = box(0.14, 0.8, 0.42, z0=0.1, at=[(-0.38, 0, 0), (0.38, 0, 0)]) | bevel(all, 0.03, segs=2) | bulge(0.025) | mat("cognac")
+back = box(0.9, 0.16, 0.62, z0=0.1, at=(0, -0.32, 0)) | bevel(all, 0.03, segs=2) | bulge(0.03) | mat("cognac")
+feet = cyl(0.03, 0.1, z0=0.0, at=[(-0.38, -0.33, 0), (0.38, -0.33, 0), (-0.38, 0.33, 0), (0.38, 0.33, 0)]) | mat("walnut", color=(0.2, 0.12, 0.07), roughness=0.6)
+barrel = cyl(0.22, 0.6, z0=0.04, segs=40, at=(0.8, 0.1, 0)) | bulge(0.05, faces="sides") | mat("oak", color=(0.5, 0.33, 0.18), roughness=0.7)

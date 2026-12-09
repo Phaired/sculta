@@ -775,6 +775,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
         "flat" => 0,
         "allow" => 5,
         "displace" => 2,
+        "bulge" => 1,
         "pinch" => 4,
         "pivot" => 1,
         "smooth" | "unwrap" | "uv" => 2,
@@ -840,7 +841,7 @@ const PIPE_OP_NAMES: &[&str] = &[
     "add", "union", "cut", "sub", "diff", "intersect", "bevel", "shell", "extrude", "inset", "subsurf",
     "subdiv", "move", "translate", "rot", "rotate", "scale", "align_z0", "align", "on", "place_on", "mat", "material",
     "color", "mirror", "pattern_linear", "array", "pattern_radial", "radial", "decimate", "lod", "smooth", "flat",
-    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace", "pinch",
+    "solidify", "deform", "unwrap", "uv", "vcolor", "bake_color", "remesh", "bisect", "pivot", "group", "allow", "displace", "pinch", "bulge",
 ];
 
 /// Merges the shortest segment of a tube path: an end point of an open path stays put (its
@@ -1138,6 +1139,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "group" => &["path", "name"],
         "allow" => &[],
         "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir", "faces"],
+        "bulge" => &["amount", "amt", "faces"],
         "pinch" => &["at", "r", "depth", "folds"],
         _ => return None,
     })
@@ -4517,6 +4519,14 @@ impl<'a> Parser<'a> {
                     self.scene.push_warning(format!("line {line}: {n}"));
                 }
                 Ok(m)
+            }
+            "bulge" => {
+                let amount = kw.get("amount").or_else(|| kw.get("amt")).or_else(|| pos.first())
+                    .ok_or(format!("{ctx}: missing amount (how far the middle swells)"))?.as_num(&ctx)?;
+                let faces = kw.get("faces").map(|v| v.as_str(&ctx)).transpose()?.map(|f| {
+                    f.split('|').map(|p| sculta_core::FaceSelector::parse_simple(p).map_err(|e| format!("{ctx}: faces: {e}"))).collect::<Result<Vec<_>, _>>()
+                }).transpose()?;
+                sculta_core::displace::bulge_mesh(&mesh, amount, faces.as_deref(), op_id).map_err(|e| format!("{ctx}: {e}"))
             }
             "allow" => {
                 if pos.is_empty() {

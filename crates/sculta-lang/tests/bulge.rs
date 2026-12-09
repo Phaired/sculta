@@ -1,0 +1,35 @@
+//! `bulge(d)` swells flat panels in their middle, keeps sharp edges in place, and stays watertight.
+use sculta_core::Scene;
+use sculta_lang::{eval_script, Dialect};
+
+fn run(script: &str) -> Scene {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let obs = eval_script(&mut s, Dialect::Pipe, script).unwrap_or_else(|e| panic!("script failed:\n{script}\nerr: {e}"));
+    assert!(obs.ok, "expected ok observation, got: {}", obs.text);
+    s
+}
+
+#[test]
+fn bulge_swells_panel_middles_and_keeps_edges() {
+    let s = run("a = box(1, 1, 1) | bulge(0.1)\nb = cyl(0.3, 1, segs=32) | bulge(0.05, faces=\"sides\")");
+    let a = s.get_part("a").expect("a");
+    let bb = a.aabb();
+    // Each face's centre moved out by the full amount; the corners did not move.
+    assert!((bb.max.x - 0.6).abs() < 1e-3 && (bb.min.z + 0.6).abs() < 1e-3, "{:?}", bb);
+    assert!(a.verts.iter().any(|v| (v.x.abs() - 0.5).abs() < 1e-9 && (v.y.abs() - 0.5).abs() < 1e-9 && (v.z.abs() - 0.5).abs() < 1e-9));
+    assert!(a.signed_volume() > 1.2);
+    // A barrel: the side swells, the caps stay flat at z = +-0.5 and keep their radius.
+    let b = s.get_part("b").expect("b");
+    let bb = b.aabb();
+    assert!((bb.max.z - 0.5).abs() < 1e-9 && (bb.min.z + 0.5).abs() < 1e-9);
+    assert!(bb.max.x > 0.34 && bb.max.x < 0.351, "{:?}", bb);
+    let cap = b.verts.iter().filter(|v| (v.z - 0.5).abs() < 1e-9).map(|v| v.x.hypot(v.y)).fold(0.0, f64::max);
+    assert!((cap - 0.3).abs() < 1e-6, "cap radius {cap}");
+    // A negative amount pulls the middles in.
+    let s = run("c = box(1, 1, 1) | bulge(-0.1)");
+    assert!(s.get_part("c").expect("c").signed_volume() < 0.9);
+    let mut sc = Scene::new();
+    let err = eval_script(&mut sc, Dialect::Pipe, "d = box(1, 1, 1) | bulge(0)").expect_err("zero");
+    assert!(err.contains("non-zero"), "{err}");
+}

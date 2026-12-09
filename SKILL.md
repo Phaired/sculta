@@ -122,6 +122,7 @@ always export with `--scene` (`scene: true`) so every named part is written.
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.
 - **Features:**
   - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices).
+  - `bulge(d, faces=)` — flat panels swell by up to `d` in their middle (cushions, club-chair arms, barrels from `cyl`); sharp edges stay put, `faces="top|sides"` keeps the bottom flat.
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
   - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
   - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.

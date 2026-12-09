@@ -400,6 +400,120 @@ pub fn pinch_mesh(
     Ok(out)
 }
 
+/// `bulge`: soft, pillowy volume. The mesh is refined, then every vertex moves along its normal
+/// by `amount` times a membrane shape that is 0 on every sharp edge and open border and 1 at the
+/// point farthest inside: flat panels swell in their middle like a cushion, a cylinder's side becomes a barrel, sharp edges stay put. With
+/// `faces`, only those faces move. A negative amount pulls the middles in. A mesh with no sharp
+/// edge swells evenly. Shared vertices move once, so a watertight mesh stays watertight.
+pub fn bulge_mesh(
+    mesh: &PolyMesh,
+    amount: f64,
+    faces: Option<&[crate::selector::FaceSelector]>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if !amount.is_finite() || amount == 0.0 {
+        return Err(format!("amount must be a non-zero length (got {amount})"));
+    }
+    let bb = mesh.aabb();
+    let diag = (bb.max - bb.min).len();
+    if diag <= 1e-12 {
+        return Err("the part is empty".into());
+    }
+    let mut out = crate::deform::subdivide_to_length(mesh, diag / 40.0, 6, op_id);
+    let nv = out.verts.len();
+    // sharp edges (over 30 degrees) and open borders hold their vertices in place
+    let normals_f: Vec<Vec3> = (0..out.faces.len()).map(|fi| out.face_normal(fi)).collect();
+    let mut edges: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; nv];
+    for (fi, f) in out.faces.iter().enumerate() {
+        let n = f.verts.len();
+        for k in 0..n {
+            let (a, b) = (f.verts[k], f.verts[(k + 1) % n]);
+            edges.entry((a.min(b), a.max(b))).or_default().push(fi);
+            adj[a].push(b);
+        }
+    }
+    let mut fixed = vec![false; nv];
+    let cos_sharp = 30f64.to_radians().cos();
+    for (&(a, b), fs) in &edges {
+        let sharp = match fs.as_slice() {
+            [f, g] => normals_f[*f].dot(normals_f[*g]) < cos_sharp,
+            _ => true,
+        };
+        if sharp {
+            fixed[a] = true;
+            fixed[b] = true;
+        }
+    }
+    if let Some(sel) = faces {
+        let mut picked = vec![false; out.faces.len()];
+        for s in sel {
+            for f in s.select(&out) {
+                picked[f] = true;
+            }
+        }
+        for (fi, f) in out.faces.iter().enumerate() {
+            if !picked[fi] {
+                for &v in &f.verts {
+                    fixed[v] = true;
+                }
+            }
+        }
+    }
+    // The swell is the shape of a membrane under pressure held at those vertices: solve
+    // `w_i = mean(w_neighbours) + 1` (a discrete Poisson equation, over-relaxed Gauss-Seidel),
+    // then scale its peak to 1. Smooth everywhere, no crease along the diagonals of a panel.
+    for a in &mut adj {
+        a.sort_unstable();
+        a.dedup();
+    }
+    let mut w = vec![0.0f64; nv];
+    let any_fixed = fixed.iter().any(|&f| f);
+    if any_fixed {
+        for _ in 0..4000 {
+            let mut change = 0.0f64;
+            for i in 0..nv {
+                if fixed[i] || adj[i].is_empty() {
+                    continue;
+                }
+                let target = adj[i].iter().map(|&j| w[j]).sum::<f64>() / adj[i].len() as f64 + 1.0;
+                let next = w[i] + 1.8 * (target - w[i]);
+                change = change.max((next - w[i]).abs());
+                w[i] = next;
+            }
+            let peak = w.iter().copied().fold(0.0, f64::max);
+            if change <= 1e-4 * peak.max(1.0) {
+                break;
+            }
+        }
+        let peak = w.iter().copied().fold(0.0, f64::max);
+        if peak > 1e-12 {
+            for x in &mut w {
+                *x = (*x / peak).max(0.0);
+            }
+        }
+    } else {
+        w.fill(1.0);
+    }
+    let normals = vertex_normals(&out);
+    for (i, v) in out.verts.iter_mut().enumerate() {
+        if normals[i].len_sq() > 0.5 {
+            *v += normals[i] * (amount * w[i]);
+        }
+    }
+    for f in &mut out.faces {
+        f.surface = None;
+    }
+    out.surfaces.clear();
+    out.lint_allow = mesh.lint_allow;
+    if crate::boolean::has_self_intersections(&out) {
+        return Err(format!(
+            "bulge: amount {amount} folds the surface through itself (a thin part or a concave corner): lower it or pick faces="
+        ));
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
