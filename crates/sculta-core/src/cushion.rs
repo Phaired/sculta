@@ -1,6 +1,7 @@
-//! `cushion`: a stuffed pillow or seat cushion. A box refined into a fine grid is puffed:
-//! full height in the middle, pinched to `seam` of the height along the rim, and optionally
-//! pulled in at a grid of buttons (`tufts`, capitonné).
+//! `cushion`: a stuffed pillow or seat cushion. A box refined into a fine grid has its edges
+//! and corners rounded (`round`), then is puffed: full height in the middle, pinched to `seam`
+//! of the height along the rim, and optionally pulled in at a grid of buttons (`tufts`,
+//! capitonné).
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -13,6 +14,9 @@ pub struct CushionOpts {
     pub h: f64,
     /// Height kept at the rim, as a fraction of `h` (0.2 a plump pillow, 1 a flat block).
     pub seam: f64,
+    /// Radius of the rounded edges, as a fraction of the smallest half size (0 sharp, 1 fully
+    /// round).
+    pub round: f64,
     /// Buttons across x and y (0 = none), sunk by `tuft_depth` × h/2 with a dimple of
     /// radius `tuft_r` (fraction of the button spacing).
     pub tufts: (usize, usize),
@@ -38,10 +42,32 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
     if !(0.0..=1.0).contains(&o.seam) {
         return Err(format!("seam must be within 0..1 (got {})", o.seam));
     }
-    let base = crate::primitives::make_box(o.w, o.d, o.h, op_id);
-    let step = o.w.min(o.d) / 24.0;
-    let mut m = crate::deform::subdivide_to_length(&base, step.max(1e-4), 6, op_id);
     let (hw, hd, hh) = (o.w / 2.0, o.d / 2.0, o.h / 2.0);
+    let rr = o.round.clamp(0.0, 1.0) * hw.min(hd).min(hh);
+    let base = crate::primitives::make_box(o.w, o.d, o.h, op_id);
+    let mut step = o.w.min(o.d) / 24.0;
+    if rr > 0.0 {
+        step = step.min(rr / 3.0);
+    }
+    let mut m = crate::deform::subdivide_to_length(&base, step.max(1e-4), 6, op_id);
+    if rr > 0.0 {
+        // rounded box: each point moves onto the sphere of radius rr about its nearest
+        // point of the inner box
+        let inner = [hw - rr, hd - rr, hh - rr];
+        for v in &mut m.verts {
+            let p = [v.x, v.y, v.z];
+            let c = [0, 1, 2].map(|k| p[k].clamp(-inner[k], inner[k]));
+            let d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
+            let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if l > 1e-12 {
+                *v = Vec3::new(
+                    c[0] + d[0] / l * rr,
+                    c[1] + d[1] / l * rr,
+                    c[2] + d[2] / l * rr,
+                );
+            }
+        }
+    }
     let (nx, ny) = o.tufts;
     let buttons: Vec<(f64, f64)> = if nx > 0 && ny > 0 {
         (0..ny)
@@ -99,6 +125,7 @@ mod tests {
             d: 0.5,
             h: 0.16,
             seam: 0.3,
+            round: 0.5,
             tufts: (0, 0),
             tuft_depth: 0.4,
             tuft_r: 0.3,
