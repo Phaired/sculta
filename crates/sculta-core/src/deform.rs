@@ -1173,3 +1173,84 @@ pub fn deform_lattice(mesh: &PolyMesh, corners: &[Vec3; 8], op_id: u32) -> Resul
     out.ensure_outward_winding();
     Ok(out)
 }
+
+/// Quadratic 3D Free-Form Deformation: 27 control points, a 3x3x3 lattice over the mesh AABB,
+/// index `i + 3j + 9k` (x fastest, then y, then z; 0 = min side, 1 = middle, 2 = max side).
+/// A quadratic Bezier volume: the corners are reached, the 19 others pull the surface between
+/// them (a middle point lowered sags the top, a face centre pushed out bulges the side).
+/// Control points at their rest place (the AABB's corners, edge and face midpoints, centre)
+/// leave the mesh unchanged.
+pub fn deform_lattice27(mesh: &PolyMesh, pts: &[Vec3; 27], op_id: u32) -> Result<PolyMesh, String> {
+    if mesh.faces.is_empty() {
+        return Err("lattice: empty mesh".into());
+    }
+    let mut out = subdivide_for_deform(mesh, 'z', 6, op_id);
+    let bb = out.aabb();
+    let sz = bb.size();
+    let unit = |v: f64, lo: f64, s: f64| ((v - lo) / s.max(1e-6)).clamp(0.0, 1.0);
+    let bern = |t: f64| [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+    for v in &mut out.verts {
+        let (bu, bw, bt) = (
+            bern(unit(v.x, bb.min.x, sz.x)),
+            bern(unit(v.y, bb.min.y, sz.y)),
+            bern(unit(v.z, bb.min.z, sz.z)),
+        );
+        let mut p = Vec3::ZERO;
+        for k in 0..3 {
+            for j in 0..3 {
+                for i in 0..3 {
+                    p += pts[i + 3 * j + 9 * k] * (bu[i] * bw[j] * bt[k]);
+                }
+            }
+        }
+        *v = p;
+    }
+    out.ensure_outward_winding();
+    Ok(out)
+}
+
+#[cfg(test)]
+mod lattice27_tests {
+    use super::*;
+
+    fn rest(lo: Vec3, hi: Vec3) -> [Vec3; 27] {
+        let mut p = [Vec3::ZERO; 27];
+        for k in 0..3 {
+            for j in 0..3 {
+                for i in 0..3 {
+                    let f = |a: f64, b: f64, n: usize| a + (b - a) * n as f64 / 2.0;
+                    p[i + 3 * j + 9 * k] = Vec3::new(f(lo.x, hi.x, i), f(lo.y, hi.y, j), f(lo.z, hi.z, k));
+                }
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn a_lattice_at_rest_leaves_the_mesh_and_a_lowered_middle_sags_the_top() {
+        let b = crate::primitives::make_box(1.0, 1.0, 1.0, 0);
+        let bb = b.aabb();
+        let mut pts = rest(bb.min, bb.max);
+        let same = deform_lattice27(&b, &pts, 1).unwrap();
+        let sb = deform_lattice(&b, &[bb.min, Vec3::new(bb.max.x, bb.min.y, bb.min.z), Vec3::new(bb.min.x, bb.max.y, bb.min.z), Vec3::new(bb.max.x, bb.max.y, bb.min.z), Vec3::new(bb.min.x, bb.min.y, bb.max.z), Vec3::new(bb.max.x, bb.min.y, bb.max.z), Vec3::new(bb.min.x, bb.max.y, bb.max.z), bb.max], 1).unwrap();
+        assert_eq!(same.verts.len(), sb.verts.len());
+        for (a, c) in same.verts.iter().zip(&sb.verts) {
+            assert!((*a - *c).len() < 1e-9);
+        }
+        // top centre (1, 1, 2) lowered by 0.2: the top's middle sinks by 0.2 * (1/2 * 1/2) = 0.05, its corners stay
+        pts[1 + 3 + 18].z -= 0.2;
+        let sag = deform_lattice27(&b, &pts, 1).unwrap();
+        let top_mid = sag.verts.iter().zip(&same.verts).filter(|(_, r)| (r.z - bb.max.z).abs() < 1e-9 && r.x.abs() < 1e-9 && r.y.abs() < 1e-9).map(|(v, _)| v.z).next();
+        if let Some(z) = top_mid {
+            assert!((z - (bb.max.z - 0.2 * 0.25)).abs() < 1e-9, "{z}");
+        }
+        for (v, r) in sag.verts.iter().zip(&same.verts) {
+            let corner = (r.x.abs() - 0.5).abs() < 1e-9 && (r.y.abs() - 0.5).abs() < 1e-9 && (r.z - bb.max.z).abs() < 1e-9;
+            if corner {
+                assert!((*v - *r).len() < 1e-9);
+            }
+            assert!(v.z <= r.z + 1e-12);
+        }
+        assert!(sag.signed_volume() < same.signed_volume());
+    }
+}
