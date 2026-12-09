@@ -370,6 +370,7 @@ fn lex(line: usize, s: &str) -> Result<Vec<Tok>, Error> {
             }
             '<' => Tok::Lt,
             '>' => Tok::Gt,
+            '%' => return err(line, "no '%' operator: use `x - m*floor(x/m)` (or `fract(x/m)*m`)"),
             _ => return err(line, format!("unexpected character '{ch}'")),
         };
         out.push(t);
@@ -1009,6 +1010,9 @@ fn split_code(raw: &str) -> Vec<String> {
             in_str = esc || ch != '"';
             esc = !esc && ch == '\\';
             continue;
+        }
+        if ch == '/' && cur.trim().is_empty() && raw.trim_start().starts_with("//") {
+            break; // `// comment` line, as in C-like languages
         }
         match ch {
             '"' => in_str = true,

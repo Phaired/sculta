@@ -24,9 +24,12 @@ impl Cx {
     pub(super) fn num(&mut self, e: &Expr, what: &str) -> R {
         let r = self.expr(e)?;
         if !r.1.num() {
+            // A record (voronoi, wood, bricks...) is not a number: name the fields to pick from.
+            let fields = r.1.rec().map(|b| b.fields.iter().map(|f| format!(".{}", f.0)).collect::<Vec<_>>().join(" "));
             return self.e(format!(
-                "{what}: expected a number or vector, got {}",
-                r.1.name()
+                "{what}: expected a number or vector, got {}{}",
+                r.1.name(),
+                fields.map(|f| format!(" (pick a field: {f})")).unwrap_or_default()
             ));
         }
         Ok(r)
@@ -277,7 +280,7 @@ impl Cx {
         let (wa, wb) = (ta.w(), tb.w());
         if wa != wb && wa != 1 && wb != 1 {
             return self.e(format!(
-                "incompatible types: {} and {}",
+                "incompatible types: {} and {} (take components such as `.xy`, or build `vec(x, y, z)`)",
                 ta.name(),
                 tb.name()
             ));

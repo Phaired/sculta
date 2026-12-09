@@ -103,7 +103,15 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             line += 1;
             continue;
         }
-        if c == '#' {
+        // `#` comments; `//` is also a comment when it opens a line (C-like habit), never
+        // an operator: mid-line it is an error that names both readings.
+        let slashes = c == '/' && chars.get(i + 1) == Some(&'/');
+        if slashes && chars[..i].iter().rev().take_while(|&&ch| ch != '\n').any(|ch| !ch.is_whitespace()) {
+            return Err(format!(
+                "line {line}: '//' is not an operator: use # for a comment, floor(a / b) for floor division"
+            ));
+        }
+        if c == '#' || slashes {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
@@ -121,7 +129,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                         i += 1;
                     } else if chars[i] == ' ' || chars[i] == '\t' || chars[i] == '\r' {
                         i += 1;
-                    } else if chars[i] == '#' {
+                    } else if chars[i] == '#' || (chars[i] == '/' && chars.get(i + 1) == Some(&'/')) {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
