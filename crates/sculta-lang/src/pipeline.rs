@@ -3625,7 +3625,18 @@ impl<'a> Parser<'a> {
                             return Err(format!("{ctx}: smooth= and bend= both reshape the path: use one"));
                         }
                         let per = if let Val::Bool(true) = sv { 8 } else { whole_count(sv.as_num(&ctx)?, &ctx)? };
-                        catmull_rom(&pts, per.max(1), closed)
+                        let curve = catmull_rom(&pts, per.max(1), closed);
+                        // samples closer than half the radius only make miters the tube cannot
+                        // turn on: keep the given points and drop the samples between them
+                        let given = |q: Vec3| pts.iter().any(|p| (*p - q).len() < 1e-12);
+                        let mut out: Vec<Vec3> = Vec::with_capacity(curve.len());
+                        for (k, &q) in curve.iter().enumerate() {
+                            let last = k + 1 == curve.len();
+                            if out.last().is_none_or(|p: &Vec3| (q - *p).len() >= 0.5 * r) || given(q) || last {
+                                out.push(q);
+                            }
+                        }
+                        out
                     }
                 };
                 // bend=R rounds every corner of the path into an arc of radius R (bend=true: 3r).

@@ -46,6 +46,9 @@ reached the agents; `prep` now pastes the live `sculta spec` of the bench binary
 `results/ember_bulge3.judge3.jsonl`): armchair 7.5/8 with `bulge` in 10 of 13 drafts (dropped from the
 body after two engine failures, since fixed), stump 8/6 without `bulge`. One run each.
 
+`bulge4` (armchair, binary with the `bulge` fix, `results/ember_bulge4.judge3.jsonl`): `bulge` kept in
+the final body, 8/6, 2.8M tokens, 6 of 12 evals failed. One run.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);

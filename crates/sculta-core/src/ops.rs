@@ -332,9 +332,17 @@ pub fn bevel_edges_with_warning(
                 .filter(|w| w.contains("clamped to"))
                 .map(|_| " (there is almost no room between these edges)")
                 .unwrap_or("");
+            // the exact fix: the largest of a few smaller widths that keeps the solid closed
+            let fits = [0.75, 0.5, 0.35, 0.25, 0.15, 0.1].into_iter().map(|k| width * k).find(|&w| {
+                bevel_edges_unchecked(mesh, sel, w, segments, op_id).is_ok_and(|(m, _)| {
+                    let i = crate::invariants::MeshInvariants::compute(&m);
+                    i.watertight && i.non_manifold_edges == 0
+                })
+            });
+            let fix = fits.map(|w| format!("use width={} (it fits)", (w * 1e4).floor() / 1e4)).unwrap_or_else(|| "use a smaller width".into());
             return Err(format!(
                 "bevel: width={width} would leave an open surface ({} boundary, {} non-manifold edges){room}; \
-                 use a smaller width, select fewer edges, or bevel before adding fine detail",
+                 {fix}, or select fewer edges, or bevel before adding fine detail",
                 after.boundary_edges, after.non_manifold_edges
             ));
         }

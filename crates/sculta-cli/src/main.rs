@@ -149,6 +149,12 @@ fn main() {
         print_help();
         return;
     }
+    // `sculta spec --help`, `sculta eval --help`: the help, not an unknown-flag error (`tex`
+    // has its own)
+    if args[0] != "tex" && args[1..].iter().any(|a| a == "--help" || a == "-h") {
+        print_help();
+        return;
+    }
 
     match args[0].as_str() {
         "version" | "--version" | "-V" => {
