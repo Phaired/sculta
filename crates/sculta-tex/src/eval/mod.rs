@@ -93,6 +93,7 @@ pub enum F1 {
     Sin,
     Cos,
     Sqrt,
+    Exp,
     Neg,
     Sign,
 }
@@ -513,6 +514,7 @@ pub const FUNCS: &[&str] = &[
     "sin",
     "cos",
     "sqrt",
+    "exp",
     "min",
     "max",
     "pow",

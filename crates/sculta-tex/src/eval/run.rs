@@ -186,6 +186,8 @@ pub(super) fn ev_t<const T: bool>(n: &N, x: &Ctx) -> V {
                     F1::Sin => v.sin(),
                     F1::Cos => v.cos(),
                     F1::Sqrt => v.max(0.0).sqrt(),
+                    // finite: exp(88) is the last f32
+                    F1::Exp => v.min(80.0).exp(),
                     F1::Neg => -v,
                     F1::Sign => {
                         if v > 0.0 {

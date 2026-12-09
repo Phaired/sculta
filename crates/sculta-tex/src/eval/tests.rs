@@ -268,6 +268,15 @@ fn eval_pow_param_and_messages() {
     assert!(e.contains("text: unknown argument 'foo'"), "{e}");
 }
 
+#[test]
+fn eval_exp_decays_and_stays_finite() {
+    // a falloff written for the scene language works in a .ftex
+    let img = gray("base = rgb(exp(-4*uv.x))", 64);
+    assert!((px(&img, 0.25, 0.5)[0] - (-1f32).exp()).abs() < 0.03);
+    let img = gray("base = rgb(clamp(exp(1000*uv.x), 0, 1))", 8);
+    assert!(px(&img, 0.9, 0.5)[0].is_finite());
+}
+
 fn gray(src: &str, res: u32) -> crate::output::Images {
     render(&build(src, 1).unwrap(), res, 1)
 }

@@ -569,7 +569,7 @@ impl Cx {
                 }
                 self.fold(N::Gather(parts), Ty::from_w(w), nl)
             }
-            "fract" | "floor" | "round" | "abs" | "sin" | "cos" | "sqrt" => {
+            "fract" | "floor" | "round" | "abs" | "sin" | "cos" | "sqrt" | "exp" => {
                 simple(self)?;
                 self.argc(name, pos, 1, 1)?;
                 let (a, t, l) = self.num(&pos[0], name)?;
@@ -580,6 +580,7 @@ impl Cx {
                     "abs" => F1::Abs,
                     "sin" => F1::Sin,
                     "cos" => F1::Cos,
+                    "exp" => F1::Exp,
                     _ => F1::Sqrt,
                 };
                 let nl = match name {
