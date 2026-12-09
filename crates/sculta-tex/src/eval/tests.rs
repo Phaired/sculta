@@ -512,13 +512,20 @@ fn tile_warns_when_the_frequency_changes() {
         .unwrap()
         .warnings
     };
+    // a turn that cannot repeat snaps to the nearest angle that does, and says so
     let turned = w("rot(pos*4, 20)");
     assert!(
         turned
             .iter()
-            .any(|m| m.contains("26.57°") && m.contains("line 2")),
+            .any(|m| m.contains("20° turns to 18.4°") && m.contains("line 2")),
         "{turned:?}"
     );
+    for e in ["rot(pos*vec(6, 20), -35)", "rot(pos*vec(3, 24), 30)", "rot(pos*5, 63)"] {
+        let r = seam_ratio(&format!(
+            "size 64 tile\nbase = rgb(voronoi({e}).edge)"
+        ));
+        assert!(r < 2.5, "{e}: seam {r}");
+    }
     assert!(w("pos*0.3").iter().any(|m| m.contains("whole periods")));
     assert!(w("rot(pos*4, 45)").is_empty());
     assert!(w("pos*4.2").is_empty());
