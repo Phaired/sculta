@@ -654,7 +654,8 @@ impl LintReport {
             return out;
         }
         // part -> (touches something, nearest other part and its distance)
-        let mut parts: BTreeMap<&str, (bool, Option<(&str, f64)>)> = BTreeMap::new();
+        type Seen<'a> = (bool, Option<(&'a str, f64)>);
+        let mut parts: BTreeMap<&str, Seen> = BTreeMap::new();
         for c in &self.contacts {
             let touches = matches!(c.kind, ContactKind::Intersecting | ContactKind::FlushContact);
             for (me, other) in [(c.a.as_str(), c.b.as_str()), (c.b.as_str(), c.a.as_str())] {
