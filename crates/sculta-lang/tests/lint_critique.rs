@@ -391,7 +391,7 @@ fn cushion_with_tufts_is_a_closed_pillow() {
 fn many_pairs_are_grouped_by_part_in_the_text() {
     let mut src = String::from("rail = box(2, 0.1, 0.1, z0=0.5)\n");
     for i in 0..10 {
-        src.push_str(&format!("p{i} = cyl(0.03, 0.6, at=({}, 0, 0.3))\n", -0.9 + 0.2 * i as f64));
+        src.push_str(&format!("p{i} = cyl(0.03, 0.6, at=({}, 0, 0.55))\n", -0.9 + 0.2 * i as f64));
     }
     let mut scene = Scene::new();
     eval_script(&mut scene, Dialect::Pipe, &src).expect("script failed");
@@ -401,4 +401,29 @@ fn many_pairs_are_grouped_by_part_in_the_text() {
     assert!(t.contains("10 pairs:"), "{t}");
     assert!(t.contains("rail <-> p0, p1, p2, p3, p4, p5, p6, p7, p8, p9 (10)"), "{t}");
     assert_eq!(t.matches("PART_INTERSECTION]").count(), 1, "{t}");
+}
+
+/// An intersection is measured: a rivet sunk a little into a panel and a pin end inserted in a
+/// block are INFO (PART_SEATED), a post through a beam stays a PART_INTERSECTION with its depth.
+#[test]
+fn shallow_and_end_inserted_overlaps_are_seated_not_warned() {
+    let src = "panel = box(0.4, 0.4, 0.02)\n\
+               rivet = sphere(0.01, segs=24) | move(0, 0, 0.0185)\n\
+               block = box(0.1, 0.1, 0.1, at=(1, 0, 0))\n\
+               pin = cyl(0.01, 0.2, axis=x, at=(1.13, 0, 0))\n\
+               beam = box(0.6, 0.05, 0.05, at=(0, 2, 0))\n\
+               post = cyl(0.02, 0.5, at=(0, 2, 0))\n";
+    let mut scene = Scene::new();
+    eval_script(&mut scene, Dialect::Pipe, src).expect("script failed");
+    let r = scene.lint(LintOptions::default());
+    let code = |pair: &str| r.findings.iter().find(|f| f.part == pair).map(|f| (f.code.clone(), f.message.clone()));
+    let (c, m) = code("panel<->rivet").expect("rivet pair");
+    assert_eq!(c, "PART_SEATED", "{m}");
+    assert!(m.contains("rivet enters panel"), "{m}");
+    let (c, m) = code("block<->pin").expect("pin pair");
+    assert_eq!(c, "PART_SEATED", "{m}");
+    assert!(m.contains("pin enters block"), "{m}");
+    let (c, m) = code("beam<->post").expect("post pair");
+    assert_eq!(c, "PART_INTERSECTION", "{m}");
+    assert!(m.contains("deep"), "{m}");
 }

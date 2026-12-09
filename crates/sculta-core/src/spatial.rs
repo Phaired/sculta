@@ -1017,3 +1017,103 @@ pub fn top_z(m: &PolyMesh, x: f64, y: f64) -> Option<f64> {
     }
     best
 }
+
+/// How one part of an interpenetrating pair enters the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PenetrationKind {
+    /// Sunk no deeper than a third of its own mean thickness: a rivet, a piping, a tab
+    /// pressed lightly into a padded body.
+    Seated,
+    /// Only one end, at most half its length, inside the other along its long axis: a pin in
+    /// a hub, a handle end in its tab, a leg into a seat.
+    EndInserted,
+    /// Anything else: the overlap may be a mistake.
+    Deep,
+}
+
+/// Measured penetration of an intersecting pair: `inner` (0 = a, 1 = b) is the part whose
+/// points lie inside the other, `depth` their largest distance to the other's surface and
+/// `inside` the share of its volume inside.
+#[derive(Debug, Clone, Copy)]
+pub struct Penetration {
+    pub kind: PenetrationKind,
+    pub inner: usize,
+    pub depth: f64,
+    pub inside: f64,
+}
+
+/// Measure how `a` and `b` (already known to intersect) enter each other, from a grid over
+/// the overlap of their boxes: the shared volume, the part it takes the larger share of, and
+/// how deep it reaches. None when no grid point lies inside both (an overlap thinner than a
+/// grid cell): it is then not measured.
+pub fn penetration(a: &PolyMesh, b: &PolyMesh) -> Option<Penetration> {
+    let (ba, bb) = (a.aabb(), b.aabb());
+    let (ta, tb) = (mesh_tris(a), mesh_tris(b));
+    // a grid over the overlap of the two boxes: the points inside both are the shared volume
+    let lo = Vec3::new(ba.min.x.max(bb.min.x), ba.min.y.max(bb.min.y), ba.min.z.max(bb.min.z));
+    let hi = Vec3::new(ba.max.x.min(bb.max.x), ba.max.y.min(bb.max.y), ba.max.z.min(bb.max.z));
+    let span = hi - lo;
+    if span.x <= 0.0 || span.y <= 0.0 || span.z <= 0.0 {
+        return None;
+    }
+    const N: usize = 14;
+    let cell = (span.x / N as f64) * (span.y / N as f64) * (span.z / N as f64);
+    let mut both: Vec<Vec3> = Vec::new();
+    for i in 0..N {
+        for j in 0..N {
+            for k in 0..N {
+                let p = Vec3::new(
+                    lo.x + span.x * (i as f64 + 0.5) / N as f64,
+                    lo.y + span.y * (j as f64 + 0.5) / N as f64,
+                    lo.z + span.z * (k as f64 + 0.5) / N as f64,
+                );
+                if point_inside_tris(&ta, p) && point_inside_tris(&tb, p) {
+                    both.push(p);
+                }
+            }
+        }
+    }
+    if both.is_empty() {
+        return None;
+    }
+    let shared = both.len() as f64 * cell;
+    let (va, vb) = (a.signed_volume().abs(), b.signed_volume().abs());
+    // the inner part is the one the shared volume takes the larger share of
+    let inner = if shared / va.max(1e-18) >= shared / vb.max(1e-18) { 0 } else { 1 };
+    let (x, tx, ty, bx) = if inner == 0 { (a, &ta, &tb, ba) } else { (b, &tb, &ta, bb) };
+    let vx = x.signed_volume().abs().max(1e-18);
+    let inside = (shared / vx).min(1.0);
+    let mut depth: f64 = 0.0;
+    for p in &both {
+        let d2 = ty
+            .iter()
+            .map(|t| (closest_pt_on_tri(*p, t.v[0], t.v[1], t.v[2]) - *p).len_sq())
+            .fold(f64::INFINITY, f64::min);
+        depth = depth.max(d2.sqrt());
+    }
+    let s = bx.size();
+    // mean thickness 2V/A: t for a slab, r for a rod, whatever the number of shells
+    let area: f64 = tx.iter().map(|t| (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]).len() * 0.5).sum();
+    let thick = (2.0 * vx / area.max(1e-18)).min(s.x.min(s.y).min(s.z));
+    // long axis of the inner part and the span of the shared points along it
+    let (ax, len) = if s.x >= s.y && s.x >= s.z {
+        (0, s.x)
+    } else if s.y >= s.z {
+        (1, s.y)
+    } else {
+        (2, s.z)
+    };
+    let co = |p: &Vec3| [p.x, p.y, p.z][ax];
+    let (l, h) = both.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(co(p)), h.max(co(p))));
+    let (mn, mx) = ([bx.min.x, bx.min.y, bx.min.z][ax], [bx.max.x, bx.max.y, bx.max.z][ax]);
+    let step = [span.x, span.y, span.z][ax] / N as f64;
+    let at_end = l - mn <= 0.05 * len + step || mx - h <= 0.05 * len + step;
+    let kind = if depth <= thick / 3.0 && inside <= 0.5 {
+        PenetrationKind::Seated
+    } else if len > 4.0 * thick && at_end && inside <= 0.5 {
+        PenetrationKind::EndInserted
+    } else {
+        PenetrationKind::Deep
+    };
+    Some(Penetration { kind, inner, depth, inside })
+}

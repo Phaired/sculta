@@ -2150,12 +2150,38 @@ impl Scene {
                 });
             }
             match kind {
-                ContactKind::Intersecting => findings.push(LintFinding {
-                    severity: LintSeverity::Warn,
-                    code: "PART_INTERSECTION".into(),
-                    part: format!("{}<->{}", a.name, b.name),
-                    message: "parts volumetrically interpenetrate (add clearance, boolean-union, or `| allow(\"intersect\")` on one if embedded on purpose)".into(),
-                }),
+                ContactKind::Intersecting => {
+                    use crate::spatial::{penetration, PenetrationKind};
+                    let pen = penetration(a.mesh(), b.mesh());
+                    let names = [a.name, b.name];
+                    let seated = pen.filter(|p| p.kind != PenetrationKind::Deep);
+                    findings.push(match seated {
+                        Some(p) => LintFinding {
+                            severity: LintSeverity::Info,
+                            code: "PART_SEATED".into(),
+                            part: format!("{}<->{}", a.name, b.name),
+                            message: format!(
+                                "{} enters {} {:.4} deep ({:.0}% of its volume): seated like a rivet, piping, pin end or leg; check it if not",
+                                names[p.inner],
+                                names[1 - p.inner],
+                                p.depth,
+                                100.0 * p.inside
+                            ),
+                        },
+                        None => LintFinding {
+                            severity: LintSeverity::Warn,
+                            code: "PART_INTERSECTION".into(),
+                            part: format!("{}<->{}", a.name, b.name),
+                            message: match pen {
+                                Some(p) => format!(
+                                    "parts volumetrically interpenetrate: {:.0}% of {} lies inside {}, {:.4} deep (add clearance, boolean-union, or `| allow(\"intersect\")` on one if embedded on purpose)",
+                                    100.0 * p.inside, names[p.inner], names[1 - p.inner], p.depth
+                                ),
+                                None => "parts volumetrically interpenetrate (add clearance, boolean-union, or `| allow(\"intersect\")` on one if embedded on purpose)".into(),
+                            },
+                        },
+                    })
+                }
                 ContactKind::NearGap => findings.push(LintFinding {
                     severity: LintSeverity::Warn,
                     code: "GRAZING_GAP".into(),
