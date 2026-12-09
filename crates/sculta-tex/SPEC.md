@@ -2,7 +2,7 @@
 One .ftex = one material: base (sRGB), ORM, normal map from `height` (glTF). Each seed = a variant.
 
 ## Syntax
-- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2` (2×2 samples), `scale 4` (pos 0..4), `bump 1` (1 = 3% of tile deep).
+- One statement per line or `;`, `# comment`. Headers: `size 1024 tile` (px; `tile x`: one axis), `aa 2`, `scale 4` (pos 0..4), `bump 1` (1 = 3% of tile deep).
 - `param wear = 0.5 [0..1]`, `param tint = #c0392b`, `param label = "17"`: set by `mat(..., wear=v)` / `--set`.
 - `name = expr` (reassignable); `def f(a, b=1) = expr` (any type, no recursion); multi-line `def f(p) =`, `x = …`, `return {x, y=…}` → `f(p).y`.
 - Ops `+ - * / ^`, `< > <= >=` (→ 0/1). Types float, vec2, vec3 (float applies per component); swizzles `.x .y .r .g .b .yx .rgb`…
@@ -33,7 +33,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by one constant, both axes (sizes in p units, whole periods; bare `uv.x` seams). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt.
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, scale pos/uv by one constant, both axes (sizes in p units, whole periods; bare `uv.x` seams). Cracks `v.f2 - v.f1`; cavity `h - blur(h)` → dirt; leather: `height = 0.15*pebble(pos*120).h` (grain ≈ tile/120).
 
 ## Example
 ```

@@ -421,7 +421,9 @@ pub fn bulge_mesh(
     }
     let mut out = crate::deform::subdivide_to_length(mesh, diag / 40.0, 6, op_id);
     let nv = out.verts.len();
-    // sharp edges (over 30 degrees) and open borders hold their vertices in place
+    // sharp edges (over 30 degrees), open borders and the rounded edges a bevel made hold their
+    // vertices in place: the panels between them swell, the way a cushion does between its
+    // seams (without the bevel, a beveled box had no sharp edge left and only grew all over)
     let normals_f: Vec<Vec3> = (0..out.faces.len()).map(|fi| out.face_normal(fi)).collect();
     let mut edges: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
     let mut adj: Vec<Vec<usize>> = vec![vec![]; nv];
@@ -435,6 +437,16 @@ pub fn bulge_mesh(
     }
     let mut fixed = vec![false; nv];
     let cos_sharp = 30f64.to_radians().cos();
+    let is_bevel: Vec<bool> = out.faces.iter().map(|f| f.tags.iter().any(|t| t.starts_with("bevel"))).collect();
+    if is_bevel.iter().any(|&b| !b) {
+        for (fi, f) in out.faces.iter().enumerate() {
+            if is_bevel[fi] {
+                for &v in &f.verts {
+                    fixed[v] = true;
+                }
+            }
+        }
+    }
     for (&(a, b), fs) in &edges {
         let sharp = match fs.as_slice() {
             [f, g] => normals_f[*f].dot(normals_f[*g]) < cos_sharp,

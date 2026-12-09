@@ -3614,7 +3614,8 @@ impl<'a> Parser<'a> {
                 }
                 let r = r_stops.iter().copied().fold(0.0, f64::max);
                 let stop_at: Vec<f64> = if r_stops.len() == pts.len() { path_fractions(&pts) } else { (0..r_stops.len()).map(|k| k as f64 / (r_stops.len() - 1).max(1) as f64).collect() };
-                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
+                // 24 around by default, as cyl(): 12 showed as a polygon on a thick roll or handle
+                let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(24.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
                 // smooth=true runs a curve through the points (8 steps per segment, or smooth=N).

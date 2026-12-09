@@ -401,6 +401,10 @@ impl PolyMesh {
             acc
         };
 
+        // the facets of a bevel are one rounded surface: a 2-segment bevel turns 45 degrees
+        // between its own faces, which the default angle would show as a crease
+        let is_bevel: Vec<bool> = self.faces.iter().map(|f| f.tags.iter().any(|t| t.starts_with("bevel"))).collect();
+        let cos_bevel = cos_thresh.map(|c| c.min(60f64.to_radians().cos()));
         let mut out = Vec::with_capacity(nf);
         for (fi, f) in self.faces.iter().enumerate() {
             let fn0 = face_n[fi];
@@ -412,6 +416,7 @@ impl PolyMesh {
                     if fn0_valid && vi < v_faces.len() {
                         for &(nfi, nci) in &v_faces[vi] {
                             let fn1 = face_n[nfi];
+                            let ct = if is_bevel[fi] && is_bevel[nfi] { cos_bevel.unwrap_or(ct) } else { ct };
                             if fn1.len_sq() > 1e-18 && fn0.dot(fn1) >= ct - 1e-6 {
                                 let mut w = if self.weighted_normals { face_area[nfi] } else { 1.0 };
                                 // Multiply by corner opening angle at vertex vi for exact angle+area weighting

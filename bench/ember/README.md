@@ -49,6 +49,10 @@ body after two engine failures, since fixed), stump 8/6 without `bulge`. One run
 `bulge4` (armchair, binary with the `bulge` fix, `results/ember_bulge4.judge3.jsonl`): `bulge` kept in
 the final body, 8/6, 2.8M tokens, 6 of 12 evals failed. One run.
 
+`bulge5` (armchair, binary 73c0e93 with the eval fixes and the repeat guard,
+`results/ember_bulge5.judge3.jsonl`): 0 of 6 evals failed, 1.34M tokens (2.8M in `bulge4`), 7.5/6.
+One run.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
