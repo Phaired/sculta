@@ -2031,3 +2031,35 @@ fn strands_root_tiles_like_a_centre() {
         assert!(r < 2.5, "{e}: seam {r}");
     }
 }
+
+#[test]
+fn stitches_draw_threads_and_needle_holes() {
+    let mean = |e: &str| {
+        let img = gray(&format!("size 128\nbase = rgb(clamp({e}, 0, 1))"), 128);
+        img.base.iter().map(|p| p[0]).sum::<f32>() / img.base.len() as f32
+    };
+    // a row across the middle: 10 stitches, 0.06 wide band
+    let at = "vec(pos.x, pos.y - 0.5)";
+    let thread = mean(&format!(
+        "stitches({at}, pitch=0.1, width=0.03, hole=0.012).thread"
+    ));
+    let hole = mean(&format!(
+        "stitches({at}, pitch=0.1, width=0.03, hole=0.012).hole"
+    ));
+    assert!(thread > 0.01 && thread < 0.05, "thread {thread}");
+    assert!(hole > 0.001 && hole < thread, "hole {hole}");
+    // shorter stitches cover less; len=0 leaves only holes
+    assert!(
+        mean(&format!(
+            "stitches({at}, pitch=0.1, width=0.03, len=0.3).thread"
+        )) < thread
+    );
+    assert_eq!(
+        mean(&format!("stitches({at}, pitch=0.1, len=0).thread")),
+        0.0
+    );
+    assert!(mean(&format!("stitches({at}, pitch=0.1, len=0, hole=0.02).hole")) > 0.005);
+    // the height is rounded: under the mask, above zero
+    let h = mean(&format!("stitches({at}, pitch=0.1, width=0.03).h"));
+    assert!(h > 0.3 * thread && h < thread, "h {h} thread {thread}");
+}
