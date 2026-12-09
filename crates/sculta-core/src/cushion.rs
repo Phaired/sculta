@@ -157,7 +157,9 @@ pub fn make_cushion(o: CushionOpts, op_id: u32) -> Result<PolyMesh, String> {
         f.surface = None;
     }
     m.surfaces.clear();
-    m.smooth_angle_deg = Some(60.0);
+    // pleated: the creases are edges sharper than 25 degrees, shaded as edges, while the
+    // puffs between them stay smooth
+    m.smooth_angle_deg = Some(if pleated { 25.0 } else { 60.0 });
     if crate::boolean::has_self_intersections(&m) {
         return Err("cushion folds through itself (lower tuft_depth or raise seam)".into());
     }
