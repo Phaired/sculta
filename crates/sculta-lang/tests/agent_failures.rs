@@ -6,7 +6,7 @@ use sculta_lang::{eval_script, Dialect};
 fn eval(script: &str) -> Result<sculta_core::Observation, String> {
     let mut s = Scene::new();
     s.strict_manifold = true;
-    eval_script(&mut s, Dialect::Pipe, script).map_err(|e| e.to_string())
+    eval_script(&mut s, Dialect::Pipe, script)
 }
 
 #[test]
