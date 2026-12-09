@@ -206,6 +206,11 @@ pub(super) fn bake_material(
         ));
     }
     let one_tile = c0.tile && n_var <= 1 && !by_face;
+    if c0.tile && by_face {
+        warn.push(format!(
+            "'{name}' tiles but reads `face`: each face gets its own copy of the tile, stretched to the face (no metric repeat). For a metric grain with a per-face tint, read `n` (the normal) or split the faces into parts"
+        ));
+    }
     if tex.shift && !one_tile {
         warn.push(format!(
             "shift= of '{name}' ignored: it offsets a single repeating tile (a tiling texture, variants=1, no per-face input)"
@@ -675,16 +680,32 @@ pub(super) fn bake_material(
     // --- detail: its normal map replaces the texture's own. A tile texture repeats it on
     // TEXCOORD_0 (KHR_texture_transform scale: TEXCOORD_1 is the lightmap in engines); an
     // atlas reads it on metric TEXCOORD_1
-    let detail = if tex.detail.is_empty() {
+    let mut detail = if tex.detail.is_empty() {
         None
     } else {
-        if c0.height.is_some() {
-            warn.push(format!(
-                "height of '{name}' dropped: detail= supplies the only normal map (glTF has one per material)"
-            ));
-        }
         Some(bake_detail(tex, base_dir, opts, &set, max_size)?)
     };
+    // a single repeating tile with its own relief: the detail is blended into it (one normal
+    // map, the tile's joints and the detail's grain both show); an atlas keeps the detail alone
+    let mut composed: Option<(Vec<u8>, u32, u32)> = None;
+    if let (Some((rgb, ds, dt)), true) = (&detail, c0.height.is_some()) {
+        if one_tile && !c0.uses_mesh {
+            composed = Some(compose_normals(
+                &maps.nrm,
+                maps.w,
+                maps.h,
+                rgb,
+                *ds,
+                tile_m / dt,
+                max_size,
+            ));
+            detail = None;
+        } else {
+            warn.push(format!(
+                "height of '{name}' dropped: detail= supplies the only normal map (glTF has one per material; a single repeating tile blends both)"
+            ));
+        }
+    }
     // --- geometry: weld + tangents (drops `_INST`); tangents follow the normal map's UVs
     let detail_uv1 = detail.is_some() && (c0.uses_mesh || !one_tile);
     let mut nv1 = 0;
@@ -727,7 +748,7 @@ pub(super) fn bake_material(
     let orm_map = rough_k.is_none() || metal_k.is_none();
     // a dielectric with varying roughness: one grey channel (roughness), metallicFactor 0
     let rough_only = orm_map && metal_k == Some(0.0);
-    let normal_map = detail.is_some() || flat.2.is_none();
+    let normal_map = detail.is_some() || composed.is_some() || flat.2.is_none();
     // --- images + material
     let q = opts.jpeg_quality.clamp(1, 100);
     // base colour JPEG (RGBA PNG with `alpha`: JPEG has no alpha, blended material); ORM and
@@ -759,10 +780,11 @@ pub(super) fn bake_material(
                             .transpose()
                     }
                 },
-                || match &detail {
-                    Some((rgb, ds, _)) => png_bytes(*ds, *ds, 3, rgb).map(Some),
-                    None if normal_map => png_bytes(maps.w, maps.h, 3, &maps.nrm).map(Some),
-                    None => Ok(None),
+                || match (&detail, &composed) {
+                    (_, Some((rgb, w, h))) => png_bytes(*w, *h, 3, rgb).map(Some),
+                    (Some((rgb, ds, _)), None) => png_bytes(*ds, *ds, 3, rgb).map(Some),
+                    (None, None) if normal_map => png_bytes(maps.w, maps.h, 3, &maps.nrm).map(Some),
+                    (None, None) => Ok(None),
                 },
             )
         },
@@ -786,7 +808,10 @@ pub(super) fn bake_material(
     let mut n_mime = "image/png";
     if detail.is_none() && n.as_ref().is_some_and(|n| n.len() > opts.normal_png_budget) {
         let png_kb = n.as_ref().map_or(0, Vec::len) / 1024;
-        let j = jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q))?;
+        let j = match &composed {
+            Some((rgb, w, h)) => jpeg_bytes(*w, *h, rgb, q.max(NORMAL_JPEG_Q))?,
+            None => jpeg_bytes(maps.w, maps.h, &maps.nrm, q.max(NORMAL_JPEG_Q))?,
+        };
         relief += &format!(", normal JPEG ({png_kb} KB as PNG)");
         n = Some(j);
         n_mime = "image/jpeg";
@@ -894,6 +919,11 @@ pub(super) fn bake_material(
         }
     }
     let (xb, xw) = extras::wire(glb, mi, name, &maps, &consts, s)?;
+    if c0.look.coat_bumpy && !glb.coat_follows_normal(mi) {
+        warn.push(format!(
+            "`coat bumpy` of '{name}' ignored: it needs a coat (`coat = …` > 0) and a relief (`height` or `normal`)"
+        ));
+    }
     let mut fur = String::new();
     if c0.comb.is_some() && c0.look.shells.is_none() {
         warn.push(format!(
@@ -1084,4 +1114,79 @@ fn uv_at(p: &[[f32; 3]], uv: &[[f32; 2]], o: [f32; 3]) -> Option<[f32; 2]> {
         (uv[0][k] as f64 + a * (uv[1][k] - uv[0][k]) as f64 + b * (uv[2][k] - uv[0][k]) as f64)
             as f32
     }))
+}
+
+/// The tile's normal map `nrm` (`w` x `h`) with a detail normal map (`ds` square, repeated
+/// `k` times across the tile, rounded so it stays seamless) blended in by reoriented normal
+/// mapping: the detail's grain follows the tile's slopes instead of replacing them. The result
+/// is large enough to keep the detail's pixels (capped at `max_size`).
+fn compose_normals(
+    nrm: &[u8],
+    w: u32,
+    h: u32,
+    det: &[u8],
+    ds: u32,
+    k: f32,
+    max_size: u32,
+) -> (Vec<u8>, u32, u32) {
+    let k = k.round().max(1.0);
+    let cw = (w.max((ds as f32 * k) as u32)).min(max_size.max(w));
+    let ch = ((h as u64 * cw as u64) / w.max(1) as u64).max(1) as u32;
+    let dec = |p: &[u8]| {
+        [
+            p[0] as f32 / 127.5 - 1.0,
+            p[1] as f32 / 127.5 - 1.0,
+            p[2] as f32 / 127.5 - 1.0,
+        ]
+    };
+    // bilinear read of a wrapped `sw` x `sh` normal map at texel coordinates (x, y)
+    let read = |img: &[u8], sw: u32, sh: u32, x: f32, y: f32| -> [f32; 3] {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (fx, fy) = (x - x0, y - y0);
+        let at = |i: i64, j: i64| {
+            let (i, j) = (
+                i.rem_euclid(sw as i64) as usize,
+                j.rem_euclid(sh as i64) as usize,
+            );
+            dec(&img[(j * sw as usize + i) * 3..][..3])
+        };
+        let (a, b) = (at(x0 as i64, y0 as i64), at(x0 as i64 + 1, y0 as i64));
+        let (c, d) = (
+            at(x0 as i64, y0 as i64 + 1),
+            at(x0 as i64 + 1, y0 as i64 + 1),
+        );
+        let mut o = [0.0; 3];
+        for m in 0..3 {
+            o[m] =
+                (a[m] * (1.0 - fx) + b[m] * fx) * (1.0 - fy) + (c[m] * (1.0 - fx) + d[m] * fx) * fy;
+        }
+        o
+    };
+    let mut out = Vec::with_capacity((cw * ch * 3) as usize);
+    for y in 0..ch {
+        for x in 0..cw {
+            let (u, v) = ((x as f32 + 0.5) / cw as f32, (y as f32 + 0.5) / ch as f32);
+            let n1 = read(nrm, w, h, u * w as f32 - 0.5, v * h as f32 - 0.5);
+            let n2 = read(
+                det,
+                ds,
+                ds,
+                u * k * ds as f32 - 0.5,
+                v * k * ds as f32 - 0.5,
+            );
+            // RNM: t = n1 + (0,0,1), u = n2 * (-1,-1,1), r = t * dot(t,u) / t.z - u
+            let t = [n1[0], n1[1], n1[2] + 1.0];
+            let uu = [-n2[0], -n2[1], n2[2]];
+            let d = t[0] * uu[0] + t[1] * uu[1] + t[2] * uu[2];
+            let tz = t[2].max(1e-4);
+            let r = [
+                t[0] * d / tz - uu[0],
+                t[1] * d / tz - uu[1],
+                t[2] * d / tz - uu[2],
+            ];
+            let l = (r[0] * r[0] + r[1] * r[1] + r[2] * r[2]).sqrt().max(1e-6);
+            out.extend(r.iter().map(|c| q8(c / l * 0.5 + 0.5)));
+        }
+    }
+    (out, cw, ch)
 }

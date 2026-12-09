@@ -172,6 +172,37 @@ pub const BRICKS: &[Brick] = &[
         },
     },
     Brick {
+        name: "pebble",
+        params: &[r("vary", 0.6, 0.0, 1.0), r("round", 0.2, 0.01, 1.0)],
+        fields: &[
+            ("h", 0, 1),
+            ("edge", 1, 1),
+            ("id", 2, 1),
+            ("size", 3, 1),
+            ("center", 4, 2),
+        ],
+        vec2: false,
+        reserved: false,
+        periodic: true,
+        seeded: true,
+        dist: &["edge"],
+        prep: None,
+        fold: None,
+        eval: |a, k, o| {
+            let v = noise::pebble(a.x, a.y, a.c.per, a.seed, k[0]);
+            // a rounded dome: rises over `round` cells from the crease, flat on top
+            let t = (v.edge / k[1]).min(1.0);
+            o[..6].copy_from_slice(&[
+                1.0 - (1.0 - t) * (1.0 - t),
+                v.edge,
+                v.id,
+                v.size,
+                v.cx / a.c.sc[0],
+                v.cy / a.c.sc[1],
+            ]);
+        },
+    },
+    Brick {
         name: "bricks",
         params: BOND,
         fields: BOND_FIELDS,

@@ -300,12 +300,14 @@ fn bake_detail_normal_map_repeats_on_texcoord_1() {
         g0.json["materials"][0]["normalTexture"]["texCoord"] = 0.into();
         assert_ne!(shot(&g), shot(&g0), "{layout}: TEXCOORD_1 ignored");
     }
-    // the texture's own relief gives way to the detail, with a warning
-    let bumpy = format!("{TILE}\nheight = fbm(pos*4)");
+    // on an atlas the texture's own relief gives way to the detail, with a warning (a single
+    // tile blends both: detail_blends_into_a_tile_with_its_own_relief)
+    let bumpy = format!("{LABEL}\nheight = fbm(pos*4)");
     let (_, rep) = bake(&textured(
         make_box(1.0, 1.0, 1.0, 1),
         TexRef {
             detail: detail.into(),
+            layout: "main".into(),
             ..tex(&bumpy)
         },
     ));
@@ -2165,4 +2167,87 @@ fn bake_origin_starts_every_face_at_one_point() {
             assert!(f % 2 == 1, "uv {c} off the grid of the origin");
         }
     }
+}
+
+#[test]
+fn coat_bumpy_puts_the_relief_under_the_varnish() {
+    // the coat follows the normal map: same texture as normalTexture
+    let src =
+        "size 32 tile\ncoat bumpy\nbase = rgb(0.5)\nheight = uv.x\ncoat = 1\ncoat_rough = 0.1";
+    let (g, w) = bake(&textured(bevelled_slab(), tex(src)));
+    let m = &g.json["materials"][0];
+    let cc = &m["extensions"]["KHR_materials_clearcoat"];
+    assert_eq!(cc["clearcoatNormalTexture"], m["normalTexture"], "{w:?}");
+    // without it the coat lies smooth
+    let (g, _) = bake(&textured(
+        bevelled_slab(),
+        tex(&src.replace("coat bumpy\n", "")),
+    ));
+    let cc = &g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"];
+    assert!(cc.get("clearcoatNormalTexture").is_none());
+    // no relief: warned, nothing written
+    let (g, w) = bake(&textured(
+        bevelled_slab(),
+        tex(&src.replace("height = uv.x\n", "")),
+    ));
+    assert!(
+        w.warnings.iter().any(|s| s.contains("`coat bumpy`")),
+        "{w:?}"
+    );
+    assert!(
+        g.json["materials"][0]["extensions"]["KHR_materials_clearcoat"]
+            .get("clearcoatNormalTexture")
+            .is_none()
+    );
+}
+
+#[test]
+fn detail_blends_into_a_tile_with_its_own_relief() {
+    // planks with joints (height) and a fine grain (detail): one normal map holds both
+    let planks = "size 64 tile\nb = bricks(pos*vec(1,4), w=1, h=1, mortar=0.05)\nbase = rgb(0.6,0.4,0.2)\nheight = b.mask";
+    let detail = "size 32 tile\nbase = rgb(0.5)\nheight = fbm(pos*vec(2,30))";
+    let m = textured(
+        make_box(2.0, 1.0, 0.5, 1),
+        TexRef {
+            tile: 0.5,
+            detail: detail.into(),
+            detail_tile: 0.1,
+            ..tex(planks)
+        },
+    );
+    let (g, rep) = bake(&m);
+    assert_clean(&g, 2);
+    assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+    let nt = &g.json["materials"][0]["normalTexture"];
+    // no transform: the blended map covers the tile, 5 details across at 32 px each
+    assert!(nt.get("extensions").is_none(), "{nt}");
+    let t = &g.json["textures"][nt["index"].as_u64().unwrap() as usize];
+    let img = &g.json["images"][t["source"].as_u64().unwrap() as usize];
+    let b = g
+        .blob(img["bufferView"].as_u64().unwrap() as usize)
+        .unwrap();
+    let mut r = png::Decoder::new(std::io::Cursor::new(b))
+        .read_info()
+        .unwrap();
+    assert!(r.info().width >= 160, "{}", r.info().width);
+    let mut buf = vec![0; r.output_buffer_size().unwrap()];
+    r.next_frame(&mut buf).unwrap();
+    // the joints (tile relief) and the grain (detail) both bend the normals
+    let px: Vec<&[u8]> = buf.chunks_exact(3).collect();
+    let flat = px
+        .iter()
+        .filter(|p| p[0].abs_diff(128) < 3 && p[1].abs_diff(128) < 3)
+        .count();
+    assert!(flat < px.len() / 2, "{flat}/{}", px.len());
+}
+
+#[test]
+fn a_tile_that_reads_face_says_it_stretches() {
+    let src = "size 32 tile\nbase = mix(rgb(0.5), rgb(0.2), face)";
+    let (_, rep) = bake(&textured(bevelled_slab(), tex(src)));
+    assert!(
+        rep.warnings.iter().any(|w| w.contains("reads `face`")),
+        "{:?}",
+        rep.warnings
+    );
 }

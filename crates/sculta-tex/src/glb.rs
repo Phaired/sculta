@@ -827,6 +827,28 @@ impl Glb {
         }
     }
 
+    /// Makes the clear coat of material `mat` follow its normal map (same texture, scale and
+    /// transform). Does nothing without both a clear coat and a normal map.
+    pub fn coat_follows_normal(&mut self, mat: usize) -> bool {
+        let Some(m) = self.json.get_mut("materials").and_then(|m| m.get_mut(mat)) else {
+            return false;
+        };
+        let Some(n) = m.get("normalTexture").cloned() else {
+            return false;
+        };
+        match m
+            .get_mut("extensions")
+            .and_then(|e| e.get_mut("KHR_materials_clearcoat"))
+            .and_then(Value::as_object_mut)
+        {
+            Some(cc) => {
+                cc.insert("clearcoatNormalTexture".into(), n);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Repeats the normal map of material `mat` `k` times per UV unit
     /// (`KHR_texture_transform`, listed in `extensionsUsed` only: a viewer without it reads the
     /// map at the colour's scale).

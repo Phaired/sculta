@@ -441,6 +441,71 @@ pub fn voronoi(x: f32, y: f32, per: [i32; 2], seed: u32, jitter: f32) -> Vor {
     }
 }
 
+/// Pebble grain of [`pebble`] (distances in cell units).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pebble {
+    /// Distance to the crease around the grain.
+    pub edge: f32,
+    pub id: f32,
+    /// The grain's size draw, 0 (small) .. 1 (large).
+    pub size: f32,
+    pub cx: f32,
+    pub cy: f32,
+}
+
+/// Irregular grains of varied sizes (pebbled leather, cobbles, cell clusters): a power
+/// diagram, each jittered point weighted by a random size so large grains crowd small ones.
+/// `vary` 0 gives plain Voronoi cells. Creases stay straight, so `edge` is exact.
+pub fn pebble(x: f32, y: f32, per: [i32; 2], seed: u32, vary: f32) -> Pebble {
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let (ix, iy) = (x0 as i32, y0 as i32);
+    let vary = vary.clamp(0.0, 1.0);
+    // point (relative to x), its power weight and hash, for a cell offset
+    let site = |i: i32, j: i32| {
+        let rh = row_hash(fold(iy.wrapping_add(j), per[1]), seed);
+        let h = col_hash(fold(ix.wrapping_add(i), per[0]), rh);
+        let rx = i as f32 + 0.5 + 0.9 * (u01(h) - 0.5) - fx;
+        let ry = j as f32 + 0.5 + 0.9 * (u01(hash_u32(h)) - 0.5) - fy;
+        let sz = u01(hash_u32(h ^ 0x5EB1_7A3D));
+        (rx, ry, vary * 0.45 * sz, h, sz)
+    };
+    let mut best = (f32::MAX, 0i32, 0i32);
+    for j in -2i32..=2 {
+        for i in -2i32..=2 {
+            let (rx, ry, w, _, _) = site(i, j);
+            let pw = rx * rx + ry * ry - w;
+            if pw < best.0 {
+                best = (pw, i, j);
+            }
+        }
+    }
+    let (mx, my, mw, mh, msz) = site(best.1, best.2);
+    let mut edge = f32::MAX;
+    for j in -2i32..=2 {
+        for i in -2i32..=2 {
+            if (i, j) == (best.1, best.2) {
+                continue;
+            }
+            let (rx, ry, w, _, _) = site(i, j);
+            let (dx, dy) = (rx - mx, ry - my);
+            let l = (dx * dx + dy * dy).sqrt();
+            if l > 1e-6 {
+                // distance from x (the origin) to the power bisector of the two points
+                let e = ((rx * rx + ry * ry - w) - (mx * mx + my * my - mw)) / (2.0 * l);
+                edge = edge.min(e);
+            }
+        }
+    }
+    Pebble {
+        edge: edge.max(0.0),
+        id: u01(hash_u32(mh ^ 0x68E3_1DA4)),
+        size: msz,
+        cx: x + mx,
+        cy: y + my,
+    }
+}
+
 /// Parameters of [`rosettes`].
 #[derive(Clone, Copy, Debug)]
 pub struct RosP {
