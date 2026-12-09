@@ -792,7 +792,7 @@ fn check_positional_slots(n: usize, slots: &[&str], kw: &HashMap<String, Val>, c
 
 /// `| displace(...)`, kept out of `apply_pipe_op_inner` so its locals do not grow that frame.
 #[inline(never)]
-fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
+fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<(PolyMesh, Vec<String>), String> {
     let ctx = ctx.to_string();
     let amount = kw.get("amount").or_else(|| kw.get("amt")).or_else(|| pos.first())
         .ok_or(format!("{ctx}: missing amount (largest offset along the normal)"))?.as_num(&ctx)?;
@@ -803,7 +803,11 @@ fn displace_op(mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
     let jitter = kw.get("jitter").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
     let dir = kw.get("dir").map(|v| v.as_vec3(&ctx)).transpose()?;
     let o = sculta_core::displace::DisplaceOpts { amount, size, seed: seed as u32, oct: oct.max(1.0) as u32, jitter, dir };
-    sculta_core::displace::displace_mesh(mesh, o, op_id).map_err(|e| format!("{ctx}: {e}"))
+    // faces="top|sides": only those move, the rest of the surface stays put
+    let faces = kw.get("faces").map(|v| v.as_str(&ctx)).transpose()?.map(|f| {
+        f.split('|').map(|p| sculta_core::FaceSelector::parse_simple(p).map_err(|e| format!("{ctx}: faces: {e}"))).collect::<Result<Vec<_>, _>>()
+    }).transpose()?;
+    sculta_core::displace::displace_mesh_report(mesh, o, faces.as_deref(), op_id).map_err(|e| format!("{ctx}: {e}"))
 }
 
 const CALL_NAMES: &[&str] = &[
@@ -1000,7 +1004,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "bisect" => &["normal", "offset", "clear_inner"],
         "group" => &["path", "name"],
         "allow" => &[],
-        "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir"],
+        "displace" => &["amount", "amt", "size", "seed", "oct", "jitter", "dir", "faces"],
         _ => return None,
     })
 }
@@ -2714,6 +2718,15 @@ impl<'a> Parser<'a> {
                     _ => Err(format!("{ctx}: expected a list or string")),
                 };
             }
+            "smoothstep" if kw.is_empty() && pos.len() == 3 => {
+                // as in shaders and .ftex: 0 below e0, 1 above e1, a smooth ramp between
+                let (e0, e1, x) = (pos[0].as_num(&ctx)?, pos[1].as_num(&ctx)?, pos[2].as_num(&ctx)?);
+                if e0 == e1 {
+                    return Ok(Val::Num(if x < e0 { 0.0 } else { 1.0 }));
+                }
+                let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+                return finite_result(t * t * (3.0 - 2.0 * t), &ctx);
+            }
             "lerp" if kw.is_empty() && pos.len() == 3 => {
                 let tt = pos[2].as_num(&ctx)?;
                 return match (&pos[0], &pos[1]) {
@@ -4266,7 +4279,13 @@ impl<'a> Parser<'a> {
                 mesh.weighted_normals = false;
                 Ok(mesh)
             }
-            "displace" => displace_op(&mesh, &pos, &kw, &ctx, op_id),
+            "displace" => {
+                let (m, notes) = displace_op(&mesh, &pos, &kw, &ctx, op_id)?;
+                for n in notes {
+                    self.scene.push_warning(format!("line {line}: {n}"));
+                }
+                Ok(m)
+            }
             "allow" => {
                 if pos.is_empty() {
                     return Err(format!("{ctx}: name what is intended: allow(\"intersect\", \"shells\", \"thin\", \"floating\", \"gap\")"));

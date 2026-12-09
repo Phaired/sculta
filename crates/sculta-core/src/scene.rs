@@ -1000,6 +1000,13 @@ impl Scene {
                     diag.push_str(&format!("; {d}"));
                 }
             }
+            // a pinched vertex the piece analysis missed: at least say where it is
+            if let (true, Some(p)) = (diag.is_empty(), inv.first_pinched_vert) {
+                diag = format!(
+                    "; pinched vertex at ({:.4}, {:.4}, {:.4}): two solids touch at a point or along an edge there, overlap them or move one apart",
+                    p[0], p[1], p[2]
+                );
+            }
             return Err(SceneError::InvariantViolation {
                 part: name.to_string(),
                 reason: format!(

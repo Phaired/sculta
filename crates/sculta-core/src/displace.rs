@@ -114,6 +114,74 @@ fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
 /// Displace `mesh` (see the module doc). Errors when the parameters are not usable or the
 /// relief folds the surface through itself (amount too large for the feature size).
 pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<PolyMesh, String> {
+    displace_mesh_report(mesh, o, None, op_id).map(|r| r.0)
+}
+
+/// Per vertex of `m`: 1 inside the faces `sel` picks, easing to 0 over `width` towards the
+/// rest of the surface (which stays put), so the relief has no step at the border.
+fn face_weights(m: &PolyMesh, sel: &[crate::selector::FaceSelector], width: f64) -> Vec<f64> {
+    let nv = m.verts.len();
+    let mut picked = vec![false; m.faces.len()];
+    for s in sel {
+        for f in s.select(m) {
+            picked[f] = true;
+        }
+    }
+    // a vertex of an unpicked face is fixed; distances grow from those along the edges
+    let mut fixed = vec![false; nv];
+    let mut adj: Vec<Vec<usize>> = vec![vec![]; nv];
+    for (fi, f) in m.faces.iter().enumerate() {
+        let n = f.verts.len();
+        for k in 0..n {
+            let (a, b) = (f.verts[k], f.verts[(k + 1) % n]);
+            if a < nv && b < nv {
+                adj[a].push(b);
+                adj[b].push(a);
+            }
+            if !picked[fi] && a < nv {
+                fixed[a] = true;
+            }
+        }
+    }
+    let mut dist = vec![f64::INFINITY; nv];
+    let mut heap = std::collections::BinaryHeap::new();
+    for v in 0..nv {
+        if fixed[v] {
+            dist[v] = 0.0;
+            heap.push((std::cmp::Reverse(0u64), v));
+        }
+    }
+    while let Some((std::cmp::Reverse(dk), v)) = heap.pop() {
+        let d = f64::from_bits(dk);
+        if d > dist[v] {
+            continue;
+        }
+        for &u in &adj[v] {
+            let nd = d + (m.verts[u] - m.verts[v]).len();
+            if nd < dist[u] {
+                dist[u] = nd;
+                heap.push((std::cmp::Reverse(nd.to_bits()), u));
+            }
+        }
+    }
+    dist.into_iter()
+        .map(|d| {
+            let t = (d / width.max(1e-9)).min(1.0);
+            t * t * (3.0 - 2.0 * t)
+        })
+        .collect()
+}
+
+/// [`displace_mesh`], and where the relief had to be lowered: where it folds the surface
+/// through itself (a thin rim, a lip, a narrow gap), the amplitude is lowered locally around
+/// the fold, round after round, before giving up. Returns a warning naming those places.
+pub fn displace_mesh_report(
+    mesh: &PolyMesh,
+    o: DisplaceOpts,
+    faces: Option<&[crate::selector::FaceSelector]>,
+    op_id: u32,
+) -> Result<(PolyMesh, Vec<String>), String> {
+    let mut notes = vec![];
     if !o.amount.is_finite() || o.amount <= 0.0 {
         return Err(format!("amount must be > 0 (got {})", o.amount));
     }
@@ -125,22 +193,45 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
     } else {
         // edges about a quarter of the finest octave's feature, so each bump gets a few
         // vertices (the refinement stops at 40k triangles)
-        let finest = o.size * 0.25 / f64::from(1u32 << (o.oct.clamp(1, 4) - 1));
-        crate::deform::subdivide_to_length(mesh, finest.max(1e-4), 6, op_id)
+        let finest = (o.size * 0.25 / f64::from(1u32 << (o.oct.clamp(1, 4) - 1))).max(1e-4);
+        let r = crate::deform::subdivide_to_length(mesh, finest, 6, op_id);
+        // the refinement stops at 40k triangles: say so when the bumps get fewer vertices
+        let longest = r
+            .faces
+            .iter()
+            .flat_map(|f| {
+                let n = f.verts.len();
+                (0..n).map(move |k| (f.verts[k], f.verts[(k + 1) % n]))
+            })
+            .map(|(a, b)| (r.verts[a] - r.verts[b]).len())
+            .fold(0.0f64, f64::max);
+        if longest > finest * 3.0 {
+            notes.push(format!(
+                "displace: refinement stopped at {} faces (one more pass would pass 40k), edges up to {:.4} for bumps of {:.4}: the finest octaves are lost; displace a smaller part, use faces=, or raise size",
+                r.faces.len(),
+                longest,
+                o.size
+            ));
+        }
+        r
     };
+    let weight = faces.map(|sel| face_weights(&out, sel, o.size * 0.5));
     let normals = match o.dir {
         Some(d) if d.len_sq() > 1e-18 => vec![d.normalized(); out.verts.len()],
         Some(_) => return Err("dir must not be zero".into()),
         None => vertex_normals(&out),
     };
-    for (i, v) in out.verts.iter_mut().enumerate() {
+    let base = out.verts.clone();
+    let mut offset = vec![Vec3::ZERO; base.len()];
+    for (i, v) in base.iter().enumerate() {
         let n = normals[i];
         if n.len_sq() < 0.5 {
             continue;
         }
+        let v = *v;
         let k = if o.jitter {
             // one value per vertex position (not index), so coincident copies agree
-            let q = *v * (1.0 / o.size.max(1e-9)) * 997.0;
+            let q = v * (1.0 / o.size.max(1e-9)) * 997.0;
             let h = hash3(
                 q.x.round() as i64,
                 q.y.round() as i64,
@@ -149,9 +240,13 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
             );
             (h as f64 / u32::MAX as f64) * 2.0 - 1.0
         } else {
-            fbm3(*v * (1.0 / o.size), o.oct, o.seed)
+            fbm3(v * (1.0 / o.size), o.oct, o.seed)
         };
-        *v += n * (o.amount * k);
+        let w = weight.as_ref().map_or(1.0, |w| w[i]);
+        offset[i] = n * (o.amount * k * w);
+    }
+    for (i, v) in out.verts.iter_mut().enumerate() {
+        *v = base[i] + offset[i];
     }
     // the exact surfaces no longer describe the faces
     for f in &mut out.faces {
@@ -159,13 +254,57 @@ pub fn displace_mesh(mesh: &PolyMesh, o: DisplaceOpts, op_id: u32) -> Result<Pol
     }
     out.surfaces.clear();
     out.lint_allow = mesh.lint_allow;
-    if crate::boolean::has_self_intersections(&out) {
+    // a fold: lower the relief around it (half at the fold, nothing beyond `size`/2 or a few
+    // amounts, whichever is wider) and look again
+    let radius = (o.size * 0.5).max(o.amount * 4.0);
+    let mut lowered: Vec<Vec3> = vec![];
+    for _ in 0..24 {
+        let (check, at) = crate::boolean::check_self_intersections_with_witness(
+            &out,
+            crate::boolean::SELF_INTERSECTION_BUDGET,
+        );
+        let Some(w) = at.filter(|_| check == crate::boolean::OverlapCheck::Overlap) else {
+            break;
+        };
+        for (i, v) in out.verts.iter_mut().enumerate() {
+            let d = (base[i] - w).len() / radius;
+            if d < 1.0 {
+                let s = d * d * (3.0 - 2.0 * d);
+                offset[i] = offset[i] * (0.5 + 0.5 * s);
+                *v = base[i] + offset[i];
+            }
+        }
+        if !lowered.iter().any(|p| (*p - w).len() < radius) {
+            lowered.push(w);
+        }
+    }
+    notes.extend(match lowered.as_slice() {
+        [] => vec![],
+        [p, rest @ ..] => {
+            let more = if rest.is_empty() {
+                String::new()
+            } else {
+                format!(" and {} other place(s)", rest.len())
+            };
+            vec![format!(
+                "displace: relief lowered near ({:.3}, {:.3}, {:.3}){more}: amount {} folded the surface there (thin wall or narrow gap)",
+                p.x, p.y, p.z, o.amount
+            )]
+        }
+    });
+    let (check, at) = crate::boolean::check_self_intersections_with_witness(
+        &out,
+        crate::boolean::SELF_INTERSECTION_BUDGET,
+    );
+    if check == crate::boolean::OverlapCheck::Overlap {
+        let at = at.map_or(String::new(), |p| {
+            format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)
+        });
         return Err(format!(
-            "the relief folds the surface through itself (amount {} is too large for size {} here; lower amount or raise size)",
-            o.amount, o.size
+            "the relief still folds the surface through itself{at} after lowering it there 24 times (two faces closer than the relief, or already touching): restrict it with faces=, or raise size"
         ));
     }
-    Ok(out)
+    Ok((out, notes))
 }
 
 #[cfg(test)]
@@ -211,6 +350,45 @@ mod tests {
         )
         .unwrap();
         assert_ne!(d.verts, other.verts);
+    }
+
+    #[test]
+    fn relief_on_a_thin_wall_is_lowered_where_it_folds() {
+        // a 6 mm plate under 10 mm of relief: both faces would cross
+        let b = crate::primitives::make_box(0.3, 0.3, 0.006, 1);
+        let o = DisplaceOpts {
+            amount: 0.01,
+            size: 0.3,
+            seed: 1,
+            oct: 2,
+            jitter: false,
+            dir: None,
+        };
+        let (d, notes) = displace_mesh_report(&b, o, None, 2).unwrap();
+        assert!(MeshInvariants::compute(&d).is_valid_solid());
+        assert!(!crate::boolean::has_self_intersections(&d));
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("relief lowered near"), "{notes:?}");
+        // faces=: only the top moves, the bottom and the sides stay where they were
+        let top = [crate::selector::FaceSelector::Top];
+        let slab = crate::primitives::make_box(1.0, 1.0, 0.3, 1);
+        let (d, _) =
+            displace_mesh_report(&slab, DisplaceOpts { amount: 0.03, ..o }, Some(&top), 2).unwrap();
+        let bb = d.aabb();
+        assert!(
+            (bb.min.z + 0.15).abs() < 1e-9 && (bb.max.x - 0.5).abs() < 1e-9,
+            "{bb:?}"
+        );
+        assert!(bb.max.z > 0.16, "{bb:?}");
+        // a thick part keeps its full relief
+        let s = crate::primitives::make_sphere(1.0, 32, 16, 1);
+        let notes = displace_mesh_report(&s, opts(false), None, 2).unwrap().1;
+        assert!(!notes.iter().any(|n| n.contains("lowered")), "{notes:?}");
+        // ... but a sphere of 12 m² cannot get 19 mm edges within 40k faces: said
+        assert!(
+            notes.iter().any(|n| n.contains("refinement stopped")),
+            "{notes:?}"
+        );
     }
 
     #[test]
