@@ -608,6 +608,79 @@ fn relabel(tris: Vec<SurfTri>, part: impl Fn(&SurfTri) -> u32) -> Vec<SurfTri> {
         .collect()
 }
 
+/// Moves out of each chart the triangles whose UVs land on those of another part of it (a
+/// projection over a surface that rolls back under itself, a seam welded across): both places
+/// would read the same texels, a tint stepping along their outlines. Rasterised on a grid of
+/// `OVERLAP_CELL` metres (coarser on big charts), in triangle order; a triangle that covers a
+/// cell another holds goes to a new chart, again until none do.
+fn split_overlapping_charts(mut tris: Vec<SurfTri>) -> Vec<SurfTri> {
+    const OVERLAP_CELL: f32 = 0.002;
+    for _ in 0..4 {
+        let (bb, _, _) = chart_stats(&tris);
+        let cell: Vec<f32> = bb
+            .iter()
+            .map(|b| OVERLAP_CELL.max((b[2] - b[0]).max(b[3] - b[1]) / 1024.0))
+            .collect();
+        let mut grid: HashMap<(u32, i32, i32), ()> = HashMap::new();
+        let mut moved = vec![false; tris.len()];
+        for (ti, t) in tris.iter().enumerate() {
+            let c = t.chart as usize;
+            let h = cell[c];
+            let q = t.uv.map(|u| [u[0] / h, u[1] / h]);
+            let (e1, e2) = (
+                [q[1][0] - q[0][0], q[1][1] - q[0][1]],
+                [q[2][0] - q[0][0], q[2][1] - q[0][1]],
+            );
+            let det = e1[0] * e2[1] - e2[0] * e1[1];
+            if det.abs() < 1e-9 {
+                continue;
+            }
+            let lo = |k: usize| q.iter().map(|p| p[k]).fold(f32::INFINITY, f32::min).floor() as i32;
+            let hi = |k: usize| {
+                q.iter()
+                    .map(|p| p[k])
+                    .fold(f32::NEG_INFINITY, f32::max)
+                    .ceil() as i32
+            };
+            let mut cells = vec![];
+            let mut clash = false;
+            'scan: for y in lo(1)..hi(1) {
+                for x in lo(0)..hi(0) {
+                    let (dx, dy) = (x as f32 + 0.5 - q[0][0], y as f32 + 0.5 - q[0][1]);
+                    let b1 = (dx * e2[1] - dy * e2[0]) / det;
+                    let b2 = (e1[0] * dy - e1[1] * dx) / det;
+                    // strictly inside: a texel on a shared edge is not a clash
+                    if b1 < 0.02 || b2 < 0.02 || b1 + b2 > 0.98 {
+                        continue;
+                    }
+                    // interiors of a valid layout never meet
+                    if grid.contains_key(&(t.chart, x, y)) {
+                        clash = true;
+                        break 'scan;
+                    }
+                    cells.push((t.chart, x, y));
+                }
+            }
+            if clash {
+                moved[ti] = true;
+            } else {
+                for k in cells {
+                    grid.insert(k, ());
+                }
+            }
+        }
+        if !moved.contains(&true) {
+            break;
+        }
+        let mut ids: HashMap<(u32, bool), u32> = HashMap::new();
+        for (t, m) in tris.iter_mut().zip(moved) {
+            let next = ids.len() as u32;
+            t.chart = *ids.entry((t.chart, m)).or_insert(next);
+        }
+    }
+    tris
+}
+
 /// Cuts the charts that fill little of their bounding rectangle, which waste the atlas: first
 /// by facing direction (±x, ±y, ±z: a box unfolded into a cross), then in halves across their
 /// longer side (a curved strip) until each fills half its rectangle or has few triangles.
@@ -749,6 +822,7 @@ impl Surface {
         } else {
             tris.to_vec()
         };
+        let tris = split_overlapping_charts(tris);
         let tris = split_sparse_charts(tris);
         let tris = &tris[..];
         let nc = tris.iter().map(|t| t.chart as usize + 1).max().unwrap_or(0);
@@ -1098,6 +1172,23 @@ mod tests {
                 1,
             ),
         ]
+    }
+
+    #[test]
+    fn a_chart_folded_onto_itself_is_split() {
+        // the wall's UVs repeat the floor's in the same chart (a projection rolled back):
+        // the wall moves to a chart of its own, the floor keeps its own texels
+        let mut tris = fold();
+        for t in &mut tris {
+            t.chart = 0;
+        }
+        let out = split_overlapping_charts(tris);
+        assert_eq!(out[0].chart, out[1].chart);
+        assert_eq!(out[2].chart, out[3].chart);
+        assert_ne!(out[0].chart, out[2].chart);
+        // an untouched layout keeps its charts
+        let same = split_overlapping_charts(fold());
+        assert!(same.iter().zip(fold()).all(|(a, b)| a.chart == b.chart));
     }
 
     #[test]
