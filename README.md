@@ -480,6 +480,20 @@ The same model wrote four materials (leather, brick, oak and rust) twice each: o
   - Haiku's bpy bricks did run, but they stretch into stripes on two faces of the cube.
 - **Size:** a `.ftex` file is about 4× shorter than the bpy script that does the same job.
 
+## Benchmark: models on Sculta
+
+One agent per object models it from scratch with the `sculta` CLI, renders it and looks at the render, then exports a GLB. Ten objects: three from a reference photo, four from a text description, three invented. One run per object and setup, scored by a cheap vision judge (two gradings per object). Our own measurements, small sample: treat differences under a point as noise. Briefs, per-object tokens and scores, and every final render: [`bench/ember`](bench/ember).
+
+| Agent | Brief | Tokens (10 objects) | Fidelity /10 | Quality /10 | Cost |
+|---|---|---|---|---|---|
+| Muse Ember 1.1 (free) | step-by-step | 16.6 M | 8.1 | 6.9 | $0 |
+| Claude Opus | step-by-step | 12.8 M | 7.7 | 6.8 | $9.39 |
+| Muse Ember 1.1 (free) | goal + done criteria | 12.6 M | 8.1 | 7.3 | $0 |
+| Muse Ember 1.1 (free) | goal + done criteria + `--verdict` | 10.8 M | 8.0 | 7.3 | $0 |
+
+- **The free model is level with Opus** on this set. Opus is about twice as fast per object.
+- **Give the goal, not the steps.** The same model used 35% fewer tokens with a brief that states the goal and when it is done, plus the one-line `eval --verdict` loop, for the same scores. That brief is the default in [`AGENTS.md`](AGENTS.md#3-agent-brief-and-loop) and [`SKILL.md`](SKILL.md).
+
 ## Limits
 
 - **Procedural, not scanned.** Wood, stone and cloth hold up at furniture scale, not next to a photographed PBR set in a close-up.

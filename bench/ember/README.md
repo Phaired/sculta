@@ -1,0 +1,36 @@
+# Ember bench: models on Sculta
+
+Ten objects (`objets.tsv`, descriptions in French): 3 from a reference photo, 4 from a text description,
+3 invented. Each run is one agent with four tools (write, read, run `sculta` / render, view image) in
+its own folder, one attempt per object, export and final render required.
+
+| Run | Agent | Brief | Tokens (sum, 10 objects) | Fidelity | Quality | Cost |
+|---|---|---|---|---|---|---|
+| `ember_steps` | Muse Ember 1.1 (free tier) | step-by-step method | 16.65 M | 8.10 | 6.90 | $0 |
+| `opus_steps` | Claude Opus | step-by-step method | 12.83 M | 7.65 | 6.80 | $9.39 |
+| `ember_goal` | Muse Ember 1.1 | goal + done criteria | 12.63 M (−24 %) | 8.10 | 7.25 | $0 |
+| `ember_goal_verdict` | Muse Ember 1.1 | goal + done criteria + `--verdict` | 10.84 M (−35 %) | 7.95 | 7.25 | $0 |
+
+Tokens are prompt + output summed over every request (most prompt tokens are cache reads). Scores are
+means over the 10 objects, 0–10, from `tools/juge2.py`: one vision judge (Muse Spark 1.3), two
+independent gradings per object (two views, temperature 0.7), averaged.
+
+How to read it, honestly:
+
+- **Ten objects, one run each.** Differences of a few tenths are noise: the two gradings of one
+  object often differ by 1–3 points (`ecart_f`, `ecart_q` in the judge files). What holds is the
+  order of magnitude: the free model is level with Opus on this set, and the goal brief cuts tokens
+  by a quarter to a third without a visible loss.
+- **One cheap judge**, not people. It reads the reference photo when there is one; it can miss
+  details a person would see. Look at `results/renders.jpg` (final render of every run) and judge
+  for yourself.
+- Opus needed fewer requests (median 168 s per object vs 335–380 s for Ember) but cost money.
+
+Files:
+
+- `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
+  `{DESC}` and the summary of the language spec are filled in per object.
+- `results/*.json`: per object requests, time, tokens, evals and failed evals, renders looked at.
+- `results/*.judge.jsonl`: the judge's scores and one-line defects per object.
+- `tools/or_agent.py` (minimal OpenRouter tool-calling agent) and `tools/juge2.py` (judge);
+  both read `OPENROUTER_API_KEY`. Reference photos are not included.

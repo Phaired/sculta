@@ -53,15 +53,31 @@ EOF
 
 ---
 
-## 2. Token-Efficient Modeling Workflow
+## 2. Goal, Done Criteria and Loop
 
-Minimize round-trips and output tokens by treating `Sculta-Pipe` as a parametric script rather than stepping one primitive per turn:
+Give the agent the goal and when it is done, not a list of steps. This is the brief we measured on the
+Ember bench (10 objects, same models and judge): it used about 35% fewer tokens than a step-by-step
+method, with the same judged fidelity (`bench/ember` in the repository).
 
-1. **Batch the whole part or assembly into 1–2 `eval` calls.** Define shared parameters as scalars (which persist across MCP `eval` calls), reuse geometry with `def name(p1, p2=default) = expr` macros and `[expr for i in range(n)]` comprehensions, and prefix temporary cutters/helpers with `_` (`_tmp = ...`) so they stay local and never pollute `scene.parts` or `scene: true` exports.
-2. **Set coordinates (Z-up) and unit upfront.** Numbers default to meters; for mm/in parts, start with `units("mm")` (or `sculta eval --unit mm`) so `.3mf`/`.step` open at the right size (`.glb` scales to metres; `.stl`/`.obj` keep model units). Primitives center at `(0, 0, 0)` unless placed with `at=(x,y,z)` or `z0=Z` (`z0=` overrides Z if both are given).
-3. **Skip routine checkpoints.** `eval` with `strict: true` (default) already auto-rolls back on any error or watertightness failure (`WT!=ok`, `NM>0`). Only call `tx(action="checkpoint", tag="...")` before genuinely risky or exploratory edits you may want to discard even if they succeed.
-4. **Verify from the returned diff, then preview once.** Check `WT=ok NM=0`, `bbox`/`size`, `vol`, `genus`, and geometric queries (`clearance(a, b)`, `section(part, z)`) directly in the `eval` output. Preview the full assembly with `export({ path: "preview.png", scene: true })` (MCP) or `sculta eval --scene --render preview.png ...` (CLI) — **never boolean-merge (`add`) separate scene parts just to export or preview them together**; `--scene` / `scene: true` exports all named parts with their materials intact.
-5. **Clean up & export.** Remove unwanted parts with `del("name")`, then export with `--scene` (CLI) or `scene: true` (MCP) for multi-part assemblies (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`). Without `--scene` / `scene: true`, only the last-modified part exports.
+> **Goal:** a model that is recognised at first glance as this exact subject (silhouette,
+> proportions, requested elements, materials).
+> **Done when** the export is clean and your last render, looked at, shows no visible gap with the
+> reference or the description. Organise yourself as you like.
+> **Limits:** at most 6 renders looked at, at most 30 evals.
+
+The loop that goes with it is one command, repeated until the verdict is clean:
+
+```bash
+sculta eval part.sculta --strict --scene --out part.glb --verdict   # add --draft while iterating
+# {"ok":true,"parts":16,"watertight":true}  or  {"ok":false,"line":2,"error":"…","fix":"use concat(a, b)"}
+```
+
+Then render, look, fix the most visible gap, and repeat. Over MCP the same loop is `eval` with
+`out: ["preview.png", "part.glb"], scene: true`.
+
+Facts that save turns: write the whole part or assembly in one script (scalars, `def` macros,
+comprehensions); prefix helpers with `_`; prims are centred, so stand them on a height with `z0=`;
+always export with `--scene` (`scene: true`) so every named part is written.
 
 ---
 

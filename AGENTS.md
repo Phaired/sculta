@@ -100,12 +100,27 @@ Open `assembly.glb` in a glTF viewer. The scene tree should contain two independ
 
 ---
 
-## 3. Token-Efficient Agent Loop
+## 3. Agent Brief and Loop
 
-1. **Batch Into 1 Turn With Fused `eval(out=[...])`**: Write the complete part or assembly parametrically and pass `out: ["preview.png", "assembly.glb", "blueprint.svg"]` (with `scene: true`, `view: "iso"|"quad"`) directly to `eval` to build, render, and export in a single tool call (`6.0 -> 1.0` median turns). Use persistent scalars, `def name(p1, p2=default) = expr` macros, `[expr for i in range(n)]` list comprehensions, `gear(...)`, `tan`/`atan`/`atan2`, and `%`/`floor`/`min`/`max`/`clamp`/`pow`/`rand(i, seed)` for grids and repeatable scatters. Prefix temporary helpers with `_` (`_tmp = ...`); use `del("name")` to remove stale parts.
-2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
-3. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
-4. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` in ~2.8 ms with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
+Give the agent the goal and when it is done, not a list of steps. This is the brief we measured on the
+Ember bench (10 objects, same models and judge): it used about 35% fewer tokens than a step-by-step
+method, with the same judged fidelity ([`bench/ember`](bench/ember)).
+
+> **Goal:** a model that is recognised at first glance as this exact subject (silhouette,
+> proportions, requested elements, materials).
+> **Done when** the export is clean and your last render, looked at, shows no visible gap with the
+> reference or the description. Organise yourself as you like.
+> **Limits:** at most 6 renders looked at, at most 30 evals.
+
+The loop that goes with it is one command, repeated until the verdict is clean:
+
+```bash
+sculta eval part.sculta --strict --scene --out part.glb --verdict   # add --draft while iterating
+# {"ok":true,"parts":16,"watertight":true}  or  {"ok":false,"line":2,"error":"…","fix":"use concat(a, b)"}
+```
+
+Then render, look, fix the most visible gap, and repeat. Over MCP the same loop is `eval` with
+`out: ["preview.png", "part.glb"], scene: true`.
 
 ---
 
