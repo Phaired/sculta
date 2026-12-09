@@ -845,6 +845,55 @@ const PIPE_OP_NAMES: &[&str] = &[
 
 /// Merges the shortest segment of a tube path: an end point of an open path stays put (its
 /// neighbour is dropped), an inner pair becomes its midpoint.
+/// Rounds the corners of a polyline with circular arcs of radius `r`, tangent to both
+/// segments (`per90` points per quarter turn). A corner whose neighbours are too close takes
+/// the largest radius that fits (half of each adjacent segment). `keep(p)` leaves a corner
+/// sharp; the end points of an open path always stay. Returns the path and how many corners
+/// had to be shrunk.
+fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn(Vec3) -> bool) -> (Vec<Vec3>, usize) {
+    let n = pts.len();
+    let mut out = Vec::with_capacity(n * (per90 + 1));
+    let mut shrunk = 0;
+    for i in 0..n {
+        let interior = closed || (i > 0 && i + 1 < n);
+        let p = pts[i];
+        if !interior || r <= 0.0 || keep(p) {
+            out.push(p);
+            continue;
+        }
+        let (a, b) = (pts[(i + n - 1) % n], pts[(i + 1) % n]);
+        let (la, lb) = ((a - p).len(), (b - p).len());
+        if la < 1e-12 || lb < 1e-12 {
+            out.push(p);
+            continue;
+        }
+        let (u, v) = ((a - p) * (1.0 / la), (b - p) * (1.0 / lb));
+        let theta = u.dot(v).clamp(-1.0, 1.0).acos(); // interior angle at the corner
+        if theta > std::f64::consts::PI - 1e-6 || theta < 1e-6 {
+            out.push(p); // straight (or a hairpin: nothing to round)
+            continue;
+        }
+        let half = (theta / 2.0).tan();
+        let mut t = r / half;
+        let tmax = 0.5 * la.min(lb);
+        if t > tmax {
+            t = tmax;
+            shrunk += 1;
+        }
+        let rr = t * half;
+        let bis = (u + v).normalized();
+        let c = p + bis * (rr / (theta / 2.0).sin());
+        let (ea, eb) = (p + u * t - c, p + v * t - c);
+        let phi = std::f64::consts::PI - theta; // turn of the arc
+        let k = ((phi / std::f64::consts::FRAC_PI_2) * per90 as f64).ceil().max(1.0) as usize;
+        for j in 0..=k {
+            let s = j as f64 / k as f64;
+            out.push(c + (ea * ((1.0 - s) * phi).sin() + eb * (s * phi).sin()) * (1.0 / phi.sin()));
+        }
+    }
+    (out, shrunk)
+}
+
 fn merge_shortest_segment(path: &mut Vec<sculta_core::math::Vec3>, closed: bool) {
     let n = path.len();
     let segs = if closed { n } else { n - 1 };
@@ -959,9 +1008,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "sphere" => &["r", "radius", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
-        "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
+        "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0", "round"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
-        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0"],
+        "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0", "bend"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "rot", "rotate", "at", "center", "z0"],
@@ -3384,8 +3433,31 @@ impl<'a> Parser<'a> {
                     .or_else(|| kw.get("pts"))
                     .or_else(|| pos.first())
                     .ok_or(format!("{ctx}: missing profile list"))?;
-                let prof = prof_val.as_vec2_list(&ctx)?;
+                let mut prof = prof_val.as_vec2_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
+                // round=R: every profile corner off the axis becomes an arc of radius R.
+                if let Some(rv) = kw.get("round") {
+                    let rad = rv.as_num(&ctx)?;
+                    if !(rad.is_finite() && rad >= 0.0) {
+                        return Err(format!("{ctx}: round= must be a length >= 0"));
+                    }
+                    let closed = prof.len() > 2 && {
+                        let (f, l) = (prof[0], prof[prof.len() - 1]);
+                        (f.0 - l.0).hypot(f.1 - l.1) < 1e-9
+                    };
+                    let mut pts: Vec<Vec3> = prof.iter().map(|&(x, z)| Vec3::new(x, z, 0.0)).collect();
+                    if closed {
+                        pts.pop();
+                    }
+                    let (mut out, shrunk) = round_corners(&pts, rad, 4, closed, |q| q.x.abs() < 1e-9);
+                    if closed {
+                        out.push(out[0]);
+                    }
+                    if shrunk > 0 {
+                        self.scene.push_warning(format!("{ctx}: round={rad} too large for {shrunk} corner(s); they take the largest radius that fits"));
+                    }
+                    prof = out.iter().map(|q| (q.x, q.y)).collect();
+                }
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 3, 128);
                 // An open profile is closed through the axis (r=0), which makes a solid. Agents
                 // writing a thin wall (lampshade, cup, ring) expect a ring and get a solid or a
@@ -3427,6 +3499,24 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num_any(2, &["segs", "segments"], Some(12.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                // bend=R rounds every corner of the path into an arc of radius R (bend=true: 3r).
+                let pts = match kw.get("bend") {
+                    None | Some(Val::Bool(false)) => pts,
+                    Some(bv) => {
+                        let rad = if let Val::Bool(true) = bv { 3.0 * r } else { bv.as_num(&ctx)? };
+                        if !(rad.is_finite() && rad >= 0.0) {
+                            return Err(format!("{ctx}: bend= must be a radius >= 0 (or true)"));
+                        }
+                        if rad > 0.0 && rad < r {
+                            self.scene.push_warning(format!("{ctx}: bend={rad} is under the tube radius r={r}: the inner wall folds; use bend >= r"));
+                        }
+                        let (out, shrunk) = round_corners(&pts, rad, 6, closed, |_| false);
+                        if shrunk > 0 {
+                            self.scene.push_warning(format!("{ctx}: bend={rad} too large for {shrunk} corner(s); they take the largest radius that fits"));
+                        }
+                        out
+                    }
+                };
                 // A segment too short for the miters at its ends (a tight turn drawn with dense
                 // points) is merged into its neighbours, shortest first, with a warning, instead of
                 // failing the eval: the drip or cable keeps its shape within the tube's radius.

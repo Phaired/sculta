@@ -1,0 +1,10 @@
+# Rounded bends and rounded profiles.
+# tube(..., bend=R) turns every corner of the path into an arc of radius R (bend=true: 3 x r).
+# revolve(..., round=R) does the same at the profile corners off the axis.
+# // also opens a comment line.
+units("m")
+base = box(1.6, 0.9, 0.02, z0=0) | mat("slate", color=(0.25,0.27,0.3), roughness=0.8)
+rail = tube([(-0.6,-0.3,0.02), (-0.6,-0.3,0.35), (0.1,-0.3,0.35), (0.1,0.25,0.35), (0.1,0.25,0.02)], r=0.025, bend=0.1)
+  | mat("chrome", color=(0.85,0.85,0.9), metallic=1, roughness=0.15)
+cup = revolve([(0.08,0), (0.1,0.14), (0.09,0.14), (0.07,0.01), (0,0.01), (0,0), (0.08,0)], segs=48, round=0.004)
+  | move(0.5,-0.25,0.02) | mat("glaze", color=(0.85,0.4,0.3), roughness=0.3)
