@@ -1073,7 +1073,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "cone" | "frustum" => &["r0", "r_bot", "r_bottom", "r1", "r_top", "h", "height", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "sphere" => &["r", "radius", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
         "torus" => &["R", "major", "r", "minor", "segs", "segments", "rings", "rot", "rotate", "at", "center", "z0"],
-        "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0", "round"],
+        "revolve" => &["profile", "points", "pts", "segs", "segments", "rot", "rotate", "at", "center", "z0", "round", "smooth"],
         "arc_tube" => &["center", "at", "rx", "r_x", "rz", "r_z", "start", "start_deg", "a0", "end", "end_deg", "a1", "r", "tube_r", "radius", "segs", "segments", "arc_segs", "rot", "rotate", "z0"],
         "tube" => &["points", "pts", "r", "radius", "segs", "segments", "closed", "rot", "rotate", "at", "center", "z0", "bend", "smooth"],
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center"],
@@ -3533,6 +3533,29 @@ impl<'a> Parser<'a> {
                         self.scene.push_warning(format!("{ctx}: round={rad} too large for {shrunk} corner(s); they take the largest radius that fits"));
                     }
                     prof = out.iter().map(|q| (q.x, q.y)).collect();
+                }
+                // smooth=true runs a curve through the profile points (8 steps per segment, or
+                // smooth=N): a few points give a round body instead of visible bands.
+                if let Some(sv) = kw.get("smooth").filter(|v| !matches!(v, Val::Bool(false))) {
+                    if kw.contains_key("round") {
+                        return Err(format!("{ctx}: smooth= and round= both reshape the profile: use one"));
+                    }
+                    let per = if let Val::Bool(true) = sv { 8 } else { whole_count(sv.as_num(&ctx)?, &ctx)? };
+                    let closed = prof.len() > 3 && {
+                        let (f, l) = (prof[0], prof[prof.len() - 1]);
+                        (f.0 - l.0).hypot(f.1 - l.1) < 1e-9
+                    };
+                    let mut pts: Vec<Vec3> = prof.iter().map(|&(x, z)| Vec3::new(x, z, 0.0)).collect();
+                    if closed {
+                        pts.pop();
+                    }
+                    let mut out = catmull_rom(&pts, per.max(1), closed);
+                    if closed {
+                        out.push(out[0]);
+                    }
+                    // the curve may dip to or past the axis between two points near it: drop those samples
+                    let n = out.len();
+                    prof = out.iter().enumerate().filter(|(k, q)| *k == 0 || *k + 1 == n || q.x > 1e-9).map(|(_, q)| (q.x, q.y)).collect();
                 }
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 3, 128);
                 // An open profile is closed through the axis (r=0), which makes a solid. Agents

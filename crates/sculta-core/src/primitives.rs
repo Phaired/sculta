@@ -390,6 +390,7 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
     }
     m.ensure_outward_winding();
     if segs >= MIN_ANALYTIC_CURVED_SEGS {
+        revolve_wall_uvs(&mut m, &pts, closed_loop, segs, &band_faces);
         for (i, ni, fis) in band_faces {
             let (r0, z0) = pts[i];
             let (r1, z1) = pts[ni];
@@ -428,6 +429,74 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
         }
     }
     Ok(m)
+}
+
+/// Metric UVs of a revolve's sloped walls (every band but the flat rings): `u` the arc length
+/// around the axis (seam at -X, as for analytic surfaces), `v` the length along the profile,
+/// counted from the first profile point so that a vertical wall gets `v = z`. One `v` for the
+/// whole profile keeps a texture continuous from one band to the next; analytic cones restart
+/// their slant at every band, which turned a dense or curved profile into thin repeated strips.
+fn revolve_wall_uvs(m: &mut PolyMesh, pts: &[(f64, f64)], closed: bool, segs: usize, bands: &[(usize, usize, Vec<usize>)]) {
+    let n = pts.len();
+    let mut along = vec![0.0f64];
+    for k in 0..n {
+        let (a, b) = (pts[k], pts[(k + 1) % n]);
+        along.push(along[k] + (b.0 - a.0).hypot(b.1 - a.1));
+    }
+    let sv = if !closed && pts[n - 1].1 < pts[0].1 { -1.0 } else { 1.0 };
+    let z0 = pts[0].1;
+    // the profile point and the column of every vertex (poles have no column)
+    let mut where_: Vec<(usize, Option<usize>)> = vec![(0, None); m.verts.len()];
+    let mut vi = 0usize;
+    for (k, &(r, _)) in pts.iter().enumerate() {
+        if r <= 1e-7 {
+            where_[vi] = (k, None);
+            vi += 1;
+        } else {
+            for j in 0..segs {
+                where_[vi] = (k, Some(j));
+                vi += 1;
+            }
+        }
+    }
+    for (i, ni, fis) in bands {
+        if (pts[*ni].1 - pts[*i].1).abs() <= 1e-9 {
+            continue; // a flat ring keeps its planar frame
+        }
+        let wrap_band = closed && *ni == 0;
+        let mut uvs: Vec<Vec<[f64; 2]>> = Vec::with_capacity(fis.len());
+        for &fi in fis {
+            let corners: Vec<(usize, Option<usize>)> = m.faces[fi].verts.iter().map(|&v| where_[v]).collect();
+            // corner angles in [-pi, pi), unwrapped around the face so it never straddles the seam
+            let ang = |j: usize| {
+                let a = 2.0 * PI * j as f64 / segs as f64;
+                if a >= PI { a - 2.0 * PI } else { a }
+            };
+            let cols: Vec<f64> = corners.iter().filter_map(|c| c.1.map(ang)).collect();
+            let (lo, hi) = cols.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &c| (l.min(c), h.max(c)));
+            let straddles = hi - lo > PI;
+            let face_uv: Vec<[f64; 2]> = corners
+                .iter()
+                .map(|&(k, col)| {
+                    // a pole has no angle and r = 0, so its u is 0 whatever the angle
+                    let a = col.map_or(0.0, |j| {
+                        let a = ang(j);
+                        if straddles && a < 0.0 { a + 2.0 * PI } else { a }
+                    });
+                    let k_len = if wrap_band && k == 0 { along[n] } else { along[k] };
+                    [a * pts[k].0, z0 + sv * k_len]
+                })
+                .collect();
+            uvs.push(face_uv);
+        }
+        // u x v must be the outward normal: the faces are wound outward, so their uv polygon
+        // must turn counter-clockwise
+        let area: f64 = uvs.iter().map(|uv| (0..uv.len()).map(|c| { let (p, q) = (uv[c], uv[(c + 1) % uv.len()]); p[0] * q[1] - q[0] * p[1] }).sum::<f64>()).sum();
+        let su = if area < 0.0 { -1.0 } else { 1.0 };
+        for (&fi, uv) in fis.iter().zip(uvs) {
+            m.faces[fi].uvs = uv.iter().map(|c| [(c[0] * su) as f32, c[1] as f32]).collect();
+        }
+    }
 }
 
 /// Sweep a circular tube along a 3D polyline using twist-free parallel transport frames and miter
