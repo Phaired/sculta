@@ -53,6 +53,9 @@ the final body, 8/6, 2.8M tokens, 6 of 12 evals failed. One run.
 `results/ember_bulge5.judge3.jsonl`): 0 of 6 evals failed, 1.34M tokens (2.8M in `bulge4`), 7.5/6.
 One run.
 
+`bulge6` (armchair, binary 55fbd05, `results/ember_bulge6.judge3.jsonl`): 5/4.5, 1.6M tokens, 2 of 8
+evals failed. One run; lower than `bulge5` on the same task, so a single draw does not measure the engine.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);
