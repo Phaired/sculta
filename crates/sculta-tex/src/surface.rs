@@ -917,13 +917,16 @@ impl Surface {
                 }
             }
         }
-        // margin: each empty texel of a chart's rectangle takes its nearest triangle (rings)
+        // margin: each empty texel of a chart's rectangle takes its nearest triangle (rings),
+        // until the rectangle is full: a gap left inside it (a notch between two arms of the
+        // chart) would keep the clear colour, which filtering and mipmaps then bleed into the
+        // texels around it, in steps that follow the triangles
         for (c, &(ox, oy)) in origins.iter().enumerate() {
             if !used[c] {
                 continue;
             }
             let (w, h) = sizes(d)[c];
-            for _ in 0..PAD + 1 {
+            for _ in 0..w.max(h).max(PAD + 1) {
                 let mut fill = vec![];
                 for y in oy..(oy + h).min(res) {
                     for x in ox..(ox + w).min(res) {
