@@ -1,4 +1,5 @@
 # .ftex: procedural textures
+Natural material (leather, rock, bark, marble, sand, grass)? Read `--spec nature` first.
 One .ftex = one material: base (sRGB), ORM, normal from `height`. A seed = a variant.
 
 ## Syntax
@@ -44,4 +45,4 @@ size 1024 tile
 w = wood(pos*4, rings=30, pores=110, rays=60)
 base = mix(#b3875a, #805730, 0.75*smoothstep(0.35, 0.95, w.ring)) * (1 - 0.35*w.pore)
 ```
-Natural material recipes: `tex-nature`. More (text, shapes, placement): `tex-more` (`--spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (worn edges), `filter lossless unlit`, `hex herringbone chevron strands panels rosettes stitches dist outline shadow dither`, vec3 noise, matcap, layers `coat sheen subsurface`, fur `shells`…: `tex-mesh` (`--spec mesh`).
+More (text, shapes, placement): `tex-more` (`--spec more`). Mesh inputs `wpos n fid iid edge curv fpos` (worn edges), `filter lossless unlit`, `hex herringbone chevron strands panels rosettes stitches dist outline shadow dither`, vec3 noise, matcap, layers `coat sheen subsurface`, fur `shells`…: `tex-mesh` (`--spec mesh`).
