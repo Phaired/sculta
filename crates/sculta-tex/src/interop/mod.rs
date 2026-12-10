@@ -365,12 +365,8 @@ pub(crate) fn write(
                 }
             ));
         }
-        if warn && !pr.missing.is_empty() {
-            lines.push(format!(
-                "WARN mtlx: {} kept as baked images, no MaterialX equivalent for: {} (translated outputs use standard MaterialX noise: same graph, not the same look)",
-                pr.image_outputs.join(", "),
-                pr.missing.iter().cloned().collect::<Vec<_>>().join(", ")
-            ));
+        if warn {
+            lines.extend(missing_warnings(&pr.image_outputs, &pr.missing));
         }
     }
     if ex.usd {
@@ -383,6 +379,30 @@ pub(crate) fn write(
         lines.push(format!("  usd: {p}"));
     }
     Ok(lines)
+}
+
+/// The warnings for outputs kept as images: functions with no MaterialX equivalent, and, apart,
+/// mesh inputs (`edge`, `wpos`, `fid`...), which a lone texture cannot know: its maps are
+/// rendered on a flat square (edge 0, one facet...), so they differ from the model's bake.
+fn missing_warnings(image_outputs: &[&str], missing: &translate::Missing) -> Vec<String> {
+    let is_mesh = |m: &str| crate::eval::MESH.iter().any(|(n, _, _)| *n == m);
+    let (mesh, other): (Vec<&String>, Vec<&String>) = missing.iter().partition(|m| is_mesh(m));
+    let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
+    let mut out = vec![];
+    if !other.is_empty() {
+        out.push(format!(
+            "WARN mtlx: {} kept as baked images, no MaterialX equivalent for: {} (translated outputs use standard MaterialX noise: same graph, not the same look)",
+            image_outputs.join(", "),
+            join(&other)
+        ));
+    }
+    if !mesh.is_empty() {
+        out.push(format!(
+            "WARN mtlx: reads mesh inputs ({}): these maps are rendered on a flat square, not on the model, so worn edges, facets and normals differ from the GLB bake; use the textures baked into the model's GLB for the true look",
+            join(&mesh)
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
