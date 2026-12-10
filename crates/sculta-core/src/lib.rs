@@ -12,6 +12,9 @@
 
 pub mod analytic;
 pub mod boolean;
+#[doc(hidden)]
+pub mod bvh4;
+mod cdt;
 pub mod curves;
 pub mod crease;
 pub mod cushion;
@@ -33,6 +36,7 @@ pub mod render;
 pub mod rig;
 pub mod scene;
 pub mod selector;
+pub(crate) mod simd;
 pub mod spatial;
 pub mod step_brep;
 pub mod texuv;
@@ -44,7 +48,7 @@ pub use analytic::{AnalyticSurface, SurfaceRef, MIN_ANALYTIC_CURVED_SEGS};
 pub use export_opts::{ExportSettings, GlbOptions};
 pub use features::{CylindricalFeature, MeshFeatures, PlanarRegion, WallThicknessReport};
 pub use invariants::{LintFinding, LintOptions, LintProfile, LintReport, LintSeverity, MeshInvariants};
-pub use mesh::{Face, LineageId, Material, Pivot, PolyMesh, TexRef, TexVal};
+pub use mesh::{Face, LineageId, Material, Pivot, PolyMesh, Tag, TexRef, TexVal};
 pub use scene::{Observation, Scene, SceneError};
 pub use selector::{EdgeSelector, FaceSelector};
 pub use spatial::{ClearanceReport, ContactKind, PartContact, SectionReport};

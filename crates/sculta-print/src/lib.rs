@@ -80,6 +80,10 @@ pub enum PrintError {
 
 pub type Result<T> = std::result::Result<T, PrintError>;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "PolyMesh (with its geometry certificates) is the common variant; Scene is already boxed"
+)]
 #[derive(Debug, Clone)]
 pub enum LoadedGeometry {
     Mesh(PolyMesh),

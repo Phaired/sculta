@@ -12,6 +12,7 @@ use sculta_core::math::{Aabb, Vec3};
 use sculta_core::selector::{EdgeSelector, FaceSelector};
 use sculta_core::{PolyMesh, Scene, TexRef, TexVal};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::f64::consts::PI;
 
 #[derive(Default)]
@@ -258,7 +259,9 @@ enum Val {
     Bool(bool),
     Str(String),
     List(Vec<Val>),
-    Mesh(PolyMesh),
+    /// Shared with the scene part and the variable it came from, so reading a part into a
+    /// boolean costs no copy of its mesh.
+    Mesh(Arc<PolyMesh>),
 }
 
 impl Val {
@@ -343,7 +346,7 @@ impl Val {
     }
     fn as_mesh(&self, ctx: &str) -> Result<PolyMesh, String> {
         match self {
-            Val::Mesh(m) => Ok(m.clone()),
+            Val::Mesh(m) => Ok((**m).clone()),
             _ => Err(format!("{ctx}: expected mesh")),
         }
     }
@@ -391,7 +394,7 @@ fn mesh_list(items: Vec<Val>, ctx: &str) -> Result<Vec<PolyMesh>, String> {
         .into_iter()
         .enumerate()
         .map(|(i, v)| match v {
-            Val::Mesh(m) => Ok(m),
+            Val::Mesh(m) => Ok(Arc::unwrap_or_clone(m)),
             _ => Err(format!("{ctx}: expected mesh or list of meshes (item {i} is not a mesh)")),
         })
         .collect()
@@ -1468,9 +1471,9 @@ impl<'a> Parser<'a> {
                 self.bump(); // '='
                 let rhs_start = self.pos;
                 self.stmt_target = Some(name.clone());
-                let val = self.parse_pipe();
+                let val = self.parse_pipe_certified();
                 self.stmt_target = None;
-                let val = val?;
+                let (val, val_certs) = val?;
                 let rhs_end = self.pos;
                 if rhs_end == rhs_start + 1 {
                     if let Tok::Ident(ref rhs_id) = self.toks[rhs_start].0 {
@@ -1484,11 +1487,13 @@ impl<'a> Parser<'a> {
                 }
                 let stored_val = match val {
                     Val::Mesh(mut m) => {
-                        m.lint_allow |= self.default_allow;
+                        if self.default_allow != 0 {
+                            Arc::make_mut(&mut m).lint_allow |= self.default_allow;
+                        }
                         if !name.starts_with('_') {
                             let ctx = format!("line {stmt_line}");
                             self.scene
-                                .set_part(name.clone(), m)
+                                .set_part_certified(name.clone(), Arc::unwrap_or_clone(m), val_certs)
                                 .map_err(|e| self.map_scene_err(&ctx, e))?;
                             if !self.assigned_parts.contains(&name) {
                                 self.assigned_parts.push(name.clone());
@@ -1514,14 +1519,17 @@ impl<'a> Parser<'a> {
                                 }
                             }
                             // Keep Parser::vars synced with the winding-corrected mesh stored in Scene.
-                            Val::Mesh(
-                                (**self
-                                    .scene
+                            Val::Mesh(Arc::clone(
+                                self.scene
                                     .get_part(&name)
-                                    .map_err(|e| format!("line {stmt_line}: {e}"))?)
-                                .clone(),
-                            )
+                                    .map_err(|e| format!("line {stmt_line}: {e}"))?,
+                            ))
                         } else {
+                            if let Some((si, mf)) = val_certs {
+                                if let Some(inner) = Arc::get_mut(&mut m) {
+                                    inner.add_certificates(si, mf);
+                                }
+                            }
                             Val::Mesh(m)
                         }
                     }
@@ -1537,7 +1545,7 @@ impl<'a> Parser<'a> {
                 return Ok(());
             }
         }
-        let val = self.parse_pipe()?;
+        let (val, val_certs) = self.parse_pipe_certified()?;
         let pending_consumed = std::mem::take(&mut self.consumed_reads);
         let pending_refined = std::mem::take(&mut self.refined_reads);
         // If a standalone expression evaluates to a mesh and scene has no parts yet, keep it as "result"
@@ -1545,7 +1553,7 @@ impl<'a> Parser<'a> {
             if self.scene.part_names().is_empty() {
                 let ctx = format!("line {stmt_line}");
                 self.scene
-                    .set_part("result", m)
+                    .set_part_certified("result", Arc::unwrap_or_clone(m), val_certs)
                     .map_err(|e| self.map_scene_err(&ctx, e))?;
                 for consumed in pending_consumed {
                     if consumed != "result" {
@@ -1747,8 +1755,20 @@ impl<'a> Parser<'a> {
     /// `A if C else B` around a pipe expression. Lazy: only the chosen branch is evaluated, so a
     /// recursive `def` can stop (`def f(n) = box(1,1,1) if n <= 1 else f(n - 1) | add(...)`).
     fn parse_pipe(&mut self) -> Result<Val, String> {
+        let (mut val, certs) = self.parse_pipe_certified()?;
+        if let (Val::Mesh(ref mut m), Some((si, mf))) = (&mut val, certs) {
+            if let Some(inner) = Arc::get_mut(m) {
+                inner.add_certificates(si, mf);
+            }
+        }
+        Ok(val)
+    }
+
+    /// [`Self::parse_pipe`] with the certificates of a mesh result: `A if C else B` around a
+    /// pipe expression, only the chosen branch evaluated.
+    fn parse_pipe_certified(&mut self) -> Result<(Val, Option<(bool, bool)>), String> {
         let Some((if_pos, else_pos)) = self.find_conditional() else {
-            return self.parse_pipe_inner();
+            return self.parse_pipe_certified_inner();
         };
         let a_start = self.pos;
         let line = self.line();
@@ -1759,7 +1779,7 @@ impl<'a> Parser<'a> {
         }
         if c.as_bool(&format!("line {line}: 'if' condition"))? {
             self.pos = a_start;
-            let v = self.parse_pipe_inner()?;
+            let v = self.parse_pipe_certified_inner()?;
             if self.pos != if_pos {
                 return Err(format!("line {}: unexpected {} before 'if'", self.line(), self.peek().describe()));
             }
@@ -1768,7 +1788,7 @@ impl<'a> Parser<'a> {
             Ok(v)
         } else {
             self.pos = else_pos + 1;
-            self.parse_pipe()
+            self.parse_pipe_certified()
         }
     }
 
@@ -1824,7 +1844,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_pipe_inner(&mut self) -> Result<Val, String> {
+    fn parse_pipe_certified_inner(&mut self) -> Result<(Val, Option<(bool, bool)>), String> {
         self.enter()?;
         let res = (|| {
             let head_start = self.pos;
@@ -1840,6 +1860,8 @@ impl<'a> Parser<'a> {
             };
             let mut used_bool_op = false;
             let mut used_refine_op = false;
+            let mut pipe_certs: Option<(bool, bool)> = None;
+            let mut first_pipe = true;
             while matches!(self.peek(), Tok::Pipe) {
                 self.bump();
                 let line = self.line();
@@ -1877,8 +1899,18 @@ impl<'a> Parser<'a> {
                 }
                 let (pos_args, kw_args) = args_res?;
                 let base = self.mesh_or_union(cur, &format!("line {line}: pipe into '{op_name}'"))?;
-                let next_mesh = self.apply_pipe_op(base, &op_name, pos_args, kw_args, line)?;
-                cur = Val::Mesh(next_mesh);
+                let in_certs = if first_pipe {
+                    head_ident
+                        .as_deref()
+                        .and_then(|id| self.scene.part_certificates_for_arc(id, &base))
+                } else {
+                    pipe_certs
+                };
+                first_pipe = false;
+                let (next_mesh, next_certs) =
+                    self.apply_pipe_op_certified(base, in_certs, &op_name, pos_args, kw_args, line)?;
+                pipe_certs = next_certs;
+                cur = Val::Mesh(Arc::new(next_mesh));
             }
             if let Some(id) = head_ident {
                 if self.scene.get_part(&id).is_ok() {
@@ -1889,7 +1921,7 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
-            Ok(cur)
+            Ok((cur, pipe_certs))
         })();
         self.leave();
         res
@@ -2292,7 +2324,7 @@ impl<'a> Parser<'a> {
                             if self.bool_read_depth > 0 {
                                 self.consumed_reads.push(id.clone());
                             }
-                            Ok(Val::Mesh((**m).clone()))
+                            Ok(Val::Mesh(Arc::clone(m)))
                         } else if is_bare_selector_kw(id.as_str()) {
                             Ok(Val::Str(id))
                         } else {
@@ -3512,7 +3544,7 @@ impl<'a> Parser<'a> {
                 // `mat("name", ...)` on its own declares the material (reused later by
                 // `| mat("name")`) and yields its name.
                 if matches!(name, "mat" | "material") && !matches!(pos.first(), Some(Val::Mesh(_))) {
-                    let out = self.apply_pipe_op(PolyMesh::default(), name, pos, kw, line)?;
+                    let out = self.apply_pipe_op(Arc::new(PolyMesh::default()), name, pos, kw, line)?;
                     let mname = out.materials.last().map_or_else(|| "mat".to_string(), |m| m.name.clone());
                     return Ok(Val::Str(mname));
                 }
@@ -3528,7 +3560,7 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Mesh(base));
                 }
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
-                return Ok(Val::Mesh(out));
+                return Ok(Val::Mesh(Arc::new(out)));
             }
             _ => {}
         }
@@ -4143,12 +4175,12 @@ impl<'a> Parser<'a> {
                 }
             }
         }
-        Ok(Val::Mesh(mesh))
+        Ok(Val::Mesh(Arc::new(mesh)))
     }
 
     /// A mesh, or a list of meshes taken as their boolean union, so
     /// `[cyl(...) for i in range(n)] | flat()` and `add([a, b])` work.
-    fn mesh_or_union(&mut self, v: Val, ctx: &str) -> Result<PolyMesh, String> {
+    fn mesh_or_union(&mut self, v: Val, ctx: &str) -> Result<Arc<PolyMesh>, String> {
         match v {
             Val::List(items) => {
                 let mut meshes = mesh_list(items, ctx)?;
@@ -4158,32 +4190,240 @@ impl<'a> Parser<'a> {
                 }
                 let first = meshes.remove(0);
                 if meshes.is_empty() {
-                    return Ok(first);
+                    return Ok(Arc::new(first));
                 }
                 let op_id = self.scene.next_op();
                 sculta_core::boolean::boolean_batch(&first, &meshes, BoolOp::Union, None, op_id)
+                    .map(Arc::new)
                     .map_err(|e| format!("{ctx}: {e}"))
             }
-            other => other.as_mesh(ctx),
+            Val::Mesh(m) => Ok(m),
+            other => other.as_mesh(ctx).map(Arc::new),
         }
     }
 
     fn apply_pipe_op(
         &mut self,
-        mesh: PolyMesh,
+        mesh: Arc<PolyMesh>,
         op_name: &str,
         pos: Vec<Val>,
         kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<PolyMesh, String> {
+        let (mut out, certs) = self.apply_pipe_op_certified(mesh, None, op_name, pos, kw, line)?;
+        if let Some((si, mf)) = certs {
+            out.add_certificates(si, mf);
+        }
+        Ok(out)
+    }
+
+    fn apply_pipe_op_certified(
+        &mut self,
+        mesh: Arc<PolyMesh>,
+        known_certs: Option<(bool, bool)>,
+        op_name: &str,
+        pos: Vec<Val>,
+        kw: HashMap<String, Val>,
+        line: usize,
+    ) -> Result<(PolyMesh, Option<(bool, bool)>), String> {
         // `| allow(...)` declarations ride along through later ops on the part
         let allow = mesh.lint_allow;
-        self.apply_pipe_op_inner(mesh, op_name, pos, kw, line)
-            .map(|mut out| {
-                out.lint_allow |= allow;
-                out
-            })
-            .map_err(|err| attach_topic_usage_hint(op_name, err))
+        let res = if is_boolean_op(op_name) {
+            self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line)
+                .map(|(m, certs)| (m, Some(certs)))
+        } else {
+            self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
+                .map(|m| (m, None))
+        };
+        res.map(|(mut out, certs)| {
+            out.lint_allow |= allow;
+            (out, certs)
+        })
+        .map_err(|err| attach_topic_usage_hint(op_name, err))
+    }
+
+    fn apply_boolean_op_certified(
+        &mut self,
+        mesh: Arc<PolyMesh>,
+        known_certs: Option<(bool, bool)>,
+        op_name: &str,
+        pos: Vec<Val>,
+        kw: HashMap<String, Val>,
+        line: usize,
+    ) -> Result<(PolyMesh, (bool, bool)), String> {
+        let ctx = format!("line {line}: | {op_name}()");
+        if let Some(allowed) = allowed_pipe_kwargs(op_name) {
+            check_allowed_kwargs(&kw, allowed, &ctx)?;
+        }
+        check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
+        let op_id = self.scene.next_op();
+        let kind = match op_name {
+            "add" | "union" => BoolOp::Union,
+            "intersect" => BoolOp::Intersect,
+            _ => BoolOp::Difference,
+        };
+        let operand = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?;
+        // A list operand stands for its union: add/cut take every mesh as a tool;
+        // intersect keeps what lies inside any of them.
+        let mut others: Vec<PolyMesh> = match operand {
+            Val::List(items) => mesh_list(items.clone(), &ctx)?,
+            v => vec![v.as_mesh(&ctx)?],
+        };
+        // Added copies keep an instance id (order of at=[...], row-major when nested) for
+        // per-instance texture params; cut/intersect tools must not leak theirs onto the result.
+        let tag = matches!(kind, BoolOp::Union);
+        // `m | add([a, b, ...])`: list items are a copy set, item k numbered after item k-1.
+        if tag && others.len() > 1 && matches!(operand, Val::List(_)) {
+            for o in &mut others {
+                o.faces.iter_mut().for_each(|f| f.inst = f.inst.max(1));
+            }
+        }
+        if !tag {
+            for o in &mut others {
+                o.faces.iter_mut().for_each(|f| f.inst = 0);
+            }
+        }
+        if kind == BoolOp::Intersect && others.len() > 1 {
+            let first = others.remove(0);
+            let (u, _) = sculta_core::boolean::boolean_batch_owned_certified(
+                first,
+                None,
+                &others,
+                BoolOp::Union,
+                None,
+                op_id,
+            )
+            .map_err(|e| format!("{ctx}: {e}"))?;
+            others = vec![u];
+        }
+        let placements = if let Some(at) = kw.get("at") {
+            let pts = at.as_vec3_list(&ctx)?;
+            if pts.len() > MAX_BATCH_POINTS {
+                return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
+            }
+            pts
+        } else {
+            vec![Vec3::ZERO]
+        };
+        if placements.len() * others.len() > MAX_BATCH_POINTS {
+            return Err(format!(
+                "{ctx}: {} tools x {} placements exceeds limit ({MAX_BATCH_POINTS})",
+                others.len(),
+                placements.len()
+            ));
+        }
+        // Added copies number after the target's own copies so ids never collide; the
+        // meshes of a list share one copy and take consecutive id ranges within it.
+        let tool_bb = others.first().map(|o| o.aabb());
+        // A cut whose tools all miss the part removes nothing: measured before the part is consumed.
+        let before = (kind == BoolOp::Difference).then(|| (mesh.signed_volume(), mesh.aabb()));
+        let offset = if tag { mesh.max_inst() } else { 0 };
+        let slots: Vec<u32> = others.iter().map(|o| o.max_inst().max(1)).collect();
+        let stride: u32 = slots.iter().sum();
+        // Walls a cut/intersect leaves behind belong to the target copy they bound.
+        let target_copies = (!tag && mesh.max_inst() != 0).then(|| Arc::clone(&mesh));
+        let res = if placements.len() * others.len() > 1 {
+            let multi = placements.len() > 1;
+            let tools: Vec<PolyMesh> = placements
+                .iter()
+                .enumerate()
+                .flat_map(|(k, &p)| {
+                    let slots = &slots;
+                    others.iter().enumerate().map(move |(i, o)| {
+                        let mut inst = o.clone();
+                        if p.len_sq() > 1e-12 {
+                            inst.translate(p);
+                        }
+                        if tag {
+                            let base: u32 = slots[..i].iter().sum();
+                            if multi {
+                                let first = (k as u32).saturating_mul(stride).saturating_add(base);
+                                inst.faces.iter_mut().for_each(|f| f.inst = first.saturating_add(f.inst.max(1)));
+                            } else {
+                                inst.offset_inst(base);
+                            }
+                            inst.offset_inst(offset);
+                        }
+                        inst
+                    })
+                })
+                .collect();
+            match Arc::try_unwrap(mesh) {
+                Ok(owned) => sculta_core::boolean::boolean_batch_owned_certified(
+                    owned,
+                    known_certs,
+                    &tools,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}")),
+                Err(shared) => sculta_core::boolean::boolean_batch_certified(
+                    &shared,
+                    known_certs,
+                    &tools,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}")),
+            }
+        } else if let (Some(&p), Some(o)) = (placements.first(), others.pop()) {
+            let mut inst = o;
+            if p.len_sq() > 1e-12 {
+                inst.translate(p);
+            }
+            if inst.max_inst() != 0 {
+                inst.offset_inst(offset);
+            }
+            match Arc::try_unwrap(mesh) {
+                Ok(owned) => sculta_core::boolean::boolean_op_owned_certified(
+                    owned,
+                    known_certs,
+                    &inst,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}")),
+                Err(shared) => sculta_core::boolean::boolean_op_certified(
+                    &shared,
+                    known_certs,
+                    &inst,
+                    kind,
+                    None,
+                    op_id,
+                )
+                .map_err(|e| format!("{ctx}: {e}")),
+            }
+        } else {
+            let out = Arc::unwrap_or_clone(mesh);
+            let certs = known_certs.unwrap_or((false, false));
+            Ok((out, certs))
+        };
+        let res = match (res, target_copies) {
+            (Ok((mut out, certs)), Some(target)) => {
+                out.inherit_inst(&target);
+                Ok((out, certs))
+            }
+            (res, _) => res,
+        };
+        // A cut whose tools all miss the part removes nothing: say where they went.
+        if let (Ok((out, _)), Some((v0, pb))) = (&res, before) {
+            let v1 = out.signed_volume();
+            if v0.abs() > 1e-15 && (v0 - v1).abs() <= 1e-9 * v0.abs() {
+                let first = placements.first().copied().unwrap_or(Vec3::ZERO);
+                let tb = tool_bb.unwrap_or(pb);
+                self.scene.eval_warnings.push(format!(
+                    "{ctx}: removed nothing: the tool does not reach the part (first tool z {:.4}..{:.4} after at=, part z {:.4}..{:.4}); at= moves the tool's own origin, so a z0= on the tool adds to at.z",
+                    tb.min.z + first.z,
+                    tb.max.z + first.z,
+                    pb.min.z,
+                    pb.max.z
+                ));
+            }
+        }
+        res
     }
 
     fn apply_pipe_op_inner(
@@ -4222,123 +4462,6 @@ impl<'a> Parser<'a> {
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
         let op_id = self.scene.next_op();
         match op_name {
-            "add" | "union" | "cut" | "sub" | "diff" | "intersect" => {
-                let kind = match op_name {
-                    "add" | "union" => BoolOp::Union,
-                    "intersect" => BoolOp::Intersect,
-                    _ => BoolOp::Difference,
-                };
-                let operand = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?;
-                // A list operand stands for its union: add/cut take every mesh as a tool;
-                // intersect keeps what lies inside any of them.
-                let mut others: Vec<PolyMesh> = match operand {
-                    Val::List(items) => mesh_list(items.clone(), &ctx)?,
-                    v => vec![v.as_mesh(&ctx)?],
-                };
-                // Added copies keep an instance id (order of at=[...], row-major when nested) for
-                // per-instance texture params; cut/intersect tools must not leak theirs onto the result.
-                let tag = matches!(kind, BoolOp::Union);
-                // `m | add([a, b, ...])`: list items are a copy set, item k numbered after item k-1.
-                if tag && others.len() > 1 && matches!(operand, Val::List(_)) {
-                    for o in &mut others {
-                        o.faces.iter_mut().for_each(|f| f.inst = f.inst.max(1));
-                    }
-                }
-                if !tag {
-                    for o in &mut others {
-                        o.faces.iter_mut().for_each(|f| f.inst = 0);
-                    }
-                }
-                if kind == BoolOp::Intersect && others.len() > 1 {
-                    let first = others.remove(0);
-                    let u = sculta_core::boolean::boolean_batch(&first, &others, BoolOp::Union, None, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
-                    others = vec![u];
-                }
-                let placements = if let Some(at) = kw.get("at") {
-                    let pts = at.as_vec3_list(&ctx)?;
-                    if pts.len() > MAX_BATCH_POINTS {
-                        return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
-                    }
-                    pts
-                } else {
-                    vec![Vec3::ZERO]
-                };
-                if placements.len() * others.len() > MAX_BATCH_POINTS {
-                    return Err(format!(
-                        "{ctx}: {} tools x {} placements exceeds limit ({MAX_BATCH_POINTS})",
-                        others.len(),
-                        placements.len()
-                    ));
-                }
-                // Added copies number after the target's own copies so ids never collide; the
-                // meshes of a list share one copy and take consecutive id ranges within it.
-                let tool_bb = others.first().map(|o| o.aabb());
-                let offset = if tag { mesh.max_inst() } else { 0 };
-                let slots: Vec<u32> = others.iter().map(|o| o.max_inst().max(1)).collect();
-                let stride: u32 = slots.iter().sum();
-                let out = if placements.len() * others.len() > 1 {
-                    let multi = placements.len() > 1;
-                    let tools: Vec<PolyMesh> = placements
-                        .iter()
-                        .enumerate()
-                        .flat_map(|(k, &p)| {
-                            let slots = &slots;
-                            others.iter().enumerate().map(move |(i, o)| {
-                                let mut inst = o.clone();
-                                if p.len_sq() > 1e-12 {
-                                    inst.translate(p);
-                                }
-                                if tag {
-                                    let base: u32 = slots[..i].iter().sum();
-                                    if multi {
-                                        let first = (k as u32).saturating_mul(stride).saturating_add(base);
-                                        inst.faces.iter_mut().for_each(|f| f.inst = first.saturating_add(f.inst.max(1)));
-                                    } else {
-                                        inst.offset_inst(base);
-                                    }
-                                    inst.offset_inst(offset);
-                                }
-                                inst
-                            })
-                        })
-                        .collect();
-                    sculta_core::boolean::boolean_batch(&mesh, &tools, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
-                } else if let (Some(&p), Some(o)) = (placements.first(), others.pop()) {
-                    let mut inst = o;
-                    if p.len_sq() > 1e-12 {
-                        inst.translate(p);
-                    }
-                    if inst.max_inst() != 0 {
-                        inst.offset_inst(offset);
-                    }
-                    sculta_core::boolean::boolean_op(&mesh, &inst, kind, None, op_id).map_err(|e| format!("{ctx}: {e}"))?
-                } else {
-                    mesh.clone()
-                };
-                let mut out = out;
-                if !tag {
-                    // Walls a cut/intersect leaves behind belong to the target copy they bound.
-                    out.inherit_inst(&mesh);
-                }
-                // A cut whose tools all miss the part removes nothing: say where they went.
-                if kind == BoolOp::Difference {
-                    let (v0, v1) = (mesh.signed_volume(), out.signed_volume());
-                    if v0.abs() > 1e-15 && (v0 - v1).abs() <= 1e-9 * v0.abs() {
-                        let pb = mesh.aabb();
-                        let first = placements.first().copied().unwrap_or(Vec3::ZERO);
-                        let tb = tool_bb.unwrap_or(pb);
-                        self.scene.eval_warnings.push(format!(
-                            "{ctx}: removed nothing: the tool does not reach the part (first tool z {:.4}..{:.4} after at=, part z {:.4}..{:.4}); at= moves the tool's own origin, so a z0= on the tool adds to at.z",
-                            tb.min.z + first.z,
-                            tb.max.z + first.z,
-                            pb.min.z,
-                            pb.max.z
-                        ));
-                    }
-                }
-                Ok(out)
-            }
             "bevel" => {
                 let sel_s = kw.get("edges").or_else(|| pos.first()).ok_or(format!("{ctx}: missing edges selector"))?.as_str(&ctx)?;
                 let sel = EdgeSelector::parse_simple(sel_s).map_err(|e| format!("{ctx}: {e}"))?;

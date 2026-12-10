@@ -60,6 +60,10 @@ pub enum CadError {
 
 pub type Result<T> = std::result::Result<T, CadError>;
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "PolyMesh (with its geometry certificates) is the common variant; Scene is already boxed"
+)]
 #[derive(Debug, Clone)]
 pub enum LoadedCadInput {
     Mesh(PolyMesh),
