@@ -7,7 +7,7 @@ Recipes checked against photographed CC0 materials (tile 1 m unless said). Tune 
 - Fine grain (`perlin(pos*300)`) barely shows in a render; mid-scale relief (2–20 bumps per tile) makes the look.
 - Bake shading into `base` where the photo has it: dark cracks `*(1 - 0.6*line)`, cavity `h - blur(h, r=0.006)`.
 - One colour per cell, flake or grain: `hash(f.id*7)`.
-- Slope (what `essai` measures) comes from fine relief: add `0.3*fbm(pos*200, oct=2)` to `height`, then scale `depth`.
+- Visible relief (the surface's slope) comes from fine relief: add `0.3*fbm(pos*200, oct=2)` to `height`, then scale `depth`.
 
 ## Leather (tile 0.25 m)
 ```
