@@ -1,0 +1,146 @@
+{
+ "fauteuil": {
+  "tirages": [
+   {
+    "tirage": "nuit_base52e5da3_t1",
+    "fidelite": 8.0,
+    "qualite": 6.0,
+    "tokens": 1251398,
+    "evals": 5,
+    "ratees": 1
+   },
+   {
+    "tirage": "nuit_base52e5da3_t2",
+    "fidelite": 7.0,
+    "qualite": 6.0,
+    "tokens": 1493363,
+    "evals": 8,
+    "ratees": 1
+   },
+   {
+    "tirage": "nuit_base52e5da3_t3",
+    "fidelite": 7.5,
+    "qualite": 6.0,
+    "tokens": 1931038,
+    "evals": 9,
+    "ratees": 3
+   },
+   {
+    "tirage": "nuit_base52e5da3_t4",
+    "fidelite": 8.5,
+    "qualite": 7.5,
+    "tokens": 1475783,
+    "evals": 7,
+    "ratees": 1
+   },
+   {
+    "tirage": "nuit_base52e5da3_t5",
+    "fidelite": null,
+    "qualite": null,
+    "tokens": 1223724,
+    "evals": 8,
+    "ratees": 3
+   }
+  ],
+  "mediane_fidelite": 7.75,
+  "mediane_qualite": 6.0,
+  "mediane_tokens": 1475783,
+  "mediane_ratees": 1
+ },
+ "machine": {
+  "tirages": [
+   {
+    "tirage": "nuit_base52e5da3_t1",
+    "fidelite": 8.0,
+    "qualite": 8.0,
+    "tokens": 1949558,
+    "evals": 11,
+    "ratees": 3
+   },
+   {
+    "tirage": "nuit_base52e5da3_t2",
+    "fidelite": 8.0,
+    "qualite": 7.0,
+    "tokens": 1356812,
+    "evals": 8,
+    "ratees": 2
+   },
+   {
+    "tirage": "nuit_base52e5da3_t3",
+    "fidelite": 8.0,
+    "qualite": 7.5,
+    "tokens": 945687,
+    "evals": 5,
+    "ratees": 1
+   },
+   {
+    "tirage": "nuit_base52e5da3_t4",
+    "fidelite": 8.5,
+    "qualite": 7.0,
+    "tokens": 535017,
+    "evals": 5,
+    "ratees": 1
+   },
+   {
+    "tirage": "nuit_base52e5da3_t5",
+    "fidelite": null,
+    "qualite": null,
+    "tokens": 742827,
+    "evals": 7,
+    "ratees": 2
+   }
+  ],
+  "mediane_fidelite": 8.0,
+  "mediane_qualite": 7.25,
+  "mediane_tokens": 945687,
+  "mediane_ratees": 2
+ },
+ "roulette": {
+  "tirages": [
+   {
+    "tirage": "nuit_base52e5da3_t1",
+    "fidelite": 7.5,
+    "qualite": 7.0,
+    "tokens": 2171709,
+    "evals": 9,
+    "ratees": 3
+   },
+   {
+    "tirage": "nuit_base52e5da3_t2",
+    "fidelite": 8.0,
+    "qualite": 7.5,
+    "tokens": 1897980,
+    "evals": 9,
+    "ratees": 4
+   },
+   {
+    "tirage": "nuit_base52e5da3_t3",
+    "fidelite": 8.5,
+    "qualite": 7.5,
+    "tokens": 1490426,
+    "evals": 7,
+    "ratees": 3
+   },
+   {
+    "tirage": "nuit_base52e5da3_t4",
+    "fidelite": 7.0,
+    "qualite": 6.0,
+    "tokens": 4020634,
+    "evals": 12,
+    "ratees": 5
+   },
+   {
+    "tirage": "nuit_base52e5da3_t5",
+    "fidelite": null,
+    "qualite": null,
+    "tokens": 2055768,
+    "evals": 10,
+    "ratees": 5
+   }
+  ],
+  "mediane_fidelite": 7.75,
+  "mediane_qualite": 7.25,
+  "mediane_tokens": 2055768,
+  "mediane_ratees": 4
+ }
+}

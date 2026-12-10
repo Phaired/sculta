@@ -68,6 +68,8 @@ left; the failures moved to `bevel`/`bulge` on the one body (`results/ember_faut
 "rigid, cubic"). Of the failures replayed, one was the engine's (a zero-area triangle where a bevel ends on a
 face, fixed after this run); `results/ember_fauteuil9.median.json`.
 
+`nuit_base52e5da3_t1..5` against `nuit_ca75055_t1..5` (five draws per binary on the armchair, slot machine and roulette, `outils/lancer_tirages.sh`): the OpenRouter key hit its limit while `juge3` scored them, so 8 of the 30 runs carry no score (`"erreur": true` in their `j3_*.jsonl`); scores are medians of the 3 or 4 scored draws, tokens and failed evals medians of all 5. Medians in `results/ember_nuit_*.median.json`. They will be scored again when the key is topped up.
+
 Files:
 
 - `prompts/steps.md`, `prompts/goal.md`, `prompts/goal_verdict.md`: the briefs as measured (French);

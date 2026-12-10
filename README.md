@@ -505,6 +505,16 @@ One agent per object models it from scratch with the `sculta` CLI, renders it an
 - **Failed evals of those three runs** (11, replayed): unions of rounded or swollen parts that touch almost tangent (5) and a loft whose walls cross (1), both answered with the place and the fix but not something the engine can avoid; a `bulge` that folds the surface where parts meet (3, answered); `allow(...)` on a line of its own (1, now accepted: it applies to the parts after it); `inst("leg", ...)` naming a part by string (1, now accepted). The repeat guard also forgets a failure when the binary is rebuilt.
 - **Failed evals of the second three runs** (12, replayed): no tangent union left, the agents built one body as told. `bulge` folding the body (5): one cause was the engine's, proven by a correct hand-written block armchair (bevel, two cuts, `bulge`) that folded since the bevel change; vertices a hair from a held seam now move at most half their distance to it, which also saves one of the five. The other 4 and the rest have no correct script that fails, so they count as agent geometry: `bevel(all)` over a union of cylinders and spheres (3), unions with coincident or tangent pieces such as a sphere on a tube end of the same radius (3), and a bevel too wide for the gaps between edges (1).
 - **Tapered, smooth tubes** (`tube(r=[...], smooth=true)`), replayed on the 4 objects with stems, roots, a spout and springs (4 objects, judge ±1): fidelity 8.5 → 9.1, quality 7.5 → 7.9, tokens +25% (longer, more detailed scripts; no new error).
+- **Five draws per object, start of day against end of day** (Muse Ember 1.1, binaries 52e5da3 and ca75055, median of the draws; the OpenRouter key ran out during judging, so 8 of the 30 runs have no score yet: scores are medians of 3 or 4 draws, tokens and failed evals of 5; the missing ones will be judged again). Fidelity/quality, tokens, failed evals:
+
+  | Object | 52e5da3 | ca75055 |
+  |---|---|---|
+  | armchair | 7.75/6, 1.48M, 1 | 7/6.25, 1.58M, 2 |
+  | slot machine | 8/7.25, 0.95M, 2 | 8/7, 1.03M, 0 |
+  | roulette | 7.75/7.25, 2.06M, 4 | 7.5/7, 1.43M, 0 |
+
+  The scores do not separate the two engines. The gain is in failed evals: none on the roulette and the slot machine (4 and 2 before), 2 on the armchair (1 before), and the roulette took 31% fewer tokens. Per-draw numbers: `results/ember_nuit_*.median.json`.
+- **Recipes for round objects, measured and dropped** (Claude Sonnet sub-agents as both agents and judge, not Ember: 3 objects × 3 draws × 2 specs, judged blind from renders made the same way). A spec with a worked car body (two rounded `extrude2d` side profiles) and `revolve(round=)` for basins scored lower than the spec without them: car form 5 against 7, pedestal sink 6 against 8, bottle 7 against 6 (noise), at the same tokens. Without the recipe the agents lofted rounded plan sections and smoothed them, which reads rounder than the recipe; with it they copied the flat profiles. The recipe stayed out.
 
 ## Limits
 
