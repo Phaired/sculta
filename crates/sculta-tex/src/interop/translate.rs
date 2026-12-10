@@ -132,8 +132,13 @@ impl<'a> Tr<'a> {
     /// Translates every statement of `prog` (`set`: param overrides as for `--set`). The
     /// values of [`OUTPUTS`] are then read with [`Tr::get`].
     pub fn run(prog: &'a Program, set: &[(String, Value)]) -> Self {
+        Self::run_with(prog, set, 1.0)
+    }
+
+    /// [`Tr::run`] with the default `uv_tile` (UV units per repeat, see [`Graph::uv`]).
+    pub fn run_with(prog: &'a Program, set: &[(String, Value)], uv_tile: f32) -> Self {
         let mut t = Tr {
-            g: Graph::default(),
+            g: Graph::with_uv_tile(uv_tile),
             defs: prog.defs.iter().map(|d| (d.name.clone(), d)).collect(),
             scopes: vec![HashMap::new()],
             hint: String::new(),
@@ -326,9 +331,14 @@ impl<'a> Tr<'a> {
         if let Some(v) = &self.uv {
             return v.clone();
         }
-        // `.ftex` uv runs down the image (v = 0 on top), MaterialX texcoord runs up
+        // `.ftex` uv runs down the image (v = 0 on top), MaterialX texcoord runs up; the flip
+        // comes after `place2d` so the graph keeps the phase of the images under `uv_tile`
         let h = std::mem::replace(&mut self.hint, "uv".into());
-        let tc = self.node("texcoord", 2, vec![int("index", 0)]);
+        let tc = Val::Node {
+            name: self.g.uv(),
+            w: 2,
+            k: None,
+        };
         let m = self.node(
             "multiply",
             2,

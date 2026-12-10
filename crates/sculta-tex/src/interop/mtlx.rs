@@ -1,5 +1,9 @@
 //! MaterialX 1.39 document: one nodegraph, an `open_pbr_surface` material and a
 //! `standard_surface` fallback material sharing it, and a displacement shader.
+//!
+//! Texture coordinates: every image and the procedural `uv` read one `texcoord` -> `place2d`
+//! whose `scale` is the nodegraph input `uv_tile`, in metres per repeat of the texture for a
+//! mesh whose UVs are in metres (see [`super`]).
 
 use super::xml::Xml;
 use std::collections::{HashMap, HashSet};
@@ -59,8 +63,15 @@ pub struct Graph {
     pub iface: Vec<Iface>,
     /// (output name, type, node name).
     pub outputs: Vec<(String, &'static str, String)>,
+    /// Default of the `uv_tile` input: UV units per repeat (metres for metric UVs; 0 = 1).
+    pub uv_tile: f32,
+    /// The `place2d` node all the texture coordinates read, once created.
+    placed: Option<String>,
     used: HashSet<String>,
 }
+
+/// Name of the nodegraph input holding the UV length of one texture repeat.
+pub const UV_TILE: &str = "uv_tile";
 
 /// Literal text of `v` (components separated by `, `).
 pub fn lit(v: &[f32]) -> String {
@@ -74,6 +85,14 @@ pub fn lit(v: &[f32]) -> String {
 }
 
 impl Graph {
+    /// An empty graph whose `uv_tile` input defaults to `uv_tile` (see [`Graph::uv`]).
+    pub fn with_uv_tile(uv_tile: f32) -> Self {
+        Graph {
+            uv_tile,
+            ..Graph::default()
+        }
+    }
+
     /// A name not used yet in the graph, from `hint` (already a valid identifier).
     pub fn fresh(&mut self, hint: &str) -> String {
         let mut name = hint.to_string();
@@ -84,6 +103,44 @@ impl Graph {
         }
         self.used.insert(name.clone());
         name
+    }
+
+    /// The texture coordinate of the material: `texcoord` divided by the `uv_tile` input
+    /// (`place2d`), created on first use. Images and the procedural graph all read it, so a
+    /// change of `uv_tile` moves them together.
+    pub fn uv(&mut self) -> String {
+        if let Some(n) = &self.placed {
+            return n.clone();
+        }
+        let t = if self.uv_tile > 0.0 {
+            self.uv_tile
+        } else {
+            1.0
+        };
+        let iname = self.fresh(UV_TILE);
+        self.iface.push(Iface {
+            name: iname.clone(),
+            ty: "vector2",
+            value: lit(&[t, t]),
+            range: None,
+        });
+        let tc = self.add(
+            "uv_texcoord",
+            "texcoord",
+            "vector2",
+            vec![Input::new("index", "integer", Src::Val("0".into()))],
+        );
+        let p = self.add(
+            "uv_place2d",
+            "place2d",
+            "vector2",
+            vec![
+                Input::new("texcoord", "vector2", Src::Node(tc)),
+                Input::new("scale", "vector2", Src::Iface(iname)),
+            ],
+        );
+        self.placed = Some(p.clone());
+        p
     }
 
     /// Adds a node, returns its name.

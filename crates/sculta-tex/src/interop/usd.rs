@@ -3,6 +3,10 @@
 //! (2,2,2,1) bias (-1,-1,-1,0)), plus emission, opacity and displacement when present.
 //! One deviation: `inputs:varname` is a `string`, as UsdPrimvarReader declares it (`usdchecker`
 //! rejects hypbr's `token`).
+//!
+//! Scale: a `UsdTransform2d` ("UvTransform") sits between the PrimvarReader and every
+//! texture; its `scale` is the number of texture repeats per UV unit, i.e. 1 / the
+//! MaterialX `uv_tile` (UsdTransform2d multiplies, MaterialX `place2d` divides).
 
 use super::xml::ident;
 
@@ -13,6 +17,8 @@ pub struct UsdOpts {
     /// Emission map and its strength (> 1: the map is normalised by it).
     pub emit: Option<f32>,
     pub opacity: bool,
+    /// Texture repeats per UV unit (`UsdTransform2d` scale; 0 = 1).
+    pub uv_repeat: f32,
 }
 
 fn texture(
@@ -37,7 +43,7 @@ fn texture(
         ));
     }
     out.push_str(&format!(
-        "            token inputs:wrapS = \"repeat\"\n            token inputs:wrapT = \"repeat\"\n            float2 inputs:st.connect = <{root}/PrimvarReader.outputs:result>\n            {output}\n        }}\n"
+        "            token inputs:wrapS = \"repeat\"\n            token inputs:wrapT = \"repeat\"\n            float2 inputs:st.connect = <{root}/UvTransform.outputs:result>\n            {output}\n        }}\n"
     ));
 }
 
@@ -76,6 +82,10 @@ pub fn document(name: &str, o: &UsdOpts) -> String {
         s.push_str("            token outputs:displacement\n");
     }
     s.push_str("        }\n\n        def Shader \"PrimvarReader\"\n        {\n            uniform token info:id = \"UsdPrimvarReader_float2\"\n            string inputs:varname = \"st\"\n            float2 outputs:result\n        }\n");
+    let k = if o.uv_repeat > 0.0 { o.uv_repeat } else { 1.0 };
+    s.push_str(&format!(
+        "\n        def Shader \"UvTransform\"\n        {{\n            uniform token info:id = \"UsdTransform2d\"\n            float2 inputs:in.connect = <{root}/PrimvarReader.outputs:result>\n            float2 inputs:scale = ({k}, {k})\n            float2 outputs:result\n        }}\n"
+    ));
     texture(
         &mut s,
         &root,

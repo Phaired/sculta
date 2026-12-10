@@ -43,7 +43,11 @@ pub(super) fn bake_material(
         .map(|(k, l)| (k.clone(), l.iter().map(tex_value).collect()))
         .collect();
     let seed = tex.seed;
-    let tile_m = if tex.tile > 0.0 { tex.tile } else { 0.5 };
+    let tile_m = if tex.tile > 0.0 {
+        tex.tile
+    } else {
+        super::DEFAULT_TILE_M
+    };
     let tile_len = tile_m;
     let build_set = |s: u32, set: &[(String, Value)]| {
         let mut c = crate::build_with(&src, s, set).map_err(|e| e.to_string())?;
