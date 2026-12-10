@@ -274,3 +274,21 @@ fn a_hole_cut_through_a_tapered_beveled_block_stays_watertight() {
         }
     }
 }
+
+#[test]
+fn a_rounded_outline_does_not_depend_on_its_first_point() {
+    // a 0.1 wide slot rounded with round=0.05 (a pill): when the outline started on a corner of
+    // a short side, the two arcs meeting at the middle of the closing segment left the same point
+    // twice, a micro-sliver that a later bevel(top_rim) folded through the top face
+    let pill = |pts: &str| format!("a = extrude2d({pts},0,0.05,round=0.05) | bevel(top_rim,0.005)");
+    let first = eval(&pill("[(0,0),(0.1,0),(0.1,0.3),(0,0.3)]")).unwrap_or_else(|e| panic!("{e}"));
+    for pts in ["[(0,0.3),(0,0),(0.1,0),(0.1,0.3)]", "[(0,0),(0.3,0),(0.3,0.2),(0.1,0.2),(0.1,0.1),(0,0.1)]"] {
+        let src = pill(pts);
+        let obs = eval(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert!(obs.ok, "{src}: {}", obs.text);
+        assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
+        assert_eq!(obs.parts["a"].degenerate_faces, 0, "{src}: {}", obs.text);
+    }
+    let again = eval(&pill("[(0,0.3),(0,0),(0.1,0),(0.1,0.3)]")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(first.parts["a"].verts, again.parts["a"].verts, "{}", again.text);
+}

@@ -985,6 +985,10 @@ fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn
     }
     // an arc that runs to an open end lands on it: keep one of the two
     out.dedup_by(|q, p| (*q - *p).len() < 1e-9 * (1.0 + p.len()));
+    // so do the last arc and the first one of a loop when the segment between them is used up
+    while closed && out.len() > 3 && (out[out.len() - 1] - out[0]).len() < 1e-9 * (1.0 + out[0].len()) {
+        out.pop();
+    }
     (out, shrunk)
 }
 
