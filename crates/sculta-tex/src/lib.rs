@@ -4,7 +4,8 @@
 //! - [`bake_glb`]: bakes the `mat(tex=...)` materials of a Sculta GLB into embedded PBR images;
 //! - [`average_color`]: flat colour of a texture for formats without images (STEP, 3MF);
 //! - [`preview`]: textured software renderer (IBL, shadows, ACES);
-//! - [`check`] / [`write_textures`]: authoring helpers (`sculta tex`).
+//! - [`check`] / [`write_textures`]: authoring helpers (`sculta tex`);
+//! - [`interop`]: MaterialX / OpenUSD files next to the baked maps ([`write_textures_with`]).
 //!
 //! Ported from the standalone forma-tex crate.
 pub mod ao;
@@ -22,6 +23,7 @@ pub mod font;
     reason = "ported from forma-tex: checked invariants"
 )]
 pub mod glb;
+pub mod interop;
 pub mod library;
 pub mod natural;
 pub mod noise;
@@ -545,6 +547,19 @@ pub fn write_textures(
     size: u32,
     out: &Path,
 ) -> Result<Vec<String>, String> {
+    write_textures_with(src, seeds, set, size, out, &interop::Export::default())
+}
+
+/// [`write_textures`], plus the standard files `ex` asks for in each seed directory
+/// (MaterialX, OpenUSD and their hypbr-named maps, see [`interop`]).
+pub fn write_textures_with(
+    src: &str,
+    seeds: &[u32],
+    set: &[(String, Value)],
+    size: u32,
+    out: &Path,
+    ex: &interop::Export,
+) -> Result<Vec<String>, String> {
     let mut lines = vec![];
     let mut done = vec![];
     for &s in seeds {
@@ -579,6 +594,17 @@ pub fn write_textures(
             px.and_then(|p| bake::text_warning(&format!("seed {s}"), p))
                 .map(|w| format!("WARN tex: {w}")),
         );
+        if ex.any() {
+            lines.extend(interop::write(
+                src,
+                set,
+                &c,
+                &img,
+                &dir,
+                ex,
+                s == seeds[0],
+            )?);
+        }
         if done.is_empty() {
             lines.extend(aspect_warning(&c, set));
         }
