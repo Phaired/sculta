@@ -84,6 +84,19 @@ rough = mix(0.45, 0.85, rust)
 ```
 Worn paint on boards: stretch the mask along the grain, `fbm(pos*vec(4,40))`, wood showing through.
 
+## Roof tiles: rounded ribs, rows not aligned
+One tile per cell; shift each column so rows do not form a grid. Relief is the rib, not the joint.
+```
+depth 60 mm
+p = pos*vec(19, 11)
+t = tiles(p + vec(0, 0.25*hash(floor(p.x)*3.7)), mortar=0.01)
+tx = abs(t.local.x - 0.5)*2
+lap = smoothstep(0, 0.12, t.local.y) * (0.75 + 0.25*t.local.y)
+rib = sqrt(clamp(1 - tx*tx, 0, 1))
+base = mix(#8e4f3a, #a8664a, fbm(pos*5, oct=4)) * (0.92 + 0.16*hash(t.id*7.31)) * (0.7 + 0.3*rib) * (0.9 + 0.1*lap)
+height = 0.75*rib + 0.12*lap + 0.02*fbm(pos*200, oct=2)
+```
+
 ## Terrazzo: angular chips
 ```
 v = voronoi(warp(pos*110, amount=0.15, oct=2))
