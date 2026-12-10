@@ -594,6 +594,14 @@ pub fn write_textures_with(
         );
         if ex.any() {
             lines.extend(interop::write(src, set, &c, &img, &dir, ex, s == seeds[0])?);
+            if c.uses_mesh {
+                let first = s == seeds[0];
+                // the flat maps are written: a failed reference bake is a warning, not an error
+                match interop::scene::reference(src, s, set, size, &dir, ex, first) {
+                    Ok(l) => lines.extend(l),
+                    Err(e) => lines.push(format!("WARN tex: reference part not baked: {e}")),
+                }
+            }
         }
         if done.is_empty() {
             lines.extend(aspect_warning(&c, set));

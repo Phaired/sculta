@@ -35,6 +35,9 @@ pub struct Export {
     pub usd: bool,
     /// Material name (the `.ftex` file stem), made a valid identifier.
     pub name: String,
+    /// The `.ftex` file, when there is one: a texture reading mesh inputs is also baked on a
+    /// reference part from it (see [`scene::reference`]), its relative names resolving there.
+    pub source: Option<std::path::PathBuf>,
 }
 
 impl Export {
@@ -382,12 +385,12 @@ pub(crate) fn write(
     Ok(lines)
 }
 
-/// The warnings for outputs kept as images: functions with no MaterialX equivalent, and, apart,
-/// mesh inputs (`edge`, `wpos`, `fid`...), which a lone texture cannot know: its maps are
-/// rendered on a flat square (edge 0, one facet...), so they differ from the model's bake.
+/// The warnings for outputs kept as images: functions with no MaterialX equivalent. Mesh
+/// inputs (`edge`, `wpos`, `fid`...), which a lone texture cannot know, get their own warning
+/// with the reference part (see [`scene::reference`]).
 fn missing_warnings(image_outputs: &[&str], missing: &translate::Missing) -> Vec<String> {
     let is_mesh = |m: &str| crate::eval::MESH.iter().any(|(n, _, _)| *n == m);
-    let (mesh, other): (Vec<&String>, Vec<&String>) = missing.iter().partition(|m| is_mesh(m));
+    let other: Vec<&String> = missing.iter().filter(|m| !is_mesh(m)).collect();
     let join = |v: &[&String]| v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ");
     let mut out = vec![];
     if !other.is_empty() {
@@ -395,12 +398,6 @@ fn missing_warnings(image_outputs: &[&str], missing: &translate::Missing) -> Vec
             "WARN mtlx: {} kept as baked images, no MaterialX equivalent for: {} (translated outputs use standard MaterialX noise: same graph, not the same look)",
             image_outputs.join(", "),
             join(&other)
-        ));
-    }
-    if !mesh.is_empty() {
-        out.push(format!(
-            "WARN mtlx: reads mesh inputs ({}): these maps are rendered on a flat square, not on the model, so worn edges, facets and normals differ from the GLB bake; use the textures baked into the model's GLB for the true look",
-            join(&mesh)
         ));
     }
     out

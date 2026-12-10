@@ -121,7 +121,10 @@ const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [
                      \x20 --mtlx    also <out>/sNN/material.mtlx (MaterialX 1.39: OpenPBR + standard_surface over hypbr-named maps\n\
                      \x20           albedo_delit, normal, roughness, metallic, ao, height16) and material_procedural.mtlx, where the\n\
                      \x20           outputs with a MaterialX equivalent are a nodegraph (same graph, standard noise: not the same look)\n\
-                     \x20 --usd     also <out>/sNN/material.usda (UsdPreviewSurface over the same maps)";
+                     \x20 --usd     also <out>/sNN/material.usda (UsdPreviewSurface over the same maps)\n\
+                     \x20 mesh inputs (edge, fid, n...): with --mtlx/--usd, also <out>/sNN/reference.{glb,usda} and\n\
+                     \x20           reference_maps/: the texture baked on a reference beveled cube; a model's exact\n\
+                     \x20           bake: sculta eval --out model.glb --usd --mtlx model.sculta";
 
 fn seeds(s: &str) -> Option<Vec<u32>> {
     if let Some((a, b)) = s.split_once("..") {
@@ -198,6 +201,7 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
         println!("OK {file}: {info}");
         return Ok(());
     }
+    ex.source = Some(PathBuf::from(&file));
     ex.name = Path::new(&file).file_stem().map_or("material".into(), |s| s.to_string_lossy().into_owned());
     for l in sculta_tex::write_textures_with(&src, &sd, &set, size, &out, &ex).map_err(|e| (1, format!("{file}: {e}")))? {
         println!("{l}");

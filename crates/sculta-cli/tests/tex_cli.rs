@@ -379,3 +379,23 @@ fn eval_writes_scene_usd_and_mtlx_over_the_baked_images() {
     assert!(!ok && err.contains("--out model.glb"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "tex")]
+#[test]
+fn lone_texture_reading_mesh_inputs_is_baked_on_a_reference_cube() {
+    let dir = tmp("reference");
+    std::fs::create_dir_all(dir.join("kit")).expect("kit dir");
+    std::fs::write(dir.join("kit/worn.ftex"), "size 128\nparam tint = #2f5a3a\ne = 1 - smoothstep(0.004, 0.02, edge)\nbase = mix(tint, rgb(0.55, 0.38, 0.22), e*0.7)\n").expect("write ftex");
+    let (ok, out, err) = sculta(&dir, &["tex", "kit/worn.ftex", "--out", "o", "--usd"]);
+    assert!(ok, "{out}{err}");
+    assert_eq!(out.matches("WARN tex: reads mesh inputs (edge)").count(), 1, "{out}");
+    assert!(out.contains("reference beveled cube") && out.contains("sculta eval --out model.glb --usd --mtlx"), "{out}");
+    for f in ["material.usda", "reference.glb", "reference.usda"] {
+        assert!(dir.join("o/s01").join(f).is_file(), "{f}: {out}");
+    }
+    let usda = std::fs::read_to_string(dir.join("o/s01/reference.usda")).expect("usda");
+    for a in usda.split('@').skip(1).step_by(2) {
+        assert!(dir.join("o/s01").join(a).is_file(), "{a}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
