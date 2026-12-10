@@ -1006,8 +1006,12 @@ fn plane_meet_point(v: &[Vec3; 3], d: [f64; 3], r: u8) -> Vec3 {
 const ARR_MERGE: f64 = 1e-6;
 /// Distance at which a point counts as lying on a line in the arrangement split.
 const ARR_ON_LINE: f64 = 1e-9;
-/// Most points one triangle's arrangement may hold before the plane splitter takes over.
-const ARR_MAX_POINTS: usize = 192;
+/// Most points one triangle's arrangement may hold before the plane splitter takes over. Kept
+/// high: one large face crossed by a detailed tool (a letter on a plate) easily holds a few hundred,
+/// and the plane splitter on that one triangle leaves T-junctions against its exactly split
+/// neighbours that the cleanup cannot always close. The merge scan below is quadratic in this
+/// count, yet near the cap the split still beats the plane splitter it replaces.
+const ARR_MAX_POINTS: usize = 4096;
 
 /// Points that split the edges of `t` longer than `split_len` and touching `near` (the other
 /// operand's bounds) into equal pieces (seam edges of a localized rebuild excepted). They depend only on the edge, from its lexicographically

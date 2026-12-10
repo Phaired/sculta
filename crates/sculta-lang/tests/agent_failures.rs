@@ -320,3 +320,25 @@ fn a_chamfer_all_round_on_united_boxes_keeps_its_width() {
     assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
     assert!(!obs.text.contains("clamped"), "{src}: {}", obs.text);
 }
+
+#[test]
+fn a_letter_sunk_halfway_into_a_plate_unites_closed() {
+    // the letter stands half out of the plate's top face: one of that face's two triangles held
+    // more crossing points than the exact split took, fell back to the plane splitter, and its
+    // T-junctions against the exactly split other half left a pinched vertex at the A's apex
+    let vol = |src: &str| {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        let obs = eval_script(&mut s, Dialect::Pipe, src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert!(obs.ok, "{src}: {}", obs.text);
+        assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
+        s.get_part("a").expect("a").signed_volume()
+    };
+    for (letter, x) in [("A", -0.01), ("A", -0.025), ("K", 0.02)] {
+        let letter_vol = vol(&format!("a = text3d(\"{letter}\", height=0.05, depth=0.01)"));
+        let src = format!("a = box(0.3,0.1,0.02) | add(text3d(\"{letter}\", height=0.05, depth=0.01), at=({x},0,0.005))");
+        let want = 0.3 * 0.1 * 0.02 + 0.5 * letter_vol;
+        let got = vol(&src);
+        assert!((got - want).abs() < 1e-9 * want, "{src}: volume {got}, want {want}");
+    }
+}
