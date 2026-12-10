@@ -1,7 +1,7 @@
 //! sculta: Unix-composable headless 3D modeling CLI for AI agents.
 //!
 //! Usage:
-//!   sculta eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--render PNG] [--draw SVG] [file|-]
+//!   sculta eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--pivot origin|center|base] [--smooth DEG] [--out FILE] [--usd] [--mtlx] [--render PNG] [--draw SVG] [file|-]
 //!   sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso | --camera FILE] --out preview.png [file|-]
 //!   sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   sculta inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>
@@ -38,7 +38,7 @@ fn print_help() {
         "sculta {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           sculta eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--camera FILE] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--allow-floating] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json|--verdict] [--dialect pipe|compact] [file|-]\n\
+           sculta eval [--scene] [--out FILE] [--usd] [--mtlx] [--render PNG] [--view VIEW] [--camera FILE] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--allow-floating] [--profile general|mechanical|print] [--raw-box] [--pivot origin|center|base] [--smooth DEG] [--json|--verdict] [--dialect pipe|compact] [file|-]\n\
            sculta lint [--unit UNIT] [--profile general|mechanical|print] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--contact-tolerance LEN] [--report-disjoint] [--json] [--dialect pipe|compact] [file|-]\n\
            sculta render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso | --camera FILE] --out preview.png [file|-]\n\
            sculta draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
@@ -58,6 +58,9 @@ fn print_help() {
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --usd, --mtlx         With --out x.glb: also x.usda (whole scene, UsdPreviewSurface) and/or\n\
+                                 x_maps/<material>.mtlx (OpenPBR), over the GLB's own baked images\n\
+                                 (x_maps/); feature \"tex\"\n\
            --draft               Fast texture bake while iterating: images <=512 px, aa 1\n\
                                  (~10x faster on fur); drop it for the final GLB\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
@@ -352,6 +355,8 @@ fn main() {
     let mut export_settings = sculta_core::ExportSettings::default();
     let mut strict = true;
     let mut draft = false;
+    // `--usd` / `--mtlx`: the scene (USD) and its materials (MaterialX) next to the baked GLB.
+    let (mut scene_usd, mut scene_mtlx) = (false, false);
     let mut allow_fs_import = true;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
@@ -561,6 +566,18 @@ fn main() {
                 export_settings.smooth_deg = Some(deg.min(180.0));
                 i += 2;
             }
+            "--usd" | "--mtlx" if !is_render_cmd && !is_draw_cmd => {
+                if !cfg!(feature = "tex") {
+                    eprintln!("ERR: {} needs a build with feature \"tex\"", args[i]);
+                    process::exit(2);
+                }
+                if args[i] == "--usd" {
+                    scene_usd = true;
+                } else {
+                    scene_mtlx = true;
+                }
+                i += 1;
+            }
             arg if arg.starts_with('-') && arg != "-" => {
                 eprintln!("ERR: unknown flag '{arg}'. Run `sculta --help`.");
                 process::exit(2);
@@ -576,6 +593,12 @@ fn main() {
         }
     }
 
+    if (scene_usd || scene_mtlx) && !out_path.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"))) {
+        eprintln!("ERR: --usd / --mtlx are written from the baked GLB: add --out model.glb (writes model.usda and model_maps/ next to it)");
+        process::exit(2);
+    }
+    #[cfg(not(feature = "tex"))]
+    let _ = (scene_usd, scene_mtlx);
     if is_render_cmd && render_path.is_none() {
         eprintln!("ERR: `sculta render` requires `--out preview.png`");
         process::exit(2);
@@ -745,6 +768,13 @@ fn main() {
                             let _ = std::fs::remove_file(out);
                             fail_output(format!("tex: {e}"))
                         }
+                    }
+                }
+                #[cfg(feature = "tex")]
+                if scene_usd || scene_mtlx {
+                    match tex::scene_files(out, scene_usd, scene_mtlx) {
+                        Ok(lines) => lines.iter().for_each(|l| eprintln!("{l}")),
+                        Err(e) => fail_output(format!("usd/mtlx: {e}")),
                     }
                 }
             }
