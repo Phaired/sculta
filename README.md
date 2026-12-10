@@ -460,6 +460,36 @@ The loop that produced the palette:
 3. **Check.** `sculta tex m.ftex --check` names the line of each error and suggests a fix (`did you mean 'fbm'?`).
 4. **Look.** `--seeds 1..4` writes a contact sheet; `sculta tex preview scene.glb out.png` renders a baked GLB, PBR-lit, without a GPU.
 
+## Interop: MaterialX / OpenPBR / USD
+
+`.ftex` is the short form an agent writes; what leaves Sculta is standard.
+
+```
+sculta tex wood.ftex --mtlx --usd --out wood/
+```
+
+Next to the baked maps, each seed folder gets:
+
+- **Maps** named like hypbr's `materialx` and `usd` targets: `albedo_delit.png`, `normal.png` (OpenGL +Y), `roughness.png`, `metallic.png`, `ao.png`, `height16.png` (16-bit), plus `emission.png` / `opacity.png` when used.
+- **`material.mtlx`**: MaterialX 1.39 with an `open_pbr_surface` material and a `standard_surface` fallback, displacement from the height map.
+- **`material.usda`**: a `UsdPreviewSurface` material.
+- **`material_procedural.mtlx`**: a real nodegraph for the outputs whose whole expression has a standard node (arithmetic, `mix`, `smoothstep`, `ramp`, params; `noise` → `noise3d`, `fbm` → `fractal3d`, `voronoi` → `worleynoise2d`). Outputs that use anything else (bricks, text, strata, creases…) keep their baked image, and one warning names the functions.
+
+Checked on the 71 materials of the repository, the city kit and the spec recipes:
+
+- every `.mtlx` passes MaterialX 1.39.4 `validate()` and GLSL generation;
+- every `.usda` passes `usdchecker`;
+- every material imports into Blender 5.3 with all its maps.
+
+Procedural coverage: 24 full graphs, 4 partial, 43 baked only. Size in o200k tokens, against 13,516 for the `.ftex`: 3.9× for the baked `.mtlx`, 4.7× for the `.usda`, 15× for the procedural graphs (57,501 against 3,812). That gap is why agents write `.ftex` and the standard files are generated.
+
+Limits:
+
+- **Look, not pixels.** A procedural graph has the same structure as the `.ftex`, but MaterialX noise is a different function, so the result is close, not identical.
+- **Mesh inputs.** A texture that reads the mesh (`edge`, `wpos`, `fid`, `n`, `curv`…) is exported on a flat square and warns: its true look is the bake inside the model's GLB.
+- **Scale.** The GLB repeats a texture per metre; the exported material holds one tile per UV square.
+- **Not exported yet.** Sheen, coat, fur shells and unlit looks; AO is white.
+
 ## Benchmark: .ftex vs Blender nodes
 
 The same model wrote four materials (leather, brick, oak and rust) twice each: once as `.ftex`, and once as a bpy script that builds Blender shader nodes. Every case had three independent trials with identical prompts. Each file was run to a GLB and checked with the Khronos validator, then a blind judge scored the renders. These are our own measurements, not an independent audit: M1 Max, Blender 5.3.1. Protocol, scripts, every generated file and the raw JSON: [`bench/tex-vs-bpy`](bench/tex-vs-bpy). The first run, made with Blender 3.0, is kept there too.
