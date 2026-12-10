@@ -796,7 +796,12 @@ fn main() {
                     write_stdout_line(&rep.full_text());
                 }
             } else if verdict {
-                let line = verdict_json(&obs, &floating, textured, tex_kb);
+                let helpers: Vec<String> = if export_scene && wrote_any {
+                    scene.consumed_helper_names().into_iter().map(String::from).collect()
+                } else {
+                    Vec::new()
+                };
+                let line = verdict_json(&obs, &floating, &helpers, textured, tex_kb);
                 if line.starts_with("{\"ok\":false") || line.contains("\"ok\":false") {
                     memo_record(&line, if strict && !obs.ok { 3 } else { 0 });
                 }
@@ -938,8 +943,15 @@ fn err_json(msg: &str, verdict: bool) -> String {
 }
 
 /// `--verdict` success: one short JSON line instead of the per-part observation: ok, part
-/// count, parts that are not watertight, floating parts, warnings, and the baked texture weight.
-fn verdict_json(obs: &sculta_core::Observation, floating: &[String], textured: bool, tex_kb: Option<u64>) -> String {
+/// count, parts that are not watertight, floating parts, operands --scene writes twice, warnings,
+/// and the baked texture weight.
+fn verdict_json(
+    obs: &sculta_core::Observation,
+    floating: &[String],
+    helpers: &[String],
+    textured: bool,
+    tex_kb: Option<u64>,
+) -> String {
     let leaky: Vec<&str> = obs.parts.iter().filter(|(_, p)| !p.watertight).map(|(n, _)| n.as_str()).collect();
     let warn: Vec<String> = obs.warnings.iter().take(3).map(|w| w.chars().take(160).collect()).collect();
     let mut v = serde_json::json!({
@@ -952,6 +964,11 @@ fn verdict_json(obs: &sculta_core::Observation, floating: &[String], textured: b
     }
     if !floating.is_empty() {
         v["floating"] = floating.into();
+    }
+    // parts already inside another (a boolean's operands) that --scene writes a second time
+    if !helpers.is_empty() {
+        v["exported_twice"] = helpers.into();
+        v["exported_twice_fix"] = "name them with a leading '_' or del() them".into();
     }
     if !warn.is_empty() {
         v["warn"] = warn.into();

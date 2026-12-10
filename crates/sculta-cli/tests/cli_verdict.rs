@@ -41,3 +41,20 @@ fn verdict_error_carries_line_and_fix() {
     assert_eq!(v["line"], 2);
     assert_eq!(v["fix"], "use concat(a, b)");
 }
+
+#[test]
+fn verdict_names_operands_the_scene_export_writes_twice() {
+    // a car's cabin and a garage's cabin were unioned into the body and still exported on their
+    // own: the NOTE went to stderr, which the --verdict loop does not show
+    let out_glb = std::env::temp_dir().join(format!("sculta_verdict_twice_{}.glb", std::process::id()));
+    let glb = out_glb.to_str().expect("utf-8 temp path");
+    let src = "a = box(1,1,1)\nb = box(1,1,1) | move(0.5,0,0)\ns = union([a, b])\n";
+    let (code, out) = run(&["eval", "--verdict", "--scene", "--out", glb, "-"], src);
+    assert_eq!(code, 0);
+    let v = json(&out);
+    assert_eq!(v["exported_twice"], serde_json::json!(["a", "b"]));
+    let local = "_a = box(1,1,1)\n_b = box(1,1,1) | move(0.5,0,0)\ns = union([_a, _b])\n";
+    let (_, out) = run(&["eval", "--verdict", "--scene", "--out", glb, "-"], local);
+    let _ = std::fs::remove_file(&out_glb);
+    assert!(json(&out).get("exported_twice").is_none(), "{out}");
+}
