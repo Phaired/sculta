@@ -216,7 +216,7 @@ fn procedural_outputs_become_a_nodegraph() {
     let els = check_mtlx(&x);
     let cats: Vec<&str> = els.iter().map(|e| e.0.as_str()).collect();
     assert!(
-        cats.contains(&"fractal3d") && cats.contains(&"worleynoise2d"),
+        cats.contains(&"noise2d") && cats.contains(&"worleynoise2d"),
         "{cats:?}"
     );
     // base, rough and height are computed: no image of theirs; normal stays the baked map
@@ -272,7 +272,7 @@ fn untranslatable_outputs_fall_back_with_one_warning() {
         "{files:?}"
     );
     assert!(
-        els.iter().any(|e| e.0 == "fractal3d"),
+        els.iter().any(|e| e.0 == "noise2d"),
         "rough is still procedural"
     );
     assert!(!els
@@ -313,7 +313,8 @@ fn emission_and_opacity_are_wired() {
     assert!(u.contains("inputs:emissiveColor.connect") && u.contains("inputs:opacity.connect"));
     let p = std::fs::read_to_string(dir.join("material_procedural.mtlx")).unwrap();
     check_mtlx(&p);
-    assert!(p.contains("noise3d"));
+    // value noise: four lattice values
+    assert_eq!(p.matches("<cellnoise2d ").count(), 4, "{p}");
 }
 
 #[test]
@@ -463,4 +464,116 @@ fn texture_scale_is_explicit() {
     assert_eq!(uv_tile_of(&p), "1, 1");
     let u = std::fs::read_to_string(dir.join("material.usda")).unwrap();
     assert_eq!(usd_repeat_of(&u), "1, 1");
+}
+
+/// Inputs of the nodes of category `cat`, in order.
+fn nodes_of<'a>(t: &'a Tr, cat: &str) -> Vec<&'a mtlx::Node> {
+    t.g.nodes.iter().filter(|n| n.cat == cat).collect()
+}
+
+fn input<'a>(n: &'a mtlx::Node, name: &str) -> &'a mtlx::Src {
+    &n.inputs.iter().find(|i| i.name == name).unwrap().src
+}
+
+/// Literal `value` of input `name` of `n`.
+fn value_of(n: &mtlx::Node, name: &str) -> String {
+    match input(n, name) {
+        mtlx::Src::Val(v) => v.clone(),
+        s => panic!("{name}: {s:?}"),
+    }
+}
+
+/// The offset literal added to the coordinate a noise node reads.
+fn offset_of(t: &Tr, n: &mtlx::Node, pin: &str) -> String {
+    let mtlx::Src::Node(a) = input(n, pin) else {
+        panic!("{pin} is not a node")
+    };
+    let add = t.g.nodes.iter().find(|m| &m.name == a).unwrap();
+    assert_eq!(add.cat, "add");
+    value_of(add, "in2")
+}
+
+#[test]
+fn noise_seed_is_a_coordinate_offset() {
+    let prog = crate::parse("a = perlin(uv*4)\nb = perlin(uv*4)\nc = perlin(uv*4, 7)\nd = perlin(uv*4, seed=7)\nbase = rgb(a + b + c + d)\n").unwrap();
+    let offsets = |seed: u32| -> Vec<String> {
+        let t = Tr::run_with(&prog, &[], seed, 1.0);
+        nodes_of(&t, "noise2d")
+            .iter()
+            .map(|n| offset_of(&t, n, "texcoord"))
+            .collect()
+    };
+    let (o1, o2) = (offsets(1), offsets(2));
+    assert_eq!(o1.len(), 4);
+    // the offset is the call's `.ftex` seed (site 1 of texture seed 1), whole numbers
+    let ts = translate::texture_seed(1);
+    let s1 = crate::noise::hash_u32(ts ^ 1u32.wrapping_mul(0x85eb_ca6b));
+    let k = translate::seed_offset(s1);
+    assert_eq!(o1[0], mtlx::lit(&k[..2]));
+    assert!(k
+        .iter()
+        .all(|v| v.fract() == 0.0 && (-256.0..256.0).contains(v)));
+    // another site, another field; the same explicit seed, the same field (positional or named)
+    assert_ne!(o1[0], o1[1]);
+    assert_eq!(o1[2], o1[3]);
+    // another texture seed moves every call
+    for i in 0..4 {
+        assert_ne!(o1[i], o2[i], "call {i}");
+    }
+    // voronoi takes its seed the same way
+    let prog = crate::parse("base = rgb(voronoi(uv*5, 0.8).f1)\n").unwrap();
+    let w = |seed: u32| {
+        let t = Tr::run_with(&prog, &[], seed, 1.0);
+        let n = nodes_of(&t, "worleynoise2d")[0];
+        assert_eq!(value_of(n, "jitter"), "0.8");
+        offset_of(&t, n, "texcoord")
+    };
+    assert_ne!(w(1), w(2));
+}
+
+#[test]
+fn noise_remap_constants() {
+    // measured spreads (std of the 512² bakes, see the translate module doc)
+    let close = |a: f32, b: f32| (a - b).abs() < 0.005;
+    assert!(close(translate::PERLIN2_AMP, 0.1531 / 0.3192));
+    assert!(close(translate::PERLIN3_AMP, 0.1592 / 0.2727));
+    assert!(close(translate::VALUE3_AMP, 0.1761 / 0.2727));
+    assert!(close(
+        translate::FBM2_AMP,
+        0.80 * (0.1531 / std::f32::consts::FRAC_1_SQRT_2) / 0.3192
+    ));
+    assert!(close(
+        translate::FBM3_AMP,
+        0.80 * (0.1592 / std::f32::consts::FRAC_1_SQRT_2) / 0.2727
+    ));
+    let prog = crate::parse("a = perlin(uv*4)\nb = perlin(vec(uv*4, 0.5))\nc = fbm(uv*4, 3, 0.6, 2.5)\nd = noise(vec(uv, 0.5))\nbase = rgb(a, b, c*d)\n").unwrap();
+    let t = Tr::run(&prog, &[]);
+    let n2 = nodes_of(&t, "noise2d");
+    let n3 = nodes_of(&t, "noise3d");
+    // perlin: around 0.5
+    assert_eq!(
+        value_of(n2[0], "amplitude"),
+        mtlx::lit(&[translate::PERLIN2_AMP])
+    );
+    assert_eq!(value_of(n2[0], "pivot"), "0.5");
+    assert_eq!(
+        value_of(n3[0], "amplitude"),
+        mtlx::lit(&[translate::PERLIN3_AMP])
+    );
+    assert_eq!(
+        value_of(n3[1], "amplitude"),
+        mtlx::lit(&[translate::VALUE3_AMP])
+    );
+    // fbm: 3 octaves, amplitude gain^i * FBM2_AMP / sqrt(sum gain^2i), pivot 0.5 once
+    let oct = &n2[1..];
+    assert_eq!(oct.len(), 3);
+    let norm = (1.0f32 + 0.36 + 0.1296).sqrt();
+    for (i, n) in oct.iter().enumerate() {
+        let a: f32 = value_of(n, "amplitude").parse().unwrap();
+        assert!((a - translate::FBM2_AMP * 0.6f32.powi(i as i32) / norm).abs() < 1e-5);
+        assert_eq!(value_of(n, "pivot"), if i == 0 { "0.5" } else { "0" });
+    }
+    // every noise is clamped to the .ftex range
+    assert!(nodes_of(&t, "clamp").len() >= 4);
+    assert!(nodes_of(&t, "fractal3d").is_empty());
 }

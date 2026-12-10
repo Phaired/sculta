@@ -238,9 +238,10 @@ fn procedural(
     set: &[(String, crate::Value)],
     name: &str,
     info: &Info,
+    seed: u32,
 ) -> Result<Procedural, String> {
     let prog = crate::parse(src).map_err(|e| e.to_string())?;
-    let mut tr = Tr::run_with(&prog, set, info.uv_tile);
+    let mut tr = Tr::run_with(&prog, set, seed, info.uv_tile);
     let mut missing = Missing::new();
     let (mut graph_outputs, mut image_outputs) = (vec![], vec![]);
     // value of output `o` through `finish`, or None (missing names noted)
@@ -324,7 +325,7 @@ fn procedural(
     };
     g.prune();
     let mut notes = vec![format!(
-        "Structural translation of {name}.ftex: same graph on standard MaterialX noise, not a visual match of the .ftex render."
+        "Translation of {name}.ftex: same graph, standard MaterialX noises calibrated on the .ftex statistics (mean, spread, frequency); another random field, not a pixel match of the .ftex render."
     )];
     if !image_outputs.is_empty() {
         notes.push(format!("Baked to images: {}.", image_outputs.join(", ")));
@@ -348,11 +349,17 @@ fn procedural(
     })
 }
 
-/// Writes the maps and the files `ex` asks for to `dir`; `warn`: report the outputs that do
-/// not translate (one line). Returns log lines.
+/// Writes the maps and the files `ex` asks for to `dir` (`seed`: the `--seeds` value the maps
+/// were rendered with); `warn`: report the outputs that do not translate (one line). Returns
+/// log lines.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the render inputs and the export options of one seed"
+)]
 pub(crate) fn write(
     src: &str,
     set: &[(String, crate::Value)],
+    seed: u32,
     c: &Compiled,
     img: &Images,
     dir: &Path,
@@ -376,7 +383,7 @@ pub(crate) fn write(
     if ex.mtlx {
         let p = put("material.mtlx", &mtlx::document(&baked(&name, &info)))?;
         lines.push(format!("  mtlx: {p} (images)"));
-        let pr = procedural(src, set, &name, &info)?;
+        let pr = procedural(src, set, &name, &info, seed)?;
         if pr.graph_outputs.is_empty() {
             let _ = std::fs::remove_file(dir.join("material_procedural.mtlx"));
         } else {

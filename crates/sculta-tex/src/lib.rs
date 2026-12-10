@@ -595,7 +595,16 @@ pub fn write_textures_with(
                 .map(|w| format!("WARN tex: {w}")),
         );
         if ex.any() {
-            lines.extend(interop::write(src, set, &c, &img, &dir, ex, s == seeds[0])?);
+            lines.extend(interop::write(
+                src,
+                set,
+                s,
+                &c,
+                &img,
+                &dir,
+                ex,
+                s == seeds[0],
+            )?);
             if c.uses_mesh {
                 let first = s == seeds[0];
                 // the flat maps are written: a failed reference bake is a warning, not an error

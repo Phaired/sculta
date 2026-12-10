@@ -2,14 +2,38 @@
 //! equivalent: constants, params, `uv`/`pos`, arithmetic and comparisons, swizzles, `vec`/`rgb`,
 //! `mix`, `clamp`, `smoothstep`, `step`, `ramp`, `posterize`, the per-component maths
 //! (`fract floor round abs sign sin cos sqrt exp pow mod min max atan2 length dot lum`), user
-//! `def`s (inlined), `sum/prod/min/max` loops over constant ranges, `noise`/`perlin` ->
-//! `noise3d`, `fbm` -> `fractal3d`, `voronoi(p).f1 .f2 .id` -> `worleynoise2d`.
+//! `def`s (inlined), `sum/prod/min/max` loops over constant ranges, the noises (below),
+//! `voronoi(p).f1 .f2 .id` -> `worleynoise2d` / `worleynoise3d`.
 //!
-//! The translation is structural, not visual: the graph has the same shape as the `.ftex`
-//! but MaterialX noises are other functions than the `.ftex` ones (another lattice, gradient
-//! and hash, no seed, no snapping to whole periods under `tile`). The noises are remapped to
-//! the `.ftex` range 0..1 and each call site gets its own `z` slice so two calls at the same
-//! frequency differ, as two `.ftex` calls with different seeds do.
+//! Noises, calibrated on the `.ftex` statistics (mean, standard deviation and spectral
+//! centroid measured on 512² bakes of 4096 lattice cells, MaterialX through TextureBaker):
+//! - `noise` (value noise): for a vec2 / float coordinate, the same construction as the
+//!   `.ftex`: four `cellnoise2d` lattice values (uniform 0..1) blended by the quintic fade, so
+//!   the same distribution and spectrum; a vec3 coordinate takes `noise3d` (gradient noise)
+//!   scaled to the `.ftex` 3D value noise's spread ([`VALUE3_AMP`]);
+//! - `perlin`: `noise2d` (vec2, float) / `noise3d` (vec3), amplitude [`PERLIN2_AMP`] /
+//!   [`PERLIN3_AMP`] around 0.5: MaterialX gradient noise is ±1-ish centred on 0, with a
+//!   standard deviation of 0.32 (2D) / 0.27 (3D), the `.ftex` one 0.153 / 0.159 around 0.5.
+//!   Same lattice, same spectral centroid: no frequency change;
+//! - `fbm`: an explicit sum of `noise2d` / `noise3d` octaves, octave i at frequency lac^i,
+//!   shifted by i x the `.ftex` per-octave offset (all octaves would otherwise vanish together
+//!   at the lattice nodes, as in `fractal3d`), amplitude gain^i x [`FBM2_AMP`] /
+//!   [`FBM3_AMP`] / sqrt(sum of gain^2i): the `.ftex` normalisation (std ~0.17 whatever the
+//!   octaves), then clamped to 0..1 like the `.ftex`;
+//! - `voronoi`: MaterialX Worley places the feature point of each cell as the `.ftex` does
+//!   (cell + 0.5 + jitter x (rand - 0.5)), Euclidean f1 / f2 and a cell id in 0..1: kept 1:1.
+//!
+//! Seeds: a `.ftex` seed rehashes the lattice (each call takes the seed of its site, or its
+//! `seed=`); MaterialX noises have no seed, so the seed of the call (computed as the `.ftex`
+//! compiler does, from the texture seed and the site or `seed=`) becomes an integer offset of
+//! the coordinate ([`seed_offset`]), which keeps the lattice phase: another seed, another
+//! field; two calls with the same `seed=` see the same field, as in the `.ftex`.
+//!
+//! The result is close in statistics, never pixel-identical: MaterialX hashes and gradient
+//! sets are other functions, so the same seed draws another field. MaterialX noise is not
+//! periodic either: where the `.ftex` snaps a noise to whole periods under `tile`, the graph
+//! noise simply continues across repeats (no seam, no repetition; its frequency is the
+//! unsnapped one, up to ±25 % off the `.ftex`'s).
 //!
 //! Anything else (`bricks`, `creases`, `strata`, `text`, `warp`, `hash`, `rand`, mesh inputs...)
 //! is reported by name in [`Missing`]; the caller bakes that output to an image instead.
@@ -21,6 +45,40 @@ use std::collections::{BTreeSet, HashMap};
 /// Names of the functions / inputs that have no MaterialX equivalent here.
 pub type Missing = BTreeSet<String>;
 
+/// `noise2d` amplitude (pivot 0.5) of a `.ftex` `perlin` of a vec2: 0.1531 / 0.3192 (std of the
+/// `.ftex` output / std of `noise2d` at amplitude 1).
+pub const PERLIN2_AMP: f32 = 0.48;
+/// `noise3d` amplitude of a `.ftex` `perlin` of a vec3: 0.1592 / 0.2727.
+pub const PERLIN3_AMP: f32 = 0.584;
+/// `noise3d` amplitude of a `.ftex` value `noise` of a vec3: 0.1761 / 0.2727.
+pub const VALUE3_AMP: f32 = 0.646;
+/// `fbm` of a vec2: octave amplitude gain^i x this / sqrt(sum gain^2i), i.e. the `.ftex`
+/// FBM_NORM (0.80) x the ratio of the signed Perlin spreads (0.2165 / 0.3192).
+pub const FBM2_AMP: f32 = 0.543;
+/// `fbm` of a vec3: 0.80 x 0.2251 / 0.2727.
+pub const FBM3_AMP: f32 = 0.660;
+/// Per-octave shift of the `.ftex` fBm (noise.rs OCT_OFF_X, OCT_OFF_Y, and 0.3 on z).
+const OCT_OFF: [f32; 3] = [0.754_877_7, 0.569_840_3, 0.3];
+
+/// Seed of the texture as the `.ftex` compiler derives it from the `--seeds` value.
+pub fn texture_seed(seed: u32) -> u32 {
+    crate::noise::hash_u32(seed.wrapping_mul(0x9E37_79B9) ^ 0x5bd1_e995)
+}
+
+/// Integer offset (-256..255 per axis) standing for the lattice seed `s` of a `.ftex` call.
+pub fn seed_offset(s: u32) -> [f32; 3] {
+    let a = |k: u32| (((s >> k) & 511) as i32 - 256) as f32;
+    [a(0), a(9), a(18)]
+}
+
+/// Which `.ftex` noise.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Nk {
+    Value,
+    Perlin,
+    Fbm,
+}
+
 /// A translated value: a constant, a node output (with its value when it is a known constant,
 /// as params are), or a pattern / record read through a field.
 #[derive(Clone, Debug)]
@@ -31,6 +89,7 @@ pub enum Val {
         w: u8,
         k: Option<Vec<f32>>,
     },
+    /// `voronoi(p)` (already shifted by its seed offset), read through `.f1` / `.f2` / `.id`.
     Voronoi {
         p: Box<Val>,
         jitter: f32,
@@ -118,7 +177,9 @@ pub struct Tr<'a> {
     defs: HashMap<String, &'a Def>,
     scopes: Vec<HashMap<String, R>>,
     hint: String,
-    noise_k: u32,
+    /// Texture seed (see [`texture_seed`]) and noise call sites so far, as the compiler counts.
+    seed: u32,
+    site: u32,
     depth: usize,
     scale: f32,
     uv: Option<Val>,
@@ -132,17 +193,19 @@ impl<'a> Tr<'a> {
     /// Translates every statement of `prog` (`set`: param overrides as for `--set`). The
     /// values of [`OUTPUTS`] are then read with [`Tr::get`].
     pub fn run(prog: &'a Program, set: &[(String, Value)]) -> Self {
-        Self::run_with(prog, set, 1.0)
+        Self::run_with(prog, set, 1, 1.0)
     }
 
-    /// [`Tr::run`] with the default `uv_tile` (UV units per repeat, see [`Graph::uv`]).
-    pub fn run_with(prog: &'a Program, set: &[(String, Value)], uv_tile: f32) -> Self {
+    /// [`Tr::run`] for the `--seeds` value `seed`, with the default `uv_tile` (UV units per
+    /// repeat, see [`Graph::uv`]).
+    pub fn run_with(prog: &'a Program, set: &[(String, Value)], seed: u32, uv_tile: f32) -> Self {
         let mut t = Tr {
             g: Graph::with_uv_tile(uv_tile),
             defs: prog.defs.iter().map(|d| (d.name.clone(), d)).collect(),
             scopes: vec![HashMap::new()],
             hint: String::new(),
-            noise_k: 0,
+            seed: texture_seed(seed),
+            site: 0,
             depth: 0,
             scale: prog.scale,
             uv: None,
@@ -325,6 +388,28 @@ impl<'a> Tr<'a> {
                 None => miss(format!("{f}({key}=...)")),
             },
         }
+    }
+
+    /// Constant parameters `spec` (name, default) of `f`: positional after `p`, or named.
+    fn consts(
+        &mut self,
+        f: &str,
+        pos: &[Expr],
+        named: &[(String, Expr)],
+        spec: &[(&str, f32)],
+    ) -> Result<Vec<f32>, Missing> {
+        let mut out = vec![];
+        for (i, (key, d)) in spec.iter().enumerate() {
+            let v = match pos.get(i + 1) {
+                Some(e) => match self.expr(e)?.known() {
+                    Some(k) => k[0],
+                    None => return miss(format!("{f}(non-constant {key})")),
+                },
+                None => self.named(f, named, key, *d)?,
+            };
+            out.push(v);
+        }
+        Ok(out)
     }
 
     fn uv(&mut self) -> Val {
@@ -615,46 +700,122 @@ impl<'a> Tr<'a> {
         self.arith("multiply", tt, k, true, |p, q| p * q)
     }
 
-    /// `noise3d` / `fractal3d` at (p, k): a `z` slice per call site; remapped to 0..1.
-    fn noise(&mut self, fbm: bool, p: Val, oct: u32, gain: f32, lac: f32) -> R {
-        let p = self.num(p, "noise")?;
-        self.noise_k += 1;
-        let k = 17.0 * self.noise_k as f32 + 0.5;
-        let pos = match (p.w(), &p) {
-            (_, Val::Lit(x)) => Val::Lit(vec![
-                x[0],
-                *x.get(1).unwrap_or(&0.0),
-                x.get(2).map_or(k, |z| z + k),
-            ]),
-            (1, _) => self.combine(vec![p, Val::Lit(vec![0.0]), Val::Lit(vec![k])])?,
-            (2, _) => {
-                let c = self.node("convert", 3, vec![inp("in", &p)]);
-                self.arith("add", c, Val::Lit(vec![0.0, 0.0, k]), true, |a, b| a + b)?
-            }
-            _ => self.arith("add", p, Val::Lit(vec![0.0, 0.0, k]), true, |a, b| a + b)?,
-        };
-        let pin = Input::new("position", "vector3", pos.src());
-        if !fbm {
-            return Ok(self.node(
-                "noise3d",
-                1,
-                vec![flt("amplitude", 0.5), flt("pivot", 0.5), pin],
-            ));
+    /// Lattice seed of the next seeded call, as the `.ftex` compiler's `next_seed`.
+    fn next_seed(&mut self, user: u32) -> u32 {
+        self.site += 1;
+        let h = crate::noise::hash_u32;
+        if user != 0 {
+            return h(self.seed ^ user.wrapping_mul(0xc2b2_ae35) ^ 0x5EED);
         }
-        // fractal3d sums `oct` signed octaves of amplitude gain^i: normalise, centre on 0.5
-        let sum: f32 = (0..oct).map(|i| gain.powi(i as i32)).sum::<f32>().max(1e-3);
-        let n = self.node(
-            "fractal3d",
-            1,
+        h(self.seed ^ self.site.wrapping_mul(0x85eb_ca6b))
+    }
+
+    /// `p` (float, vec2 or vec3) shifted by the offset of seed `s`: a vec2 (a float `x` reads
+    /// `(x, 0)`, as the `.ftex`) or a vec3.
+    fn seeded(&mut self, p: Val, s: u32) -> R {
+        let o = seed_offset(s);
+        let p = self.num(p, "noise")?;
+        let p = if p.w() == 1 {
+            self.combine(vec![p, Val::Lit(vec![0.0])])?
+        } else {
+            p
+        };
+        let w = p.w() as usize;
+        self.arith("add", p, Val::Lit(o[..w].to_vec()), true, |a, b| a + b)
+    }
+
+    /// `.ftex` `noise` / `perlin` / `fbm` of `p` (seed `s`), 0..1 (see the module doc).
+    fn noise(&mut self, kind: Nk, p: Val, oct: u32, gain: f32, lac: f32, s: u32) -> R {
+        let q = self.seeded(p, s)?;
+        let w = q.w();
+        let (cat, pin) = if w == 2 {
+            ("noise2d", "texcoord")
+        } else {
+            ("noise3d", "position")
+        };
+        let at = |q: &Val, amp: f32, pivot: f32| {
             vec![
-                flt("amplitude", 0.5 / sum),
-                int("octaves", oct as i64),
-                flt("lacunarity", lac),
-                flt("diminish", gain),
-                pin,
-            ],
-        );
-        self.arith("add", n, Val::Lit(vec![0.5]), true, |a, b| a + b)
+                Input::new(pin, ty(w), q.src()),
+                flt("amplitude", amp),
+                flt("pivot", pivot),
+            ]
+        };
+        let v = match kind {
+            Nk::Value if w == 2 => return self.value_noise(q),
+            Nk::Value => self.node(cat, 1, at(&q, VALUE3_AMP, 0.5)),
+            Nk::Perlin => {
+                let a = if w == 2 { PERLIN2_AMP } else { PERLIN3_AMP };
+                self.node(cat, 1, at(&q, a, 0.5))
+            }
+            Nk::Fbm => {
+                let k = if w == 2 { FBM2_AMP } else { FBM3_AMP };
+                let norm = (0..oct)
+                    .map(|i| gain.powi(2 * i as i32))
+                    .sum::<f32>()
+                    .sqrt()
+                    .max(1e-6);
+                let (mut amp, mut freq) = (k / norm, 1.0f32);
+                let mut sum: Option<Val> = None;
+                for i in 0..oct {
+                    let qi = if i == 0 {
+                        q.clone()
+                    } else {
+                        let m = self.arith(
+                            "multiply",
+                            q.clone(),
+                            Val::Lit(vec![freq]),
+                            true,
+                            |a, b| a * b,
+                        )?;
+                        let off: Vec<f32> =
+                            OCT_OFF[..w as usize].iter().map(|o| o * i as f32).collect();
+                        self.arith("add", m, Val::Lit(off), true, |a, b| a + b)?
+                    };
+                    let pivot = if i == 0 { 0.5 } else { 0.0 };
+                    let n = self.node(cat, 1, at(&qi, amp, pivot));
+                    sum = Some(match sum {
+                        None => n,
+                        Some(acc) => self.arith("add", acc, n, true, |a, b| a + b)?,
+                    });
+                    amp *= gain;
+                    freq *= lac;
+                }
+                sum.unwrap_or(Val::Lit(vec![0.5]))
+            }
+        };
+        self.clamp(v, Val::Lit(vec![0.0]), Val::Lit(vec![1.0]))
+    }
+
+    /// Value noise of the vec2 `q`, as `noise::value`: lattice values `cellnoise2d` (uniform
+    /// 0..1) at the 4 corners, blended by the quintic fade t³(t(6t - 15) + 10).
+    fn value_noise(&mut self, q: Val) -> R {
+        let i = self.unary("floor", q.clone(), f32::floor)?;
+        let f = self.arith("subtract", q, i.clone(), false, |a, b| a - b)?;
+        let t = self.arith("multiply", f.clone(), Val::Lit(vec![6.0]), true, |a, b| {
+            a * b
+        })?;
+        let t = self.arith("subtract", t, Val::Lit(vec![15.0]), false, |a, b| a - b)?;
+        let t = self.arith("multiply", t, f.clone(), true, |a, b| a * b)?;
+        let t = self.arith("add", t, Val::Lit(vec![10.0]), true, |a, b| a + b)?;
+        let f2 = self.arith("multiply", f.clone(), f.clone(), true, |a, b| a * b)?;
+        let f3 = self.arith("multiply", f2, f, true, |a, b| a * b)?;
+        let u = self.arith("multiply", f3, t, true, |a, b| a * b)?;
+        let mut c = vec![];
+        for d in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
+            // + 0.5: the cell centre, safe from floor() rounding at whole numbers
+            let k = self.arith(
+                "add",
+                i.clone(),
+                Val::Lit(vec![d[0] + 0.5, d[1] + 0.5]),
+                true,
+                |a, b| a + b,
+            )?;
+            c.push(self.node("cellnoise2d", 1, vec![inp("texcoord", &k)]));
+        }
+        let (ux, uy) = (self.extract(&u, 0), self.extract(&u, 1));
+        let a = self.mix(c[0].clone(), c[1].clone(), ux.clone())?;
+        let b = self.mix(c[2].clone(), c[3].clone(), ux)?;
+        self.mix(a, b, uy)
     }
 
     fn voronoi(&mut self, p: Val, jitter: f32, f: &str) -> R {
@@ -662,6 +823,7 @@ impl<'a> Tr<'a> {
         if w != 2 && w != 3 {
             return miss("voronoi of a float");
         }
+        let jitter = jitter.clamp(0.0, 1.0);
         let (cat, pin) = if w == 2 {
             ("worleynoise2d", inp("texcoord", &p))
         } else {
@@ -789,47 +951,40 @@ impl<'a> Tr<'a> {
         let bad = || miss(format!("{name} ({n} arguments)"));
         match name {
             "noise" | "perlin" | "fbm" => {
-                let fbm = name == "fbm";
-                let oct = if fbm {
-                    self.named(name, named, "oct", 5.0)?
-                } else {
-                    1.0
+                let kind = match name {
+                    "noise" => Nk::Value,
+                    "perlin" => Nk::Perlin,
+                    _ => Nk::Fbm,
                 };
-                let gain = if fbm {
-                    self.named(name, named, "gain", 0.5)?
+                // parameters after p, positional or named, as the compiler reads them
+                let spec: &[(&str, f32)] = if kind == Nk::Fbm {
+                    &[("oct", 5.0), ("gain", 0.5), ("lac", 2.0), ("seed", 0.0)]
                 } else {
-                    0.5
+                    &[("seed", 0.0)]
                 };
-                let lac = if fbm {
-                    self.named(name, named, "lac", 2.0)?
-                } else {
-                    2.0
-                };
-                // positional parameters after p, as the compiler reads them
-                let mut extra = [oct, gain, lac];
-                for (i, e) in pos.iter().enumerate().skip(1).take(3) {
-                    match self.expr(e)?.known() {
-                        Some(k) => extra[i - 1] = k[0],
-                        None => return miss(format!("{name}(non-constant argument)")),
-                    }
-                }
+                let pr = self.consts(name, pos, named, spec)?;
                 let Some(p) = pos.first() else { return bad() };
                 let p = self.expr(p)?;
-                self.noise(fbm, p, (extra[0] as u32).clamp(1, 10), extra[1], extra[2])
+                let s = self.next_seed(pr[spec.len() - 1] as u32);
+                let (oct, gain, lac) = if kind == Nk::Fbm {
+                    (pr[0] as u32, pr[1], pr[2])
+                } else {
+                    (1, 0.5, 2.0)
+                };
+                self.noise(kind, p, oct.clamp(1, 10), gain, lac, s)
             }
             "voronoi" => {
+                let pr = self.consts(name, pos, named, &[("jitter", 1.0), ("seed", 0.0)])?;
                 let Some(p) = pos.first() else { return bad() };
-                let jitter = match pos.get(1) {
-                    Some(e) => self.expr(e)?.known().map(|k| k[0]),
-                    None => Some(self.named(name, named, "jitter", 1.0)?),
-                };
-                let Some(jitter) = jitter else {
-                    return miss("voronoi(jitter=...)");
-                };
                 let p = self.expr(p)?;
+                if p.w() == 1 {
+                    return miss("voronoi of a float");
+                }
+                let s = self.next_seed(pr[1] as u32);
+                let p = self.seeded(p, s)?;
                 Ok(Val::Voronoi {
                     p: Box::new(p),
-                    jitter,
+                    jitter: pr[0],
                 })
             }
             "clamp" => {

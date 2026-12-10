@@ -97,7 +97,7 @@ fn tex_subcommand_writes_materialx_and_usd() {
         assert!(dir.join("f/s01").join(f).is_file(), "{f}: {out}");
     }
     let x = std::fs::read_to_string(dir.join("f/s01/material_procedural.mtlx")).expect("mtlx");
-    assert!(x.contains("<fractal3d ") && x.contains("<surfacematerial name=\"felt\"") && x.contains("felt_standard_surface"), "{x}");
+    assert!(x.contains("<noise2d ") && x.contains("<place2d ") && x.contains("<surfacematerial name=\"felt\"") && x.contains("felt_standard_surface"), "{x}");
     let (ok, out, err) = sculta(&dir, &["tex", "wall.ftex", "--out", "w", "--size", "16", "--mtlx"]);
     assert!(ok, "{out}{err}");
     assert_eq!(out.matches("WARN mtlx").count(), 1, "{out}");
