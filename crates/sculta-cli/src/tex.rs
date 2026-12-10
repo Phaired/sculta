@@ -110,7 +110,7 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
     Ok(flat)
 }
 
-const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check] [--mtlx] [--usd]\n\
+const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check] [--mtlx] [--usd] [--tile M]\n\
                      sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      sculta tex dump <baked.glb> [--out DIR]   write every baked image as <material>_<slot>.<ext> (default out: ./dump)\n\
@@ -122,6 +122,8 @@ const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [
                      \x20           albedo_delit, normal, roughness, metallic, ao, height16) and material_procedural.mtlx, where the\n\
                      \x20           outputs with a MaterialX equivalent are a nodegraph (same graph, standard noise: not the same look)\n\
                      \x20 --usd     also <out>/sNN/material.usda (UsdPreviewSurface over the same maps)\n\
+                     \x20 --tile M  metres per repeat of a `tile` texture in those files (default 0.5, as `mat(tile=)`): they expect\n\
+                     \x20           UVs in metres (MaterialX input uv_tile, USD UsdTransform2d scale 1/M)\n\
                      \x20 mesh inputs (edge, fid, n...): with --mtlx/--usd, also <out>/sNN/reference.{glb,usda} and\n\
                      \x20           reference_maps/: the texture baked on a reference beveled cube; a model's exact\n\
                      \x20           bake: sculta eval --out model.glb --usd --mtlx model.sculta";
@@ -189,6 +191,7 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
             "--check" => check = true,
             "--mtlx" => ex.mtlx = true,
             "--usd" => ex.usd = true,
+            "--tile" => ex.tile = Some(val()?.parse().ok().filter(|m: &f32| *m > 0.0 && m.is_finite()).ok_or_else(|| usage("--tile expects metres per repeat, e.g. 0.6"))?),
             _ if a.starts_with('-') => return Err(usage(&format!("unknown flag '{a}'"))),
             _ => file = Some(a.to_string()),
         }

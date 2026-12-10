@@ -10,15 +10,26 @@ fn tmp(name: &str) -> std::path::PathBuf {
 
 /// Renders `src` at 16 px with both exports; returns (dir, log lines).
 fn export(src: &str, name: &str) -> (std::path::PathBuf, Vec<String>) {
+    export_with(src, name, None, 1)
+}
+
+/// [`export`] with `--tile` and a seed.
+fn export_with(
+    src: &str,
+    name: &str,
+    tile: Option<f32>,
+    seed: u32,
+) -> (std::path::PathBuf, Vec<String>) {
     let out = tmp(name);
     let ex = Export {
         mtlx: true,
         usd: true,
         name: name.into(),
+        tile,
         ..Export::default()
     };
-    let lines = crate::write_textures_with(src, &[1], &[], 16, &out, &ex).unwrap();
-    (out.join("s01"), lines)
+    let lines = crate::write_textures_with(src, &[seed], &[], 16, &out, &ex).unwrap();
+    (out.join(format!("s{seed:02}")), lines)
 }
 
 /// Elements of an XML text: checks every opened element is closed in order, returns the
@@ -363,4 +374,93 @@ fn mesh_inputs_get_their_own_warning() {
 fn mesh_input_names_skip_comments() {
     let src = "# n is the facet normal, edge the distance\nparam k = 2\nbase = rgb(fid)*curv*n.z\n";
     assert_eq!(scene::mesh_inputs_named(src), ["n", "fid", "curv"]);
+}
+
+/// The `uv_tile` default, the `place2d` reading it and the `image`s / procedural `uv` reading
+/// the `place2d` of `x`.
+fn uv_tile_of(x: &str) -> String {
+    let els = check_mtlx(x);
+    let iface = els
+        .iter()
+        .find(|e| e.0 == "input" && attr(e, "name") == Some(mtlx::UV_TILE))
+        .expect("uv_tile input");
+    assert_eq!(attr(iface, "type"), Some("vector2"));
+    let i = els
+        .iter()
+        .position(|e| e.0 == "place2d")
+        .expect("place2d node");
+    let place = attr(&els[i], "name").unwrap();
+    // its scale is the interface input, its texcoord the texcoord node
+    let ins = &els[i + 1..i + 3];
+    assert!(ins.iter().any(
+        |e| attr(e, "name") == Some("scale") && attr(e, "interfacename") == Some(mtlx::UV_TILE)
+    ));
+    assert!(ins
+        .iter()
+        .any(|e| attr(e, "name") == Some("texcoord") && attr(e, "nodename").is_some()));
+    // every image reads it
+    for (k, e) in els.iter().enumerate() {
+        if e.0 == "image" {
+            let tc = els[k + 1..]
+                .iter()
+                .take_while(|f| f.0 == "input")
+                .find(|f| attr(f, "name") == Some("texcoord"))
+                .unwrap_or_else(|| panic!("image {:?} without texcoord", attr(e, "name")));
+            assert_eq!(attr(tc, "nodename"), Some(place));
+        }
+    }
+    assert_eq!(els.iter().filter(|e| e.0 == "texcoord").count(), 1);
+    attr(iface, "value").unwrap().to_string()
+}
+
+/// `inputs:scale` of the UsdTransform2d, and every texture reads it.
+fn usd_repeat_of(u: &str) -> String {
+    let t = u
+        .find("info:id = \"UsdTransform2d\"")
+        .expect("UsdTransform2d");
+    let rest = &u[t..];
+    let s = rest.find("float2 inputs:scale = (").unwrap() + "float2 inputs:scale = (".len();
+    let e = rest[s..].find(')').unwrap();
+    let n_tex = u.matches("info:id = \"UsdUVTexture\"").count();
+    assert!(n_tex >= 5);
+    assert_eq!(u.matches("inputs:st.connect = <").count(), n_tex);
+    assert_eq!(u.matches("UvTransform.outputs:result>").count(), n_tex);
+    assert!(u.contains("float2 inputs:in.connect = </"));
+    rest[s..s + e].to_string()
+}
+
+#[test]
+fn texture_scale_is_explicit() {
+    // a tiling texture: one repeat per 0.5 m by default (the GLB's `mat(tile=)` default)
+    let (dir, _) = export(PROC, "scale_default");
+    let x = std::fs::read_to_string(dir.join("material.mtlx")).unwrap();
+    assert_eq!(uv_tile_of(&x), "0.5, 0.5");
+    let p = std::fs::read_to_string(dir.join("material_procedural.mtlx")).unwrap();
+    assert_eq!(uv_tile_of(&p), "0.5, 0.5");
+    let u = std::fs::read_to_string(dir.join("material.usda")).unwrap();
+    assert_eq!(usd_repeat_of(&u), "2, 2");
+    // `height` without `depth`: the relief is 3 % of the repeat per unit of bump
+    assert!(
+        u.contains("float4 inputs:scale = (0.015, 0.015, 0.015, 1)"),
+        "{u}"
+    );
+    // --tile 0.6: place2d divides by 0.6, UsdTransform2d multiplies by 1/0.6
+    let (dir, _) = export_with(PROC, "scale_06", Some(0.6), 1);
+    let x = std::fs::read_to_string(dir.join("material.mtlx")).unwrap();
+    assert_eq!(uv_tile_of(&x), "0.6, 0.6");
+    let u = std::fs::read_to_string(dir.join("material.usda")).unwrap();
+    assert_eq!(usd_repeat_of(&u), "1.6666666, 1.6666666");
+    // a texture that does not tile fills one UV square, whatever --tile says
+    let (dir, _) = export_with(
+        "size 16\nbase = rgb(uv.x, uv.y, 0.5)\n",
+        "scale_none",
+        Some(0.6),
+        1,
+    );
+    let x = std::fs::read_to_string(dir.join("material.mtlx")).unwrap();
+    assert_eq!(uv_tile_of(&x), "1, 1");
+    let p = std::fs::read_to_string(dir.join("material_procedural.mtlx")).unwrap();
+    assert_eq!(uv_tile_of(&p), "1, 1");
+    let u = std::fs::read_to_string(dir.join("material.usda")).unwrap();
+    assert_eq!(usd_repeat_of(&u), "1, 1");
 }

@@ -76,6 +76,8 @@ pub const TEXT_PX_TARGET: f32 = 16.0;
 pub const TEXT_PX_MIN: f32 = 12.0;
 /// Default largest image side ([`BakeOpts::max_image`]).
 pub const DEFAULT_MAX_IMAGE: u32 = 2048;
+/// Metres per repeat of a tiling texture when `mat(tile=)` is not given.
+pub const DEFAULT_TILE_M: f32 = 0.5;
 
 impl BakeOpts {
     /// `SCULTA_TEX_MAX` (e.g. 1024 for mobile, 4096 for close-ups) sets [`Self::max_image`]

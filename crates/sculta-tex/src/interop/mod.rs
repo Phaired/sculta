@@ -12,8 +12,18 @@
 //!   their image. The normal always comes from `normal.png` (the baked relief);
 //! - `material.usda`: UsdPreviewSurface over the images.
 //!
+//! Scale convention: the material is meant for a mesh whose UVs are in metres (1 UV unit =
+//! 1 m, as `uv_box_world` lays them before the model's bake divides them by the tile). Every
+//! image and the procedural graph read `texcoord` through one `place2d` whose `scale` is the
+//! nodegraph input `uv_tile` = metres per repeat of the texture; USD puts a `UsdTransform2d`
+//! of scale `1 / uv_tile` before every texture. Default: for a `tile` texture, the tile length
+//! of the GLB bake (`mat(tile=)`, default [`crate::bake::DEFAULT_TILE_M`]), overridden by
+//! `sculta tex --tile M`; a non-tiling texture fills one UV square (`uv_tile` 1), as in the GLB
+//! where it fills each UV chart. So a 1 m square with UVs 0..1 shows as many repeats as the
+//! GLB of a 1 m box with the same `mat(tile=)`.
+//!
 //! Displacement is `(height - 0.5) * scale`, scale = the `depth` header (metres) or else
-//! `0.03 * bump` (the slope the normal map uses), i.e. for one texture tile per scene unit.
+//! `0.03 * bump * uv_tile` (the slope the normal map uses, over one repeat), as the GLB bake.
 
 pub mod mtlx;
 pub mod scene;
@@ -38,6 +48,8 @@ pub struct Export {
     /// The `.ftex` file, when there is one: a texture reading mesh inputs is also baked on a
     /// reference part from it (see [`scene::reference`]), its relative names resolving there.
     pub source: Option<std::path::PathBuf>,
+    /// Metres per repeat of a `tile` texture (`--tile`; `None`: the GLB default).
+    pub tile: Option<f32>,
 }
 
 impl Export {
@@ -52,6 +64,8 @@ struct Info {
     /// Strength the emission map is normalised by (>= 1).
     emit: Option<f32>,
     opacity: bool,
+    /// Default `uv_tile`: UV units (metres) per repeat.
+    uv_tile: f32,
 }
 
 fn png(dir: &Path, file: &str, res: u32, ch: u8, data: &[u8]) -> Result<(), String> {
@@ -104,6 +118,7 @@ fn write_maps(img: &Images, c: &Compiled, dir: &Path) -> Result<Info, String> {
         emit,
         // with fur shells, alpha is the hair height of the layers, not a transparency
         opacity: img.alpha.is_some() && c.look.shells.is_none(),
+        uv_tile: 1.0,
     })
 }
 
@@ -112,7 +127,8 @@ fn image(g: &mut Graph, hint: &str, file: &str, ty: &'static str, srgb: bool) ->
     if srgb {
         f.colorspace = Some("srgb_texture");
     }
-    g.add(hint, "image", ty, vec![f])
+    let uv = Input::new("texcoord", "vector2", Src::Node(g.uv()));
+    g.add(hint, "image", ty, vec![f, uv])
 }
 
 /// Graph output `out` of node `node`.
@@ -176,7 +192,7 @@ fn opacity_img(g: &mut Graph) -> (Slot, Slot) {
 
 /// Every output from the images (hypbr's layout, with OpenPBR added).
 fn baked(name: &str, info: &Info) -> Material {
-    let mut g = Graph::default();
+    let mut g = Graph::with_uv_tile(info.uv_tile);
     let base = base_img(&mut g);
     let rough = rough_img(&mut g);
     let metal = metal_img(&mut g);
@@ -224,7 +240,7 @@ fn procedural(
     info: &Info,
 ) -> Result<Procedural, String> {
     let prog = crate::parse(src).map_err(|e| e.to_string())?;
-    let mut tr = Tr::run(&prog, set);
+    let mut tr = Tr::run_with(&prog, set, info.uv_tile);
     let mut missing = Missing::new();
     let (mut graph_outputs, mut image_outputs) = (vec![], vec![]);
     // value of output `o` through `finish`, or None (missing names noted)
@@ -344,7 +360,13 @@ pub(crate) fn write(
     warn: bool,
 ) -> Result<Vec<String>, String> {
     let name = xml::ident(&ex.name);
-    let info = write_maps(img, c, dir)?;
+    let mut info = write_maps(img, c, dir)?;
+    if c.tile {
+        info.uv_tile = ex.tile.unwrap_or(crate::bake::DEFAULT_TILE_M);
+        if c.depth <= 0.0 {
+            info.height = info.height.map(|k| k * info.uv_tile);
+        }
+    }
     let mut lines = vec![];
     let put = |file: &str, text: &str| -> Result<String, String> {
         let p = dir.join(file);
@@ -378,6 +400,7 @@ pub(crate) fn write(
             height: info.height,
             emit: info.emit,
             opacity: info.opacity,
+            uv_repeat: 1.0 / info.uv_tile,
         };
         let p = put("material.usda", &usd::document(&name, &o))?;
         lines.push(format!("  usd: {p}"));
