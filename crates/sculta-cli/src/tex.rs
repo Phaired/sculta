@@ -101,14 +101,18 @@ pub fn flat_scene(scene: &Scene, base_dir: &Path, fs: Fs) -> Result<Scene, Strin
     Ok(flat)
 }
 
-const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check]\n\
+const USAGE: &str = "sculta tex <file.ftex> [--seeds 1..4 | 1,4,7] [--out DIR] [--size N] [--set name=value]... [--check] [--mtlx] [--usd]\n\
                      sculta tex --spec [more|mesh]   print the .ftex language reference (more: shapes, text, placement; mesh: mesh inputs, looks, layers)\n\
                      sculta tex preview <baked.glb> <out.png> [--size WxH] [--cam ex,ey,ez:tx,ty,tz[:fov] [--unit mm] | --cam-gltf ...] [--ss N] [--exposure EV] [--bg dark|light|env] [--floor on|off]\n\
                      sculta tex dump <baked.glb> [--out DIR]   write every baked image as <material>_<slot>.<ext> (default out: ./dump)\n\
                      \x20 --cam      eye:target[:fov] in script coordinates (Z up, script units as in the .sculta; unit read from the GLB)\n\
                      \x20 --cam-gltf eye:target[:fov] in glTF coordinates (Y up, metres)\n\
                      \x20 --check   compile only (errors carry the line number), write nothing\n\
-                     \x20 output    <out>/sNN/{base,orm,normal}.png + <out>/contact.png (default out: ./out)";
+                     \x20 output    <out>/sNN/{base,orm,normal}.png + <out>/contact.png (default out: ./out)\n\
+                     \x20 --mtlx    also <out>/sNN/material.mtlx (MaterialX 1.39: OpenPBR + standard_surface over hypbr-named maps\n\
+                     \x20           albedo_delit, normal, roughness, metallic, ao, height16) and material_procedural.mtlx, where the\n\
+                     \x20           outputs with a MaterialX equivalent are a nodegraph (same graph, standard noise: not the same look)\n\
+                     \x20 --usd     also <out>/sNN/material.usda (UsdPreviewSurface over the same maps)";
 
 fn seeds(s: &str) -> Option<Vec<u32>> {
     if let Some((a, b)) = s.split_once("..") {
@@ -139,6 +143,7 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
     let usage = |m: &str| (2, format!("{m}\n{USAGE}"));
     let (mut file, mut sd, mut out, mut size, mut check) = (None, vec![1u32], PathBuf::from("out"), 0u32, false);
     let mut set: Vec<(String, sculta_tex::Value)> = vec![];
+    let mut ex = sculta_tex::interop::Export::default();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -170,6 +175,8 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
                 set.push((k.trim().to_string(), sculta_tex::Value::Str(x.trim().to_string())));
             }
             "--check" => check = true,
+            "--mtlx" => ex.mtlx = true,
+            "--usd" => ex.usd = true,
             _ if a.starts_with('-') => return Err(usage(&format!("unknown flag '{a}'"))),
             _ => file = Some(a.to_string()),
         }
@@ -182,7 +189,8 @@ fn run(args: &[String]) -> Result<(), (i32, String)> {
         println!("OK {file}: {info}");
         return Ok(());
     }
-    for l in sculta_tex::write_textures(&src, &sd, &set, size, &out).map_err(|e| (1, format!("{file}: {e}")))? {
+    ex.name = Path::new(&file).file_stem().map_or("material".into(), |s| s.to_string_lossy().into_owned());
+    for l in sculta_tex::write_textures_with(&src, &sd, &set, size, &out, &ex).map_err(|e| (1, format!("{file}: {e}")))? {
         println!("{l}");
     }
     Ok(())

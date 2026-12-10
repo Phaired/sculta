@@ -74,3 +74,9 @@ pub(crate) fn png(w: u32, h: u32, ch: u8, data: &[u8]) -> Result<Vec<u8>, String
     };
     encode(w, h, color, data)
 }
+
+/// A 16-bit grey PNG (`data`: one sample per pixel, rows top first).
+pub(crate) fn png16(w: u32, h: u32, data: &[u16]) -> Result<Vec<u8>, String> {
+    let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_be_bytes()).collect();
+    crate::codec::png::encode(w, h, crate::codec::png::Color::Gray16, &bytes)
+}

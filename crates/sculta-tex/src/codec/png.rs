@@ -1,4 +1,4 @@
-//! PNG (8-bit, not interlaced) writer and reader over [`super::deflate`].
+//! PNG (8-bit, or 16-bit grey; not interlaced) writer and reader over [`super::deflate`].
 
 use super::deflate::{crc32, unzlib, zlib};
 
@@ -7,6 +7,8 @@ const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'];
 /// Pixel layout of an image to write.
 pub(crate) enum Color<'a> {
     Gray,
+    /// 16-bit grey, 2 bytes per pixel, big-endian.
+    Gray16,
     Rgb,
     Rgba,
     /// One byte per pixel indexing `plte` (RGB triples); `trns` gives the alphas of the first
@@ -59,11 +61,12 @@ fn filter(f: u8, row: &[u8], prev: &[u8], bpp: usize, out: &mut Vec<u8>) {
 
 /// PNG file of a `w`×`h` image; `data` holds the rows, top first, in the layout of `color`.
 pub(crate) fn encode(w: u32, h: u32, color: Color, data: &[u8]) -> Result<Vec<u8>, String> {
-    let (ct, bpp) = match color {
-        Color::Gray => (0, 1),
-        Color::Rgb => (2, 3),
-        Color::Rgba => (6, 4),
-        Color::Indexed { .. } => (3, 1),
+    let (ct, bpp, depth) = match color {
+        Color::Gray => (0, 1, 8),
+        Color::Gray16 => (0, 2, 16),
+        Color::Rgb => (2, 3, 8),
+        Color::Rgba => (6, 4, 8),
+        Color::Indexed { .. } => (3, 1, 8),
     };
     let stride = w as usize * bpp;
     if w == 0 || h == 0 || data.len() != stride * h as usize {
@@ -101,7 +104,7 @@ pub(crate) fn encode(w: u32, h: u32, color: Color, data: &[u8]) -> Result<Vec<u8
     let mut ihdr = Vec::with_capacity(13);
     ihdr.extend(w.to_be_bytes());
     ihdr.extend(h.to_be_bytes());
-    ihdr.extend([8, ct, 0, 0, 0]);
+    ihdr.extend([depth, ct, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &ihdr);
     if let Color::Indexed { plte, trns } = color {
         chunk(&mut out, b"PLTE", plte);

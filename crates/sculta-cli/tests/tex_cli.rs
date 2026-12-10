@@ -85,6 +85,27 @@ fn tex_subcommand_checks_renders_and_prints_the_spec() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "tex")]
+#[test]
+fn tex_subcommand_writes_materialx_and_usd() {
+    let dir = tmp("interop");
+    std::fs::write(dir.join("felt.ftex"), "size 32 tile\nm = fbm(pos*3, oct=4)\nbase = #0d6a32*(0.86 + 0.28*m)\nheight = 0.5 + 0.1*m\n").expect("write ftex");
+    std::fs::write(dir.join("wall.ftex"), "size 32 tile\nb = bricks(pos*4)\nbase = mix(#884422, #ddccbb, b.mask)\nrough = 0.5 + 0.2*fbm(pos)\n").expect("write ftex");
+    let (ok, out, err) = sculta(&dir, &["tex", "felt.ftex", "--out", "f", "--size", "16", "--mtlx", "--usd"]);
+    assert!(ok && !out.contains("WARN mtlx"), "{out}{err}");
+    for f in ["albedo_delit.png", "normal.png", "roughness.png", "metallic.png", "ao.png", "height16.png", "material.mtlx", "material_procedural.mtlx", "material.usda"] {
+        assert!(dir.join("f/s01").join(f).is_file(), "{f}: {out}");
+    }
+    let x = std::fs::read_to_string(dir.join("f/s01/material_procedural.mtlx")).expect("mtlx");
+    assert!(x.contains("<fractal3d ") && x.contains("<surfacematerial name=\"felt\"") && x.contains("felt_standard_surface"), "{x}");
+    let (ok, out, err) = sculta(&dir, &["tex", "wall.ftex", "--out", "w", "--size", "16", "--mtlx"]);
+    assert!(ok, "{out}{err}");
+    assert_eq!(out.matches("WARN mtlx").count(), 1, "{out}");
+    assert!(out.contains("no MaterialX equivalent for: bricks"), "{out}");
+    assert!(!dir.join("w/s01/material.usda").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(not(feature = "tex"))]
 #[test]
 fn eval_warns_once_without_the_feature() {
