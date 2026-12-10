@@ -595,15 +595,7 @@ pub fn write_textures_with(
                 .map(|w| format!("WARN tex: {w}")),
         );
         if ex.any() {
-            lines.extend(interop::write(
-                src,
-                set,
-                &c,
-                &img,
-                &dir,
-                ex,
-                s == seeds[0],
-            )?);
+            lines.extend(interop::write(src, set, &c, &img, &dir, ex, s == seeds[0])?);
         }
         if done.is_empty() {
             lines.extend(aspect_warning(&c, set));
