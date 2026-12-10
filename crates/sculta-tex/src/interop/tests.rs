@@ -15,6 +15,7 @@ fn export(src: &str, name: &str) -> (std::path::PathBuf, Vec<String>) {
         mtlx: true,
         usd: true,
         name: name.into(),
+        ..Export::default()
     };
     let lines = crate::write_textures_with(src, &[1], &[], 16, &out, &ex).unwrap();
     (out.join("s01"), lines)
@@ -341,9 +342,25 @@ fn mesh_inputs_get_their_own_warning() {
     // a painted wood worn on its edges: alone, `edge` is 0 everywhere, so the maps show every
     // texel worn; the warning must say the maps differ from the model, not "no equivalent"
     let src = "size 16\nparam tint = #2f5a3a\ne = 1 - smoothstep(0.004, 0.02, edge)\nbase = mix(tint, rgb(0.55, 0.38, 0.22), e*0.7)\nrough = 0.6 + 0.2*fbm(pos*3)\n";
-    let (_, lines) = export(src, "mesh_inputs");
-    let warns: Vec<&String> = lines.iter().filter(|l| l.starts_with("WARN mtlx")).collect();
+    let (dir, lines) = export(src, "mesh_inputs");
+    assert!(!lines.iter().any(|l| l.starts_with("WARN mtlx")), "{lines:?}");
+    let warns: Vec<&String> = lines.iter().filter(|l| l.starts_with("WARN tex: reads mesh")).collect();
     assert_eq!(warns.len(), 1, "{lines:?}");
-    assert!(warns[0].contains("mesh inputs (edge)") && warns[0].contains("GLB"), "{}", warns[0]);
-    assert!(!warns[0].contains("no MaterialX equivalent"), "{}", warns[0]);
+    for k in ["mesh inputs (edge)", "flat square", "reference beveled cube", "sculta eval --out model.glb --usd --mtlx"] {
+        assert!(warns[0].contains(k), "{k}: {}", warns[0]);
+    }
+    // and the reference part: a beveled cube baked as a model would, with its scene files
+    for f in ["reference.glb", "reference.usda", "reference_maps/mesh_inputs.mtlx"] {
+        assert!(dir.join(f).is_file(), "{f}: {lines:?}");
+    }
+    let g = crate::glb::Glb::load(&dir.join("reference.glb")).unwrap();
+    assert!(g.primitives().len() == 1 && g.json["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].is_object());
+    let usda = std::fs::read_to_string(dir.join("reference.usda")).unwrap();
+    assert!(usda.contains("def Mesh ") && usda.contains("primvars:st"), "{usda}");
+}
+
+#[test]
+fn mesh_input_names_skip_comments() {
+    let src = "# n is the facet normal, edge the distance\nparam k = 2\nbase = rgb(fid)*curv*n.z\n";
+    assert_eq!(scene::mesh_inputs_named(src), ["n", "fid", "curv"]);
 }

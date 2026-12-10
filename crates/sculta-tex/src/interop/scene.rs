@@ -1106,5 +1106,120 @@ pub fn write_scene(
     Ok(sf)
 }
 
+// ------------------------------------------------------------------- reference part
+
+/// Side of the reference cube a lone texture reading mesh inputs is baked on (metres).
+pub const REFERENCE_SIDE: f64 = 0.4;
+/// Width of its bevel (metres): every edge chamfered, so `edge`, `curv`, `fid` and `n` vary.
+pub const REFERENCE_BEVEL: f64 = 0.02;
+
+/// Smallest forced texture size of the reference bake (its atlas holds 26 charts).
+const MIN_REFERENCE_SIZE: u32 = 128;
+
+/// Mesh inputs named in `src` (outside `#` comment lines), in [`crate::eval::MESH`] order.
+pub fn mesh_inputs_named(src: &str) -> Vec<&'static str> {
+    let words: HashSet<&str> = src
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(|l| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+        .collect();
+    crate::eval::MESH
+        .iter()
+        .map(|m| m.0)
+        .filter(|m| words.contains(m))
+        .collect()
+}
+
+/// A lone texture reading mesh inputs (`sculta tex x.ftex --usd/--mtlx`): bakes it, as a model
+/// would, on a reference beveled cube ([`REFERENCE_SIDE`], [`REFERENCE_BEVEL`]), and writes
+/// `<dir>/reference.glb` plus its scene files ([`write_scene`], stem `reference`). `src` is
+/// the `.ftex` text, `ex.source` its file (relative names resolve next to it); `size` 0 = the
+/// header. Returns report lines; `warn`: also the warning line that says why.
+pub fn reference(
+    src: &str,
+    seed: u32,
+    set: &[(String, crate::Value)],
+    size: u32,
+    dir: &Path,
+    ex: &super::Export,
+    warn: bool,
+) -> Result<Vec<String>, String> {
+    use sculta_core::mesh::{Material as CoreMat, TexRef, TexVal};
+    let (tex_src, base_dir) = match &ex.source {
+        Some(f) => (
+            f.file_name()
+                .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
+            f.parent()
+                .filter(|d| !d.as_os_str().is_empty())
+                .unwrap_or(Path::new("."))
+                .to_path_buf(),
+        ),
+        None => (src.to_string(), std::path::PathBuf::from(".")),
+    };
+    let set = set
+        .iter()
+        .map(|(k, v)| {
+            let v = match v {
+                crate::Value::Num(x) => TexVal::Num(f64::from(*x)),
+                v => TexVal::Str(v.text()),
+            };
+            (k.clone(), v)
+        })
+        .collect();
+    let (a, w) = (REFERENCE_SIDE, REFERENCE_BEVEL);
+    let mut m = sculta_core::ops::bevel_edges(
+        &sculta_core::primitives::make_box(a, a, a, 1),
+        &sculta_core::selector::EdgeSelector::All,
+        w,
+        1,
+        2,
+    )?;
+    m.materials = vec![CoreMat {
+        name: ex.name.clone(),
+        tex: Some(Box::new(TexRef {
+            src: tex_src,
+            seed,
+            // the atlas holds every chart of the cube: a forced preview size, often small, is
+            // only a hint (0: the header)
+            size: if size > 0 {
+                size.max(MIN_REFERENCE_SIZE)
+            } else {
+                0
+            },
+            set,
+            ..TexRef::default()
+        })),
+        ..CoreMat::default()
+    }];
+    for f in &mut m.faces {
+        f.mat_id = 0;
+    }
+    let glb = sculta_core::export::write_glb_bytes(&m, true)?;
+    let (baked, _) = crate::bake_glb(&glb, &base_dir, &crate::BakeOpts::default())?;
+    let p = dir.join("reference.glb");
+    std::fs::write(&p, &baked).map_err(|e| format!("{}: {e}", p.display()))?;
+    let sf = write_scene(&baked, dir, "reference", ex.usd, ex.mtlx)?;
+    let mut lines = vec![format!(
+        "  reference: {} (baked on a {:.0} cm beveled cube)",
+        p.display(),
+        a * 100.0
+    )];
+    lines.extend(sf.lines.iter().map(|l| format!("  {l}")));
+    if warn {
+        let names = mesh_inputs_named(src);
+        let names = if names.is_empty() {
+            "mesh inputs".to_string()
+        } else {
+            format!("mesh inputs ({})", names.join(", "))
+        };
+        lines.push(format!(
+            "WARN tex: reads {names}: material.* maps are rendered on a flat square (edge 0, one facet), so they differ from the model; reference.* is it rendered on a reference beveled cube ({:.0} cm, {:.0} cm bevel); the model's own bake is exact: export from the model with `sculta eval --out model.glb --usd --mtlx model.sculta`",
+            a * 100.0,
+            w * 100.0
+        ));
+    }
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests;
