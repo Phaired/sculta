@@ -1,5 +1,5 @@
 # .ftex: procedural textures
-Natural material (leather, rock, bark, marble, sand, grass)? Read `--spec nature` first.
+Leather, rock, bark, marble, sand, grass, metal (worn edges, brushed, knurl)? Read `--spec nature` first.
 One .ftex = one material: base (sRGB), ORM, normal from `height`. A seed = a variant.
 
 ## Syntax
