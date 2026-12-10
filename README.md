@@ -515,6 +515,7 @@ One agent per object models it from scratch with the `sculta` CLI, renders it an
 
   The scores do not separate the two engines. The gain is in failed evals: none on the roulette and the slot machine (4 and 2 before), 2 on the armchair (1 before), and the roulette took 31% fewer tokens. Per-draw numbers: `results/ember_nuit_*.median.json`.
 - **Recipes for round objects, measured and dropped** (Claude Sonnet sub-agents as both agents and judge, not Ember: 3 objects × 3 draws × 2 specs, judged blind from renders made the same way). A spec with a worked car body (two rounded `extrude2d` side profiles) and `revolve(round=)` for basins scored lower than the spec without them: car form 5 against 7, pedestal sink 6 against 8, bottle 7 against 6 (noise), at the same tokens. Without the recipe the agents lofted rounded plan sections and smoothed them, which reads rounder than the recipe; with it they copied the flat profiles. The recipe stayed out.
+- **Metal and worn-surface recipes on a whole object** (a red-dot sight, Claude Sonnet sub-agents as agents and judge, 3 draws per spec, judged blind on three views): materials 6 against 6, fidelity 6 against 5, quality 7 against 6, tokens +6%. Inside the noise: the best edge wear of the six and the worst ("grainy, hammered") both came with the recipes. The recipes stay, measured on their own photo bench; no gain is claimed on whole objects.
 
 ## Limits
 
