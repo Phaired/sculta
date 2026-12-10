@@ -335,3 +335,15 @@ fn fur_shell_alpha_is_not_opacity() {
         .unwrap()
         .contains("opacity"));
 }
+
+#[test]
+fn mesh_inputs_get_their_own_warning() {
+    // a painted wood worn on its edges: alone, `edge` is 0 everywhere, so the maps show every
+    // texel worn; the warning must say the maps differ from the model, not "no equivalent"
+    let src = "size 16\nparam tint = #2f5a3a\ne = 1 - smoothstep(0.004, 0.02, edge)\nbase = mix(tint, rgb(0.55, 0.38, 0.22), e*0.7)\nrough = 0.6 + 0.2*fbm(pos*3)\n";
+    let (_, lines) = export(src, "mesh_inputs");
+    let warns: Vec<&String> = lines.iter().filter(|l| l.starts_with("WARN mtlx")).collect();
+    assert_eq!(warns.len(), 1, "{lines:?}");
+    assert!(warns[0].contains("mesh inputs (edge)") && warns[0].contains("GLB"), "{}", warns[0]);
+    assert!(!warns[0].contains("no MaterialX equivalent"), "{}", warns[0]);
+}
