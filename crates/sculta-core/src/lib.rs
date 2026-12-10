@@ -16,6 +16,7 @@ pub mod boolean;
 #[doc(hidden)]
 pub mod bvh4;
 mod cdt;
+mod contour;
 pub mod curves;
 pub mod crease;
 pub mod cushion;
