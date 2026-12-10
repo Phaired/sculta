@@ -16,6 +16,7 @@
 //! `0.03 * bump` (the slope the normal map uses), i.e. for one texture tile per scene unit.
 
 pub mod mtlx;
+pub mod scene;
 pub mod translate;
 pub mod usd;
 pub mod xml;

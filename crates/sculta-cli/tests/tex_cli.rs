@@ -347,3 +347,35 @@ fn tex_dump_names_images_after_material_and_slot() {
     assert!(!ok && err.contains("nothing.glb"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "tex")]
+#[test]
+fn eval_writes_scene_usd_and_mtlx_over_the_baked_images() {
+    let dir = tmp("scene_usd");
+    let script = "p = box(0.5, 0.3, 0.2) | bevel(all, 0.02) | mat(\"paint\", tex=\"size 128\\nbase = mix(#2f6b3a, #c8b080, 1 - smoothstep(0.0, 0.02, edge))\")\nq = box(0.2, 0.2, 0.2) | move(1, 0, 0) | mat(\"plain\", color=\"#ff0000\")\n";
+    std::fs::write(dir.join("m.sculta"), script).expect("write script");
+    let (ok, _, err) = sculta(&dir, &["eval", "--scene", "--out", "m.glb", "--usd", "--mtlx", "m.sculta"]);
+    assert!(ok, "{err}");
+    assert!(err.contains("usd: ") && err.contains("(2 meshes, 2 materials)"), "{err}");
+    let usda = std::fs::read_to_string(dir.join("m.usda")).expect("usda");
+    assert_eq!(usda.matches("def Mesh ").count(), 2, "{usda}");
+    assert!(usda.contains("rel material:binding = </Root/Materials/paint>") && usda.contains("rel material:binding = </Root/Materials/plain>"), "{usda}");
+    for a in usda.split('@').skip(1).step_by(2) {
+        assert!(dir.join(a).is_file(), "{a}");
+    }
+    for f in ["paint.mtlx", "plain.mtlx"] {
+        let x = std::fs::read_to_string(dir.join("m_maps").join(f)).expect("mtlx");
+        for v in x.split("type=\"filename\" value=\"").skip(1) {
+            let file = &v[..v.find('"').expect("quoted")];
+            assert!(dir.join("m_maps").join(file).is_file(), "{file}");
+        }
+    }
+    // the images are those the GLB embeds
+    let j = glb_json(&dir.join("m.glb"));
+    let n = std::fs::read_dir(dir.join("m_maps")).expect("maps").filter(|e| e.as_ref().is_ok_and(|e| e.path().extension().is_some_and(|x| x == "png" || x == "jpg"))).count();
+    assert_eq!(Some(n), j["images"].as_array().map(Vec::len));
+    // written from the GLB: without a .glb --out, a usage error
+    let (ok, _, err) = sculta(&dir, &["eval", "--out", "m.obj", "--usd", "m.sculta"]);
+    assert!(!ok && err.contains("--out model.glb"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

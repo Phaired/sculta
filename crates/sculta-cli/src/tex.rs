@@ -51,6 +51,15 @@ pub fn bake_file(path: &Path, base_dir: &Path, fs: Fs) -> Result<Option<String>,
     Ok(Some(if fs.draft { line.replacen("tex:", "tex (draft: <=512 px, aa 1; drop --draft for the final GLB):", 1) } else { line }))
 }
 
+/// `--usd` / `--mtlx` of `sculta eval`: `<stem>.usda` and `<stem>_maps/` (images, `.mtlx`) next
+/// to the GLB at `glb`, written from it (see `sculta_tex::interop::scene`). Returns report lines.
+pub fn scene_files(glb: &Path, usd: bool, mtlx: bool) -> Result<Vec<String>, String> {
+    let bytes = std::fs::read(glb).map_err(|e| format!("cannot read '{}': {e}", glb.display()))?;
+    let dir = glb.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let stem = glb.file_stem().map_or("scene".into(), |s| s.to_string_lossy().into_owned());
+    Ok(sculta_tex::interop::scene::write_scene(&bytes, dir, &stem, usd, mtlx)?.lines)
+}
+
 /// Textured preview of the scene (or its last part) written to `png`: framed by `view`
 /// (`quad`, `iso`...) or by the upstream `--camera` JSON frame (eye, target in script units,
 /// width, height, fov_y_degrees).
