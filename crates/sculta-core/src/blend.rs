@@ -60,6 +60,13 @@ pub const MAX_BLEND_SAMPLES: usize = 32_000_000;
 /// Most nodes of the dense-equivalent grid (occupancy costs 1 bit per node).
 pub const MAX_BLEND_GRID_NODES: usize = 600_000_000;
 
+/// Faces an automatic voxel aims under (the scene rejects parts over 200000 faces): the auto
+/// voxel is never finer than what the operands' surface area needs to stay below it.
+pub const AUTO_MAX_FACES: f64 = 150_000.0;
+
+/// Surface Nets quads per (area / h^2) on blended heads and bodies (~1.45 measured), with margin.
+const FACES_PER_AREA_CELL: f64 = 1.6;
+
 const BRICK: usize = 8;
 const BRICK_NODES: usize = BRICK * BRICK * BRICK;
 const SLOT_OUTSIDE: u32 = u32::MAX;
@@ -612,6 +619,25 @@ pub fn smooth_boolean(
     };
     report.requested_voxel = requested;
     let mut h = requested;
+    if !(voxel.is_finite() && voxel > 0.0) {
+        // Auto voxel: stay under the per-part face budget (faces grow like area / h^2).
+        let area: f64 = shapes
+            .iter()
+            .flat_map(|s| s.tris.iter())
+            .map(|t| 0.5 * (t[1] - t[0]).cross(t[2] - t[0]).len())
+            .sum();
+        let h_faces = (FACES_PER_AREA_CELL * area / AUTO_MAX_FACES).sqrt();
+        if h_faces > h {
+            report.warnings.push(format!(
+                "blend: auto voxel {} raised to {} to stay under ~{} faces; for finer joints blend the small parts on their own first (or pass voxel=)",
+                fmt_len(h),
+                fmt_len(h_faces),
+                AUTO_MAX_FACES as usize
+            ));
+            h = h_faces;
+            report.requested_voxel = h;
+        }
+    }
 
     // Size the grid; coarsen (never silently) until both budgets hold.
     let mut reasons: Vec<String> = Vec::new();

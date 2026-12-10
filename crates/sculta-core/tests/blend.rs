@@ -307,3 +307,19 @@ fn body_sized_blend_1mm_hits_sample_budget() {
 fn body_sized_blend_2mm() {
     run_body(0.002);
 }
+
+/// A small blend radius on a large part: the auto voxel is raised (with a warning) so the result
+/// stays under the scene's 200000-face budget instead of failing it.
+#[test]
+fn auto_voxel_respects_the_face_budget() {
+    let parts = body_parts();
+    let ops: Vec<BlendOperand<'_>> = parts[1..].iter().map(|m| (BoolOp::Union, m, 0.004)).collect();
+    let (m, rep) = smooth_boolean(&parts[0], &ops, 0.0, 9).expect("body");
+    assert_strict(&m, "body");
+    assert!(m.faces.len() < 200_000, "faces {} over the part budget", m.faces.len());
+    assert!(rep.voxel > 0.004 / 4.0, "auto voxel was raised");
+    assert!(rep.warnings.iter().any(|w| w.contains("faces")), "warning names the face budget: {:?}", rep.warnings);
+    // An explicit voxel is the caller's choice: no raise.
+    let (_, rep2) = smooth_boolean(&parts[0], &ops[..1], 0.004, 9).expect("explicit");
+    assert!((rep2.voxel - 0.004).abs() < 1e-12);
+}
