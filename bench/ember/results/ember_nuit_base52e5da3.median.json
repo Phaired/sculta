@@ -35,14 +35,14 @@
    },
    {
     "tirage": "nuit_base52e5da3_t5",
-    "fidelite": null,
-    "qualite": null,
+    "fidelite": 9.0,
+    "qualite": 8.0,
     "tokens": 1223724,
     "evals": 8,
     "ratees": 3
    }
   ],
-  "mediane_fidelite": 7.75,
+  "mediane_fidelite": 8.0,
   "mediane_qualite": 6.0,
   "mediane_tokens": 1475783,
   "mediane_ratees": 1
@@ -83,15 +83,15 @@
    },
    {
     "tirage": "nuit_base52e5da3_t5",
-    "fidelite": null,
-    "qualite": null,
+    "fidelite": 8.0,
+    "qualite": 6.5,
     "tokens": 742827,
     "evals": 7,
     "ratees": 2
    }
   ],
   "mediane_fidelite": 8.0,
-  "mediane_qualite": 7.25,
+  "mediane_qualite": 7.0,
   "mediane_tokens": 945687,
   "mediane_ratees": 2
  },
@@ -131,15 +131,15 @@
    },
    {
     "tirage": "nuit_base52e5da3_t5",
-    "fidelite": null,
-    "qualite": null,
+    "fidelite": 8.0,
+    "qualite": 7.0,
     "tokens": 2055768,
     "evals": 10,
     "ratees": 5
    }
   ],
-  "mediane_fidelite": 7.75,
-  "mediane_qualite": 7.25,
+  "mediane_fidelite": 8.0,
+  "mediane_qualite": 7.0,
   "mediane_tokens": 2055768,
   "mediane_ratees": 4
  }
