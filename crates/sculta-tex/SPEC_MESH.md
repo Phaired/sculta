@@ -6,7 +6,7 @@ Reading one paints the part (one atlas), not a tile:
 - `edge`: m to the nearest sharp edge (> 10°); `curv`: its bend (1 = 90° convex). `bend`: curvature 1/m (+ convex): worn rounded edges `smoothstep(20, 60, bend)`. `ao`: 1 open, 0 hidden (per vertex): dirt.
 Not with `tile`, `blur`, `grad`, `dist`, `shadow`. `uv` still runs over each region in metres / `tile`.
 
-Low poly: `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Sharp worn edges: `1 - smoothstep(0.002, 0.006, edge)`.
+Low poly: `filter nearest`, `mix(dirt, grass, smoothstep(0.2, 0.9, n.z))*(0.85 + 0.3*fid)`. Worn edges (thin, broken, convex only): `--spec nature`, Metal.
 Solid noise: `noise perlin fbm ridged voronoi rosettes` take a vec3 (`fbm(wpos*6)`), no seams. Triplanar: weights `pow(abs(n), vec(4,4,4))` on `f(wpos.yz)`, `f(wpos.xz)`, `f(wpos.xy)`.
 Matcap: `ramp(posterize(0.6 + 0.04*dot(grad(h), vec(1,1)), 3), …)`.
 

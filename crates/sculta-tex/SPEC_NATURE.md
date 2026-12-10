@@ -67,3 +67,42 @@ height = 0.35*big + 0.65*g
 
 ## Granite, cork, gravel
 `pebble(pos*n)`: one grain per cell, `.id` picks its colour from a short palette (`sel(floor(p.id*4), …)`), grains a few px wide (n ≈ tile/grain size).
+
+## Metal (no `tile`)
+Worn edges, anodised or painted (`metal = worn`): a thin broken rim on convex edges only, not a chrome outline.
+```
+size 1024
+rim = clamp(1 - edge/0.004) * smoothstep(0.1, 0.4, curv)
+worn = smoothstep(0.48, 0.52, rim*fbm(wpos*150, oct=4))
+base = mix(#a01c1c*(0.95 + 0.1*fbm(wpos*30)), #c9c9c6, worn)
+metal = 1
+rough = mix(0.4, 0.25, worn)
+```
+Rounded edges (`bevel` segs > 1): `rim = smoothstep(100, 300, bend)` (1/radius: 3 mm → 333).
+Satin anodised: fine grain in `rough` only; any low-frequency term reads hammered.
+```
+base = #3a5f8c*(0.97 + 0.06*fbm(wpos*400, oct=2))
+metal = 1
+rough = 0.38 + 0.06*(perlin(wpos*4000) - 0.5)
+```
+Diamond knurl, side of a z-axis cylinder: two helical groove sets; 75 = whole count ≈ 2π·r/pitch (r 12 mm, pitch 1 mm).
+```
+size 1024
+depth 0.4 mm
+u = atan2(n.y, n.x)/6.2832*75
+v = wpos.z/0.001
+k = 2*min(abs(fract(u + v) - 0.5), abs(fract(u - v) - 0.5))
+height = mix(1, k, 1 - step(0.5, abs(n.z)))
+base = #b8b8b4*(0.8 + 0.2*height)
+metal = 1
+rough = 0.3
+```
+Spiral-brushed cap: no mesh input, image on the cap (`mat(..., faces="top")`), centre uv 0.5; `aniso_rot` per pixel exports an anisotropy texture.
+```
+p = uv - vec(0.5, 0.5)
+base = #d0d0d0
+metal = 1
+rough = 0.22 + 0.1*fbm(vec(length(p)*300, 0.5), oct=3)
+aniso = 0.8
+aniso_rot = atan2(p.y, p.x)*57.3 + 90
+```
