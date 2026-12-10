@@ -7,6 +7,7 @@ Recipes checked against photographed CC0 materials (tile 1 m unless said). Tune 
 - Fine grain (`perlin(pos*300)`) barely shows in a render; mid-scale relief (2–20 bumps per tile) makes the look.
 - Bake shading into `base` where the photo has it: dark cracks `*(1 - 0.6*line)`, cavity `h - blur(h, r=0.006)`.
 - One colour per cell, flake or grain: `hash(f.id*7)`.
+- Slope (what `essai` measures) comes from fine relief: add `0.3*fbm(pos*200, oct=2)` to `height`, then scale `depth`.
 
 ## Leather (tile 0.25 m)
 ```
@@ -67,6 +68,30 @@ height = 0.35*big + 0.65*g
 
 ## Granite, cork, gravel
 `pebble(pos*n)`: one grain per cell, `.id` picks its colour from a short palette (`sel(floor(p.id*4), …)`), grains a few px wide (n ≈ tile/grain size).
+
+## Peeling paint over rust or wood
+Ragged edges: add high-frequency noise to the mask before a sharp threshold.
+```
+depth 4 mm
+m = fbm(warp(pos*4, amount=0.12, oct=5, freq=3), oct=6) + 0.22*(fbm(pos*36+3, oct=5) - 0.5)
+rust = smoothstep(0.595, 0.605, m)
+rim = smoothstep(0.57, 0.595, m) * (1 - rust) * smoothstep(0.45, 0.6, fbm(pos*50+1, oct=3))
+paint = mix(#226d55, #3f9479, smoothstep(0.3, 0.7, fbm(pos*5+11, oct=5)))
+rn = fbm(pos*24+7, oct=5)
+base = mix(mix(paint, #d8d4cc, 0.8*rim), mix(#4a200e, #8a3f1a, rn), rust)
+height = 0.45*(1 - rust) + 0.1*rim + 0.5*rn*rust + 0.15*fbm(pos*40+2, oct=3) + 0.15*fbm(pos*240, oct=2)
+rough = mix(0.45, 0.85, rust)
+```
+Worn paint on boards: stretch the mask along the grain, `fbm(pos*vec(4,40))`, wood showing through.
+
+## Terrazzo: angular chips
+```
+v = voronoi(warp(pos*110, amount=0.15, oct=2))
+chip = smoothstep(0.06, 0.12, v.edge) * step(0.35, hash(v.id*7.3))
+c = sel(floor(hash(v.id*13.7)*4), #9a7650, #b89670, #7e6a58, #d6c8b2)
+base = mix(mix(#b9ab93, #cfc3ad, fbm(pos*20)), c, 0.75*chip)
+```
+Smaller `v.edge` threshold: bigger chips; `step(k, hash)` sets how many. Tiles: `t = tiles(pos*6, mortar=0.02)`, darken `1 - smoothstep(0, 0.02, t.edge)`, tint `hash(t.id*3.3)`.
 
 ## Metal (no `tile`)
 Worn edges, anodised or painted (`metal = worn`): a thin broken rim on convex edges only, not a chrome outline.

@@ -1,5 +1,5 @@
 # .ftex: procedural textures
-Leather, rock, bark, marble, sand, grass, metal (worn edges, brushed, knurl)? Read `--spec nature` first.
+Leather, rock, bark, marble, sand, grass, peeling paint, rust, terrazzo, metal (worn edges, brushed, knurl)? Read `--spec nature` first.
 One .ftex = one material: base (sRGB), ORM, normal from `height`. A seed = a variant.
 
 ## Syntax
@@ -37,7 +37,7 @@ Shapes → signed distance (< 0 inside, up = -y): `circle(p, r)`, `rect(p, size)
 `text(s, at=vec(0.5,0.5), size=0.2)` → mask.
 
 ## Style
-Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, frequencies snap to whole periods, per axis too (`fbm(pos*vec(2,30))` streaks); `rot` snaps to an angle that repeats. Cracks `v.f2 - v.f1`, dirt `h - blur(h)`.
+Colour = tint × variation (`c*(0.8 + 0.3*n)`), `mix` tints by `smoothstep` masks. With `tile`, frequencies snap to whole periods, per axis too (`fbm(pos*vec(2,30))` streaks); `rot` snaps to an angle that repeats.
 
 ## Example
 ```
