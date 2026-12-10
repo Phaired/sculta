@@ -216,6 +216,19 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                 let s: String = chars[start..i].iter().collect();
                 out.push((Tok::Ident(s), line));
             }
+            '.' if matches!(out.last(), Some((Tok::Ident(_), _)))
+                && chars.get(i + 1).is_some_and(|n| n.is_ascii_alphabetic()) =>
+            {
+                let Some((Tok::Ident(base), _)) = out.last() else { unreachable!() };
+                let field: String = chars[i + 1..].iter().take_while(|n| n.is_ascii_alphanumeric() || **n == '_').collect();
+                let hint = match field.as_str() {
+                    "x" | "r" => format!(" use {base}[0]"),
+                    "y" | "g" => format!(" use {base}[1]"),
+                    "z" | "b" => format!(" use {base}[2]"),
+                    _ => format!(" index it: {base}[0], {base}[1], {base}[2]"),
+                };
+                return Err(format!("line {line}: '{base}.{field}': values have no fields;{hint}"));
+            }
             _ => return Err(format!("line {line}: unexpected character '{c}'")),
         }
     }

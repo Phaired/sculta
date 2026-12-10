@@ -177,6 +177,15 @@ fn text3d_takes_the_common_ascii_signs() {
 }
 
 #[test]
+fn a_tuple_field_says_to_index_it() {
+    // a rig agent wrote `p.y` for a pivot's height and got "unexpected character '.'"
+    let err = eval("p = (1, 2, 3)\nb = box(1, 1, 1) | move(0, p.y, 0)").unwrap_err();
+    assert!(err.contains("'p.y'") && err.contains("p[1]"), "{err}");
+    let ok = eval("p = (1, 2, 3)\nb = box(1, 1, 1) | move(p[0] * .5, 0, 0)").unwrap();
+    assert!(ok.ok, "{}", ok.text);
+}
+
+#[test]
 fn a_road_and_a_gutter_are_long_parts_not_needles() {
     // city scenes got EXTREME_ASPECT on a 40 m road 10 cm thick and a 12 m gutter, and agents
     // added allow("thin") to quiet them; only a part under 5 mm across is a needle
