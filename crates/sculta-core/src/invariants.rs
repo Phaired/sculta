@@ -497,7 +497,8 @@ fn default_sheet_aspect_max() -> f64 {
 /// Configuration for deterministic Layer A craftsmanship lint (`sculta lint` / `--critique`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct LintOptions {
-    /// Minimum `(2 * vol / area) / bbox_diag` ratio before flagging paper-thin walls (default `0.005`).
+    /// Minimum `(2 * vol / area) / bbox_diag` ratio before flagging paper-thin walls (default
+    /// `0.005`); the mean wall `2 * vol / area` must also be under 5 mm.
     pub wall_proxy_min: f64,
     /// Maximum `max_dim / min_dim` ratio for 1D rods/needles (`mid_dim < 3 * min_dim`, default `45.0`).
     pub aspect_max: f64,
@@ -821,6 +822,7 @@ pub fn lint_part_invariants(
     inv: &MeshInvariants,
     total_parts: usize,
     opts: LintOptions,
+    meters_per_unit: f64,
     out: &mut Vec<LintFinding>,
 ) {
     if !inv.is_valid_solid() {
@@ -870,14 +872,18 @@ pub fn lint_part_invariants(
     dims.sort_by(|a, b| a.total_cmp(b));
     let diag = (dims[0] * dims[0] + dims[1] * dims[1] + dims[2] * dims[2]).sqrt();
     if diag > 1e-12 && inv.surface_area > 1e-18 {
-        let wall_proxy = (2.0 * inv.volume / inv.surface_area) / diag;
-        if wall_proxy < opts.wall_proxy_min {
+        // mean thickness: thin for the part's size, and under 5 mm (a 20 cm slab 100 m wide
+        // is thin only for its size)
+        let mean = 2.0 * inv.volume / inv.surface_area;
+        let wall_proxy = mean / diag;
+        if wall_proxy < opts.wall_proxy_min && mean * meters_per_unit < 0.005 {
             out.push(LintFinding {
                 severity: LintSeverity::Warn,
                 code: "THIN_WALL".into(),
                 part: name.into(),
                 message: format!(
-                    "paper-thin geometry (wall_proxy={wall_proxy:.4} < {:.4})",
+                    "paper-thin geometry (mean wall {:.2} mm, wall_proxy={wall_proxy:.4} < {:.4}); `| allow(\"thin\")` silences it when meant",
+                    mean * meters_per_unit * 1000.0,
                     opts.wall_proxy_min
                 ),
             });

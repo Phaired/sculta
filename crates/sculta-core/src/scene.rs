@@ -2020,7 +2020,7 @@ impl Scene {
         let total_parts = active_parts.len();
         let total_objs = total_parts + self.instances.len();
         for &(name, entry) in &active_parts {
-            lint_part_invariants(name, &entry.inv, total_objs, opts, &mut findings);
+            lint_part_invariants(name, &entry.inv, total_objs, opts, self.unit.meters_per_unit(), &mut findings);
             if entry.inv.is_valid_solid() {
                 if entry.overlap_check() == OverlapCheck::Overlap {
                     findings.push(LintFinding {
@@ -2045,7 +2045,7 @@ impl Scene {
         for (inst_name, list) in &self.instances {
             if let Some(first) = list.first() {
                 let inv = MeshInvariants::compute(&first.mesh);
-                lint_part_invariants(inst_name, &inv, total_objs, opts, &mut findings);
+                lint_part_invariants(inst_name, &inv, total_objs, opts, self.unit.meters_per_unit(), &mut findings);
                 if inv.is_valid_solid() {
                     let overlap = if inv.components > 1 {
                         crate::boolean::check_overlapping_components(&first.mesh)

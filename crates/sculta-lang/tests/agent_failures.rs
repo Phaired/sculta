@@ -145,3 +145,22 @@ fn relief_on_a_bevelled_cube_is_lowered_along_the_narrow_bevel_strips() {
     assert!(obs.ok, "{}", obs.text);
     assert!(obs.text.contains("relief lowered near"), "{}", obs.text);
 }
+
+#[test]
+fn a_ground_slab_20_cm_thick_is_not_paper_thin() {
+    // a 100 m ground slab 20 cm thick was "paper-thin": the wall was measured against the
+    // part's diagonal, so it shrank with the footprint
+    let lint = |script: &str| {
+        let mut s = Scene::new();
+        eval_script(&mut s, Dialect::Pipe, script).expect("builds");
+        s.lint(sculta_core::invariants::LintOptions::default()).findings
+    };
+    let f = lint("sol_g = box(100,100,0.2, z0=-0.2)");
+    assert!(!f.iter().any(|f| f.code == "THIN_WALL"), "{f:?}");
+    // a 1 mm sheet and a box with 0.5 mm walls still are, and say how to allow them
+    for script in ["sheet = box(1,1,0.001)", "hol = box(1,1,1) | shell(0.0005, open_top=false)"] {
+        let f = lint(script);
+        let thin = f.iter().find(|f| f.code == "THIN_WALL").unwrap_or_else(|| panic!("{script}: {f:?}"));
+        assert!(thin.message.ends_with("`| allow(\"thin\")` silences it when meant"), "{}", thin.message);
+    }
+}
