@@ -292,3 +292,19 @@ fn a_rounded_outline_does_not_depend_on_its_first_point() {
     let again = eval(&pill("[(0,0.3),(0,0),(0.1,0),(0.1,0.3)]")).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(first.parts["a"].verts, again.parts["a"].verts, "{}", again.text);
 }
+
+#[test]
+fn a_gently_bent_cylinder_beveled_all_round_does_not_fold() {
+    // bevel(all) on a cylinder also bevels its facet edges into narrow strips; a 30 degree bend
+    // (radius 1.15 for a 0.2 radius) left some of their long edges whole as "bent by a hair"
+    // (the sag is in their plane), and the straight chord crossed the strip next to it
+    for src in [
+        "a = cyl(0.2,0.6,segs=48) | bevel(all,0.005) | deform(\"bend\", axis=z, angle=30)",
+        "a = cyl(0.2,0.6,segs=48) | bevel(all,0.02,segs=3) | deform(\"bend\", axis=z, angle=60)",
+        "a = pipe(0.2,0.15,0.5) | bevel(all,0.01,segs=2) | deform(\"bend\", axis=z, angle=40)",
+    ] {
+        let obs = eval(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert!(obs.ok, "{src}: {}", obs.text);
+        assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
+    }
+}

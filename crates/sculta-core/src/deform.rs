@@ -112,10 +112,19 @@ fn refine_long_edges(
                     continue;
                 }
                 let dev = bend.map_or(0.0, |(warp, _)| {
-                    let (wa, wb) = (warp(pa), warp(pb));
+                    let (wa, wb, wc) = (warp(pa), warp(pb), warp(cur.verts[c]));
                     let off = warp((pa + pb) * 0.5) - (wa + wb) * 0.5;
-                    let n = (wb - wa).cross(warp(cur.verts[c]) - wa).normalized();
-                    if n.len_sq() > 0.5 { off.dot(n).abs() } else { off.len() }
+                    let n = (wb - wa).cross(wc - wa).normalized();
+                    if n.len_sq() <= 0.5 {
+                        return off.len();
+                    }
+                    // A midpoint pulled across the triangle, in its plane, by a sizeable part of
+                    // its height (a bend's sag along a narrow strip) folds it if left whole.
+                    let across = n.cross((wb - wa).normalized());
+                    if off.dot(across).abs() > 0.25 * (wc - wa).dot(across).abs() {
+                        return f64::INFINITY;
+                    }
+                    off.dot(n).abs()
                 });
                 let e = split.entry(edge_key(a, b)).or_insert(0.0);
                 *e = e.max(dev);
