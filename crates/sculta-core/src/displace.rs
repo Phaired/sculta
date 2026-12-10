@@ -262,7 +262,8 @@ pub fn displace_mesh_report(
     // amounts, whichever is wider) and look again
     let radius = (o.size * 0.5).max(o.amount * 4.0);
     // each fold is lowered up to 24 times; a few creases each take their turn (a union of
-    // spheres folds at every seam), so the whole pass allows several folds' worth
+    // spheres folds at every seam, a bevel narrower than the relief all along its strips), so
+    // the whole pass allows a few lowerings for every spot the surface has room for
     let mut lowered: Vec<Vec3> = vec![];
     let mut times: Vec<u32> = vec![];
     // lowered over much of the surface: the relief is likely deeper than a wall is thick
@@ -274,7 +275,9 @@ pub fn displace_mesh_report(
             (1..p.len().saturating_sub(1)).map(|k| (p[k] - p[0]).cross(p[k + 1] - p[0]).len() * 0.5).sum::<f64>()
         })
         .sum();
-    for _ in 0..96 {
+    let spots = area / (std::f64::consts::PI * radius * radius);
+    let passes = ((6.0 * spots) as usize).clamp(96, 1000);
+    for _ in 0..passes {
         let (check, at) = crate::boolean::check_self_intersections_with_witness(
             &out,
             crate::boolean::SELF_INTERSECTION_BUDGET,

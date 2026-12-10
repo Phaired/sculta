@@ -136,3 +136,12 @@ fn an_outline_that_crosses_itself_names_the_crossing_edges() {
     assert!(err.contains("the outline crosses itself") && err.contains("point 1"), "{err}");
     assert!(eval("a = extrude2d([(1.05, 1.62), (1.2, 1.62), (1.0, 1.84), (0.97, 1.84)], -0.5, 0.5)").unwrap().ok);
 }
+
+#[test]
+fn relief_on_a_bevelled_cube_is_lowered_along_the_narrow_bevel_strips() {
+    // a 1 m cube with 1 cm bevels under 2 cm of relief: it folds all along the strips, at more
+    // places than 96 lowerings in all could reach; it gave up with "still folds"
+    let obs = eval("w = box(1,1,1) | bevel(all,0.01) | displace(0.02, size=0.3)").expect("relief lowered");
+    assert!(obs.ok, "{}", obs.text);
+    assert!(obs.text.contains("relief lowered near"), "{}", obs.text);
+}
