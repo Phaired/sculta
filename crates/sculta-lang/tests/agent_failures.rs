@@ -177,6 +177,17 @@ fn text3d_takes_the_common_ascii_signs() {
 }
 
 #[test]
+fn a_folding_relief_on_a_thin_sheet_points_to_dir() {
+    // drape and cloth agents displaced a 4 mm sheet along its normals, got "folds the surface"
+    // and lowered the amount; moving every vertex along z is what the spec says for sheets
+    let sheet = "b = sheet([[(0,0,0),(1,0,0)],[(0,1,0),(1,1,0)]], t=0.004)";
+    let err = eval(&format!("{sheet} | displace(0.003, size=0.05)")).unwrap_err();
+    assert!(err.contains("dir=(0,0,1)"), "{err}");
+    let ok = eval(&format!("{sheet} | displace(0.003, size=0.05, dir=(0,0,1))")).unwrap();
+    assert!(ok.ok, "{}", ok.text);
+}
+
+#[test]
 fn a_tuple_field_says_to_index_it() {
     // a rig agent wrote `p.y` for a pivot's height and got "unexpected character '.'"
     let err = eval("p = (1, 2, 3)\nb = box(1, 1, 1) | move(0, p.y, 0)").unwrap_err();

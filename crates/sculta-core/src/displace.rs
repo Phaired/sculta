@@ -334,8 +334,13 @@ pub fn displace_mesh_report(
         let at = at.map_or(String::new(), |p| {
             format!(" at ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)
         });
+        let dir = if o.dir.is_none() {
+            ", or on a sheet or thin wall move every vertex one way with dir=(0,0,1)"
+        } else {
+            ""
+        };
         return Err(format!(
-            "the relief still folds the surface through itself{at} after lowering it there (two faces closer than the relief, or already touching): restrict it with faces=, or raise size"
+            "the relief still folds the surface through itself{at} after lowering it there (two faces closer than the relief, or already touching): restrict it with faces=, raise size{dir}"
         ));
     }
     Ok((out, notes))
