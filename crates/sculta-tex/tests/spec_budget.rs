@@ -17,7 +17,8 @@ fn spec_fits_its_token_budget() {
     let nature = bpe.encode_with_special_tokens(sculta_tex::SPEC_NATURE).len();
     eprintln!("SPEC_NATURE.md: {nature} o200k tokens");
     // 2400: a recipe page read on demand; the Metal recipes (worn edges, satin, knurl, spiral brush) take ~550, worn paint and terrazzo ~500
-    assert!(nature <= 2400, "SPEC_NATURE.md is {nature} tokens (budget 2400)");
+    // 2650: roof tiles (~250), measured on held-out photos
+    assert!(nature <= 2650, "SPEC_NATURE.md is {nature} tokens (budget 2650)");
     let mesh = bpe.encode_with_special_tokens(sculta_tex::SPEC_MESH).len();
     eprintln!("SPEC_MESH.md: {mesh} o200k tokens");
     assert!(mesh <= 1300, "SPEC_MESH.md is {mesh} tokens (budget 1300)");
