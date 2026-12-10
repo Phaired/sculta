@@ -2077,3 +2077,18 @@ fn stitches_draw_threads_and_needle_holes() {
     let h = mean(&format!("stitches({at}, pitch=0.1, width=0.03).h"));
     assert!(h > 0.3 * thread && h < thread, "h {h} thread {thread}");
 }
+
+/// Every fenced recipe of the pages authors copy from (SPEC.md, `--spec nature`) compiles, so
+/// the docs cannot drift from the language.
+#[test]
+fn spec_recipes_compile() {
+    for (page, min) in [(crate::SPEC, 1), (crate::SPEC_NATURE, 10)] {
+        let blocks: Vec<&str> = page.split("```").skip(1).step_by(2).collect();
+        assert!(blocks.len() >= min, "{} fenced recipes, expected {min}", blocks.len());
+        for b in blocks {
+            if let Err(e) = build(b, 1) {
+                panic!("recipe does not compile: {e}\n{b}");
+            }
+        }
+    }
+}

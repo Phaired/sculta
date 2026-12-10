@@ -136,3 +136,64 @@ fn an_outline_that_crosses_itself_names_the_crossing_edges() {
     assert!(err.contains("the outline crosses itself") && err.contains("point 1"), "{err}");
     assert!(eval("a = extrude2d([(1.05, 1.62), (1.2, 1.62), (1.0, 1.84), (0.97, 1.84)], -0.5, 0.5)").unwrap().ok);
 }
+
+#[test]
+fn relief_on_a_bevelled_cube_is_lowered_along_the_narrow_bevel_strips() {
+    // a 1 m cube with 1 cm bevels under 2 cm of relief: it folds all along the strips, at more
+    // places than 96 lowerings in all could reach; it gave up with "still folds"
+    let obs = eval("w = box(1,1,1) | bevel(all,0.01) | displace(0.02, size=0.3)").expect("relief lowered");
+    assert!(obs.ok, "{}", obs.text);
+    assert!(obs.text.contains("relief lowered near"), "{}", obs.text);
+}
+
+#[test]
+fn a_ground_slab_20_cm_thick_is_not_paper_thin() {
+    // a 100 m ground slab 20 cm thick was "paper-thin": the wall was measured against the
+    // part's diagonal, so it shrank with the footprint
+    let lint = |script: &str| {
+        let mut s = Scene::new();
+        eval_script(&mut s, Dialect::Pipe, script).expect("builds");
+        s.lint(sculta_core::invariants::LintOptions::default()).findings
+    };
+    let f = lint("sol_g = box(100,100,0.2, z0=-0.2)");
+    assert!(!f.iter().any(|f| f.code == "THIN_WALL"), "{f:?}");
+    // a 1 mm sheet and a box with 0.5 mm walls still are, and say how to allow them
+    for script in ["sheet = box(1,1,0.001)", "hol = box(1,1,1) | shell(0.0005, open_top=false)"] {
+        let f = lint(script);
+        let thin = f.iter().find(|f| f.code == "THIN_WALL").unwrap_or_else(|| panic!("{script}: {f:?}"));
+        assert!(thin.message.ends_with("`| allow(\"thin\")` silences it when meant"), "{}", thin.message);
+    }
+}
+
+#[test]
+fn text3d_takes_the_common_ascii_signs() {
+    // a red-dot sight's ring read "1/4 MOA": text3d had no '/' (only - . _ :), so the eval failed
+    for s in ["1/4 MOA", "A+B=C", "(X) [Y] <Z>", "50%, #3!", "R&D @ $5 | 'A' *?;"] {
+        let obs = eval(&format!("t = text3d(\"{s}\", height=0.01, depth=0.002)")).unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert!(obs.ok, "{s}: {}", obs.text);
+    }
+    let err = eval("t = text3d(\"a~b\", height=0.01, depth=0.002)").unwrap_err();
+    assert!(err.contains("'~'") && err.contains("/"), "{err}");
+}
+
+#[test]
+fn a_road_and_a_gutter_are_long_parts_not_needles() {
+    // city scenes got EXTREME_ASPECT on a 40 m road 10 cm thick and a 12 m gutter, and agents
+    // added allow("thin") to quiet them; only a part under 5 mm across is a needle
+    let lint = |script: &str| {
+        let mut s = Scene::new();
+        eval_script(&mut s, Dialect::Pipe, script).expect("builds");
+        s.lint(sculta_core::invariants::LintOptions::default()).findings
+    };
+    for script in [
+        "road = box(40,12,0.1, z0=-0.1)",
+        "sol_g = box(100,100,0.2, z0=-0.2)",
+        "gutter = tube([(0,-6,3),(0,6,3)], r=0.05)",
+    ] {
+        let f = lint(script);
+        assert!(!f.iter().any(|f| f.code == "EXTREME_ASPECT"), "{script}: {f:?}");
+    }
+    let f = lint("units(\"mm\")\nwire = cyl(0.4, 60)");
+    let a = f.iter().find(|f| f.code == "EXTREME_ASPECT").unwrap_or_else(|| panic!("{f:?}"));
+    assert!(a.message.contains("mm across"), "{}", a.message);
+}

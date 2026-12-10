@@ -80,8 +80,8 @@ fn layer_a_lint_detects_all_failure_modes() {
         r_float.findings
     );
 
-    // 2. THIN_WALL (paper-thin wall relative to part diagonal)
-    let s_thin = eval_clean_scene("sheet = box(10, 10, 0.02)");
+    // 2. THIN_WALL (paper-thin wall relative to part diagonal, and under 5 mm)
+    let s_thin = eval_clean_scene("sheet = box(10, 10, 0.002)");
     let r_thin = s_thin.lint(LintOptions::default());
     assert!(!r_thin.clean);
     assert!(
@@ -90,8 +90,8 @@ fn layer_a_lint_detects_all_failure_modes() {
         r_thin.findings
     );
 
-    // 3. EXTREME_ASPECT (needle / rod > 20:1)
-    let s_aspect = eval_clean_scene("needle = box(25, 0.5, 0.5)");
+    // 3. EXTREME_ASPECT (needle > 20:1 and under 5 mm across)
+    let s_aspect = eval_clean_scene("units(\"mm\")\nneedle = box(25, 0.5, 0.5)");
     let r_aspect = s_aspect.lint(LintOptions::default());
     assert!(!r_aspect.clean);
     assert!(
