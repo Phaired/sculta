@@ -206,3 +206,21 @@ fn a_road_and_a_gutter_are_long_parts_not_needles() {
     let a = f.iter().find(|f| f.code == "EXTREME_ASPECT").unwrap_or_else(|| panic!("{f:?}"));
     assert!(a.message.contains("mm across"), "{}", a.message);
 }
+
+#[test]
+fn a_hole_cut_through_a_tapered_beveled_block_stays_watertight() {
+    // a beveled block narrowed by a taper, then a round hole cut through its foot: the taper's
+    // refinement split the bevel's flat strips along their diagonals, bending them by 1e-5..1e-3
+    // rad, and the cut pinched the solid at 8 points wherever the hole went (twist did the same)
+    for deform in ["deform(\"taper\", axis=z, factor=0.3)", "deform(\"twist\", axis=z, angle=10)"] {
+        for segs in [1, 3] {
+            let src = format!(
+                "a = box(4,1.7,1, z0=0.3) | bevel(all,0.09,segs={segs}) | {deform} \
+                 | cut(cyl(0.4,2,axis=y,segs=16), at=[(1.35,0,0.32)])"
+            );
+            let obs = eval(&src).unwrap_or_else(|e| panic!("{src}: {e}"));
+            assert!(obs.ok, "{src}: {}", obs.text);
+            assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
+        }
+    }
+}

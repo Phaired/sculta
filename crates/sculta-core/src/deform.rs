@@ -22,6 +22,30 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
     subdivide_to_length(mesh, (axis_len / (steps as f64)).max(1e-4), 4, op_id)
 }
 
+/// [`subdivide_for_deform`] for a known deformation `warp`, leaving whole each long edge whose
+/// midpoint `warp` would move off the warped plane of its triangles by a hair: more than rounding
+/// but at most 1% of the step. A taper of a bevel's flat strip is such a case: the strip stays
+/// flat to 1e-4, and the midpoints of its diagonals would bend it by 1e-5..1e-3 rad into fans of
+/// almost coplanar triangles that later booleans cannot cut consistently. Edges `warp` keeps in
+/// their plane, or bends clearly out of it, are split as before.
+pub fn subdivide_for_deform_with(
+    mesh: &PolyMesh,
+    axis: char,
+    steps: usize,
+    warp: &dyn Fn(Vec3) -> Vec3,
+    op_id: u32,
+) -> PolyMesh {
+    let steps = steps.clamp(1, 24);
+    let sz = mesh.aabb().size();
+    let axis_len = match axis {
+        'x' | 'X' => sz.x,
+        'y' | 'Y' => sz.y,
+        _ => sz.z,
+    };
+    let target = (axis_len / (steps as f64)).max(1e-4);
+    refine_long_edges(mesh, target, 4, 40_000, Some((warp, target * 0.01)), op_id)
+}
+
 /// Split edges longer than `target_len` by midpoints, in at most `passes` rounds (each round
 /// halves the long edges; the whole refinement stops at 40k triangles).
 pub fn subdivide_to_length(mesh: &PolyMesh, target_len: f64, passes: usize, op_id: u32) -> PolyMesh {
@@ -34,6 +58,20 @@ pub fn subdivide_to_length_capped(
     target_len: f64,
     passes: usize,
     max_tris: usize,
+    op_id: u32,
+) -> PolyMesh {
+    refine_long_edges(mesh, target_len, passes, max_tris, None, op_id)
+}
+
+/// The refinement behind [`subdivide_to_length_capped`]. With `bend = Some((warp, tol))` a long
+/// edge is left whole when `warp` moves its midpoint off the warped planes of its triangles by
+/// more than rounding (`tol * 1e-7`) but no more than `tol`.
+fn refine_long_edges(
+    mesh: &PolyMesh,
+    target_len: f64,
+    passes: usize,
+    max_tris: usize,
+    bend: Option<(&dyn Fn(Vec3) -> Vec3, f64)>,
     op_id: u32,
 ) -> PolyMesh {
 
@@ -62,15 +100,31 @@ pub fn subdivide_to_length_capped(
     // cut consistently.
     let split_len = target_len * 1.15;
     for _pass in 0..passes {
-        let mut long_edges = 0usize;
+        // Each long edge to split, with the largest bend seen from its triangles (0 without `bend`)
+        let mut split: HashMap<(usize, usize), f64> = HashMap::new();
         for f in &cur.faces {
             if f.verts.len() != 3 { continue; }
-            for &(a, b) in &[(f.verts[0], f.verts[1]), (f.verts[1], f.verts[2]), (f.verts[2], f.verts[0])] {
-                if (cur.verts[a] - cur.verts[b]).len() > split_len {
-                    long_edges += 1;
+            let v = [f.verts[0], f.verts[1], f.verts[2]];
+            for i in 0..3 {
+                let (a, b, c) = (v[i], v[(i + 1) % 3], v[(i + 2) % 3]);
+                let (pa, pb) = (cur.verts[a], cur.verts[b]);
+                if (pa - pb).len() <= split_len {
+                    continue;
                 }
+                let dev = bend.map_or(0.0, |(warp, _)| {
+                    let (wa, wb) = (warp(pa), warp(pb));
+                    let off = warp((pa + pb) * 0.5) - (wa + wb) * 0.5;
+                    let n = (wb - wa).cross(warp(cur.verts[c]) - wa).normalized();
+                    if n.len_sq() > 0.5 { off.dot(n).abs() } else { off.len() }
+                });
+                let e = split.entry(edge_key(a, b)).or_insert(0.0);
+                *e = e.max(dev);
             }
         }
+        if let Some((_, tol)) = bend {
+            split.retain(|_, dev| *dev <= tol * 1e-7 || *dev > tol);
+        }
+        let long_edges = split.len() * 2;
         // Each long edge is seen from both of its faces and adds at most 2 triangles to each.
         if long_edges == 0 || cur.faces.len() + long_edges * 2 > max_tris {
             break;
@@ -88,7 +142,7 @@ pub fn subdivide_to_length_capped(
             let mut mids = [None; 3];
             for i in 0..3 {
                 let (a, b) = (v[i], v[(i + 1) % 3]);
-                if (next.verts[a] - next.verts[b]).len() > split_len {
+                if split.contains_key(&edge_key(a, b)) {
                     let id = *mid_cache.entry(edge_key(a, b)).or_insert_with(|| {
                         let p = (next.verts[a] + next.verts[b]) * 0.5;
                         next.verts.push(p);
@@ -1037,9 +1091,7 @@ pub fn deform_simple(
         ((angle_deg.abs() / 12.0).ceil() as usize).clamp(8, 24)
     };
 
-    // Subdivide along longitudinal axis for smooth curvature
-    let mut out = subdivide_for_deform(mesh, axis, auto_steps, op_id);
-    let bb = out.aabb();
+    let bb = mesh.aabb();
     let c = bb.center();
     let sz = bb.size();
 
@@ -1048,76 +1100,80 @@ pub fn deform_simple(
         'y' | 'Y' => (bb.min.y, sz.y.max(1e-6)),
         _ => (bb.min.z, sz.z.max(1e-6)),
     };
+    let along = |v: Vec3| match axis {
+        'x' | 'X' => v.x,
+        'y' | 'Y' => v.y,
+        _ => v.z,
+    };
 
-    match m_low.as_str() {
+    let warp: Box<dyn Fn(Vec3) -> Vec3> = match m_low.as_str() {
         "twist" => {
             let total_rad = angle_deg.to_radians();
-            for v in &mut out.verts {
-                let rel = *v - c;
-                let u = match axis {
-                    'x' | 'X' => (v.x - min_t) / span_t - 0.5,
-                    'y' | 'Y' => (v.y - min_t) / span_t - 0.5,
-                    _ => (v.z - min_t) / span_t - 0.5,
-                };
+            Box::new(move |v: Vec3| {
+                let rel = v - c;
+                let u = (along(v) - min_t) / span_t - 0.5;
                 let (s, cs) = (u * total_rad).sin_cos();
-                *v = match axis {
+                match axis {
                     'x' | 'X' => Vec3::new(v.x, c.y + rel.y * cs - rel.z * s, c.z + rel.y * s + rel.z * cs),
                     'y' | 'Y' => Vec3::new(c.x + rel.x * cs + rel.z * s, v.y, c.z - rel.x * s + rel.z * cs),
                     _ => Vec3::new(c.x + rel.x * cs - rel.y * s, c.y + rel.x * s + rel.y * cs, v.z),
-                };
-            }
+                }
+            })
         }
         "taper" => {
             let k = factor.clamp(-0.95, 4.0);
-            for v in &mut out.verts {
-                let rel = *v - c;
-                let u = match axis {
-                    'x' | 'X' => (v.x - min_t) / span_t,
-                    'y' | 'Y' => (v.y - min_t) / span_t,
-                    _ => (v.z - min_t) / span_t,
-                };
-                let sc = (1.0 + k * u).max(0.05);
-                *v = match axis {
+            Box::new(move |v: Vec3| {
+                let rel = v - c;
+                let sc = (1.0 + k * (along(v) - min_t) / span_t).max(0.05);
+                match axis {
                     'x' | 'X' => Vec3::new(v.x, c.y + rel.y * sc, c.z + rel.z * sc),
                     'y' | 'Y' => Vec3::new(c.x + rel.x * sc, v.y, c.z + rel.z * sc),
                     _ => Vec3::new(c.x + rel.x * sc, c.y + rel.y * sc, v.z),
-                };
-            }
+                }
+            })
         }
         "bend" => {
             let total_rad = angle_deg.to_radians();
             if total_rad.abs() > 1e-5 {
                 // Arc radius R = L / theta so arc length along neutral center axis is preserved!
                 let radius = span_t / total_rad;
-                for v in &mut out.verts {
-                    let rel = *v - c;
+                Box::new(move |v: Vec3| {
+                    let rel = v - c;
                     match axis {
                         // Bend along X (curving toward +Z)
                         'x' | 'X' => {
                             let theta = rel.x / radius;
                             let r = radius - rel.z;
                             let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(c.x + r * s, v.y, c.z + radius - r * cs);
+                            Vec3::new(c.x + r * s, v.y, c.z + radius - r * cs)
                         }
                         // Bend along Y (curving toward +Z)
                         'y' | 'Y' => {
                             let theta = rel.y / radius;
                             let r = radius - rel.z;
                             let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(v.x, c.y + r * s, c.z + radius - r * cs);
+                            Vec3::new(v.x, c.y + r * s, c.z + radius - r * cs)
                         }
                         // Bend along Z (curving toward +X)
                         _ => {
                             let theta = rel.z / radius;
                             let r = radius - rel.x;
                             let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(c.x + radius - r * cs, v.y, c.z + r * s);
+                            Vec3::new(c.x + radius - r * cs, v.y, c.z + r * s)
                         }
                     }
-                }
+                })
+            } else {
+                Box::new(|v: Vec3| v)
             }
         }
         other => return Err(format!("deform: unknown mode '{other}' (expected bend|twist|taper|curve|lattice)")),
+    };
+
+    // Subdivide along longitudinal axis for smooth curvature, only where the warp bends the surface
+    let mut out = subdivide_for_deform_with(mesh, axis, auto_steps, &*warp, op_id);
+    for v in &mut out.verts {
+        *v = warp(*v);
     }
 
     out.ensure_outward_winding();
