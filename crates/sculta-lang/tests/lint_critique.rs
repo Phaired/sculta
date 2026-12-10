@@ -90,8 +90,8 @@ fn layer_a_lint_detects_all_failure_modes() {
         r_thin.findings
     );
 
-    // 3. EXTREME_ASPECT (needle / rod > 20:1)
-    let s_aspect = eval_clean_scene("needle = box(25, 0.5, 0.5)");
+    // 3. EXTREME_ASPECT (needle > 20:1 and under 5 mm across)
+    let s_aspect = eval_clean_scene("units(\"mm\")\nneedle = box(25, 0.5, 0.5)");
     let r_aspect = s_aspect.lint(LintOptions::default());
     assert!(!r_aspect.clean);
     assert!(

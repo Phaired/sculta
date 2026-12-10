@@ -889,7 +889,9 @@ pub fn lint_part_invariants(
             });
         }
     }
-    if dims[0] > 1e-12 {
+    // long for its section and also under 5 mm across: a 100 m road 20 cm thick or a 12 m
+    // gutter is a long part, not a needle
+    if dims[0] > 1e-12 && dims[0] * meters_per_unit < 0.005 {
         let aspect = dims[2] / dims[0];
         let is_flat_sheet = dims[1] >= 3.0 * dims[0];
         let limit = if is_flat_sheet {
@@ -902,7 +904,7 @@ pub fn lint_part_invariants(
                 severity: LintSeverity::Warn,
                 code: "EXTREME_ASPECT".into(),
                 part: name.into(),
-                message: format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1) of the part's box{}; `| allow(\"thin\")` silences it when meant", if inv.components > 1 { format!(", taken over its {} shells", inv.components) } else { String::new() }),
+                message: format!("extreme aspect ratio ({aspect:.1}:1 > {limit:.1}:1, {:.2} mm across) of the part's box{}; `| allow(\"thin\")` silences it when meant", dims[0] * meters_per_unit * 1000.0, if inv.components > 1 { format!(", taken over its {} shells", inv.components) } else { String::new() }),
             });
         }
     }

@@ -175,3 +175,25 @@ fn text3d_takes_the_common_ascii_signs() {
     let err = eval("t = text3d(\"a~b\", height=0.01, depth=0.002)").unwrap_err();
     assert!(err.contains("'~'") && err.contains("/"), "{err}");
 }
+
+#[test]
+fn a_road_and_a_gutter_are_long_parts_not_needles() {
+    // city scenes got EXTREME_ASPECT on a 40 m road 10 cm thick and a 12 m gutter, and agents
+    // added allow("thin") to quiet them; only a part under 5 mm across is a needle
+    let lint = |script: &str| {
+        let mut s = Scene::new();
+        eval_script(&mut s, Dialect::Pipe, script).expect("builds");
+        s.lint(sculta_core::invariants::LintOptions::default()).findings
+    };
+    for script in [
+        "road = box(40,12,0.1, z0=-0.1)",
+        "sol_g = box(100,100,0.2, z0=-0.2)",
+        "gutter = tube([(0,-6,3),(0,6,3)], r=0.05)",
+    ] {
+        let f = lint(script);
+        assert!(!f.iter().any(|f| f.code == "EXTREME_ASPECT"), "{script}: {f:?}");
+    }
+    let f = lint("units(\"mm\")\nwire = cyl(0.4, 60)");
+    let a = f.iter().find(|f| f.code == "EXTREME_ASPECT").unwrap_or_else(|| panic!("{f:?}"));
+    assert!(a.message.contains("mm across"), "{}", a.message);
+}
