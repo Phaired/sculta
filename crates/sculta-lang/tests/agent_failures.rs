@@ -164,3 +164,14 @@ fn a_ground_slab_20_cm_thick_is_not_paper_thin() {
         assert!(thin.message.ends_with("`| allow(\"thin\")` silences it when meant"), "{}", thin.message);
     }
 }
+
+#[test]
+fn text3d_takes_the_common_ascii_signs() {
+    // a red-dot sight's ring read "1/4 MOA": text3d had no '/' (only - . _ :), so the eval failed
+    for s in ["1/4 MOA", "A+B=C", "(X) [Y] <Z>", "50%, #3!", "R&D @ $5 | 'A' *?;"] {
+        let obs = eval(&format!("t = text3d(\"{s}\", height=0.01, depth=0.002)")).unwrap_or_else(|e| panic!("{s}: {e}"));
+        assert!(obs.ok, "{s}: {}", obs.text);
+    }
+    let err = eval("t = text3d(\"a~b\", height=0.01, depth=0.002)").unwrap_err();
+    assert!(err.contains("'~'") && err.contains("/"), "{err}");
+}
