@@ -308,3 +308,15 @@ fn a_gently_bent_cylinder_beveled_all_round_does_not_fold() {
         assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
     }
 }
+
+#[test]
+fn a_chamfer_all_round_on_united_boxes_keeps_its_width() {
+    // a cross of two flush boxes, united then chamfered once (the recommended order): the
+    // boolean's cap triangulation counted its flat diagonals as edges to chamfer, and their
+    // short neighbours squeezed a 3 mm chamfer down to 0.2 mm
+    let src = "a = box(0.02,0.1,0.02) | union(box(0.2,0.02,0.02)) | bevel(all,0.003)";
+    let obs = eval(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+    assert!(obs.ok, "{src}: {}", obs.text);
+    assert!(obs.parts["a"].watertight, "{src}: {}", obs.text);
+    assert!(!obs.text.contains("clamped"), "{src}: {}", obs.text);
+}

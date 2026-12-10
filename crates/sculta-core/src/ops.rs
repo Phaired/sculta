@@ -459,7 +459,9 @@ fn bevel_edges_unchecked(
     // rounded with `segments` arc steps per edge when `segments > 1`. A rounded profile on a
     // flat edge (e.g. a diagonal of a triangulated cap matched by "all") would only bend a
     // plane, so those edges are left out of a rounded bevel.
-    let edges = if segments > 1 {
+    // A chamfer (segs=1) of a flat edge is just as empty, and such diagonals (the cap
+    // triangulation a boolean leaves) only squeeze the width the real edges get.
+    let edges = if segments > 1 || matches!(sel, EdgeSelector::All) {
         let adj = mesh.build_adjacency();
         let kept: Vec<(usize, usize)> = edges
             .iter()
