@@ -188,6 +188,33 @@ fn a_folding_relief_on_a_thin_sheet_points_to_dir() {
 }
 
 #[test]
+fn a_pan_profile_back_to_the_floor_centre_says_where_it_pinches() {
+    // a camping agent's saucepan ran its inner wall back to (0, 0), the outer floor's centre:
+    // the floor had no thickness on the axis and the error spoke of pieces to overlap
+    let pan = "[(0.0, 0.0), (0.10, 0.0), (0.12, 0.05), (0.12, 0.17), (0.10, 0.17), (0.10, 0.02)";
+    let err = eval(&format!("c = revolve({pan}, (0.0, 0.0)], segs=14)")).unwrap_err();
+    assert!(err.contains("touches the axis at (0, 0)") && err.contains("(0, 0.02)"), "{err}");
+    let ok = eval(&format!("c = revolve({pan}, (0.0, 0.02)], segs=14, smooth=true)")).unwrap();
+    assert!(ok.ok, "{}", ok.text);
+    // a profile along the axis (a solid of revolution) and a closed ring are unchanged
+    for p in ["[(0, 0), (0.1, 0), (0.1, 0.2), (0, 0.2)]", "[(0.1, 0), (0.2, 0), (0.2, 0.1), (0.1, 0.1), (0.1, 0)]"] {
+        let ok = eval(&format!("c = revolve({p}, segs=12)")).unwrap();
+        assert!(ok.ok, "{p}: {}", ok.text);
+    }
+}
+
+#[test]
+fn a_bend_may_use_all_of_a_short_end_leg() {
+    // a desk phone's handset: 3 cm legs at the ends of a 24 cm grip, r=18 mm, bend=20 mm. The
+    // corners took at most half of each leg (15 mm, under the tube's radius) and the tube folded
+    let ok = eval("t = tube([(0,0,0),(0,0,0.03),(0,0.24,0.03),(0,0.24,0)], r=0.018, bend=0.02)").unwrap();
+    assert!(ok.ok && ok.text.contains("WT=ok"), "{}", ok.text);
+    // a middle segment shared by two corners still splits between them
+    let ok = eval("t = tube([(0,0,0),(0,0,1),(0,0.1,1),(0,0.1,0)], r=0.01, bend=0.2)").unwrap();
+    assert!(ok.ok && ok.text.contains("too large for 2 corner(s)"), "{}", ok.text);
+}
+
+#[test]
 fn a_tuple_field_says_to_index_it() {
     // a rig agent wrote `p.y` for a pivot's height and got "unexpected character '.'"
     let err = eval("p = (1, 2, 3)\nb = box(1, 1, 1) | move(0, p.y, 0)").unwrap_err();

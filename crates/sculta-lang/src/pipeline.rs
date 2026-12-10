@@ -935,7 +935,8 @@ fn tangent_pair_hint(reason: &str, reads: &[(String, sculta_core::math::Aabb)]) 
 
 /// Rounds the corners of a polyline with circular arcs of radius `r`, tangent to both
 /// segments (`per90` points per quarter turn). A corner whose neighbours are too close takes
-/// the largest radius that fits (half of each adjacent segment). `keep(p)` leaves a corner
+/// the largest radius that fits (half of a segment shared with another corner, all of a segment
+/// to an open end). `keep(p)` leaves a corner
 /// sharp; the end points of an open path always stay. Returns the path and how many corners
 /// had to be shrunk.
 fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn(Vec3) -> bool) -> (Vec<Vec3>, usize) {
@@ -963,7 +964,10 @@ fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn
         }
         let half = (theta / 2.0).tan();
         let mut t = r / half;
-        let tmax = 0.5 * la.min(lb);
+        // a segment to an open end is not shared with another corner: the arc may use all of it
+        let end_a = !closed && i == 1;
+        let end_b = !closed && i + 2 == n;
+        let tmax = (if end_a { la } else { 0.5 * la }).min(if end_b { lb } else { 0.5 * lb });
         if t > tmax {
             t = tmax;
             shrunk += 1;
@@ -979,6 +983,8 @@ fn round_corners(pts: &[Vec3], r: f64, per90: usize, closed: bool, keep: impl Fn
             out.push(c + (ea * ((1.0 - s) * phi).sin() + eb * (s * phi).sin()) * (1.0 / phi.sin()));
         }
     }
+    // an arc that runs to an open end lands on it: keep one of the two
+    out.dedup_by(|q, p| (*q - *p).len() < 1e-9 * (1.0 + p.len()));
     (out, shrunk)
 }
 
