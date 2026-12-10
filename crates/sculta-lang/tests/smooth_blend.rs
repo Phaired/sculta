@@ -275,3 +275,15 @@ fn organic_topic_example_builds_a_watertight_head() {
     let bb = head.aabb();
     assert!(bb.min.y < -0.1 && bb.max.z > 0.22 && bb.min.z < 0.03, "{bb:?}");
 }
+
+/// examples/organic/human.sculta (too long for the GBNF derivation test's backtracking
+/// matcher) is checked here by evaluation: one strict, watertight part.
+#[test]
+fn organic_human_example_evaluates_to_one_watertight_part() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/organic/human.sculta");
+    let script = std::fs::read_to_string(&path).expect("read example");
+    let (s, obs) = run(&script);
+    assert!(obs.text.contains("WT=ok"), "{}", obs.text);
+    let (_, f, vol) = shape(&s, "corps");
+    assert!(f < 200_000 && vol > 0.05, "faces {f}, volume {vol}");
+}

@@ -1,0 +1,122 @@
+# Adult human, 1.75 m, A-pose (arms 35 deg below horizontal), Z up, facing -Y, feet on z=0.
+# Built with blend= (topic organic): head, hands and limbs blended on their own parts at fine voxels,
+# then joined to the trunk; the head joins with a plain add() so its 1.5 mm detail is kept.
+# Written by an agent from `sculta spec --topic organic` alone. Eval ~5 s on an M1 Max.
+SA = sin(rad(35))
+CA = cos(rad(35))
+SIDES = [-1, 1]
+
+def ell(a, b, c, x, y, z) = sphere(1, segs=32) | scale(a, b, c) | move(x, y, z)
+# ellipsoid turned about its own centre (rx, ry, rz in degrees) before placing it
+def ellr(a, b, c, x, y, z, rx=0, ry=0, rz=0) = sphere(1, segs=32) | scale(a, b, c) | rot(rx, ry, rz) | move(x, y, z)
+# ellipsoid along the arm of side s: t = distance from the shoulder joint, dy = forward/back, dn = up-out offset
+def arm_ell(s, a, b, c, t, dy=0, dn=0) = sphere(1, segs=32) | scale(a, b, c) | rot(0, s * 35, 0) | move(s * (0.185 + t * CA + dn * SA), 0.01 + dy, 1.40 - t * SA + dn * CA)
+def ap(s, t, dy=0) = (s * (0.185 + t * CA), 0.01 + dy, 1.40 - t * SA)
+
+# ---------------- HEAD: small details blended first at a fine voxel ----------------
+VH = 0.0015
+FZ = -0.01
+_skull = ell(0.073, 0.097, 0.092, 0, 0.016, 1.658)
+_pariet = [ell(0.05, 0.075, 0.065, s * 0.026, 0.02, 1.684) for s in SIDES]
+_mask = ell(0.068, 0.058, 0.072, 0, -0.03, 1.61)
+_jaw = ell(0.05, 0.056, 0.04, 0, -0.032, 1.563)
+_chin = ell(0.02, 0.016, 0.017, 0, -0.077, 1.533)
+_jawang = [ell(0.014, 0.02, 0.018, s * 0.053, 0.0, 1.565) for s in SIDES]
+_stub = tube([(0, 0.012, 1.52), (0, 0.01, 1.6)], r=0.04)
+_head0 = _skull | add([_mask, _jaw, _chin, _stub] + _jawang + _pariet, blend=0.025, voxel=VH)
+_cheek = [ell(0.016, 0.008, 0.009, s * 0.044, -0.064, 1.629 + FZ) for s in SIDES]
+_brow = [ellr(0.024, 0.006, 0.006, s * 0.03, -0.072, 1.675 + FZ, 0, 0, s * 8) for s in SIDES]
+_glab = ell(0.011, 0.007, 0.009, 0, -0.08, 1.67 + FZ)
+_nose = tube([(0, -0.082, 1.657 + FZ), (0, -0.096, 1.634 + FZ), (0, -0.107, 1.612 + FZ)], r=[0.0055, 0.007, 0.009], smooth=true)
+_tip = ell(0.0105, 0.0095, 0.0095, 0, -0.108, 1.606 + FZ)
+_alae = [ell(0.0075, 0.0085, 0.007, s * 0.012, -0.094, 1.602 + FZ) for s in SIDES]
+_muzzle = ell(0.029, 0.026, 0.03, 0, -0.074, 1.574)
+_head1 = _head0 | add(_cheek + _brow + [_glab, _nose, _tip, _muzzle] + _alae, blend=0.012, voxel=VH)
+_head2 = _head1 | cut(sphere(0.016, segs=32), at=[(-0.031, -0.085, 1.651 + FZ), (0.031, -0.085, 1.651 + FZ)], blend=0.008, voxel=VH)
+# closed eyes: eyeballs set in the sockets, an upper lid fold and a thin lower lid
+_eyes = [sphere(0.0118, segs=32) | move(s * 0.031, -0.063, 1.65 + FZ) for s in SIDES]
+_lids = [tube([(s * 0.019, -0.071, 1.651 + FZ), (s * 0.031, -0.0765, 1.6575 + FZ), (s * 0.043, -0.07, 1.653 + FZ)], r=0.0032, smooth=true) for s in SIDES]
+_upl = tube([(-0.022, -0.089, 1.575), (-0.009, -0.098, 1.579), (0, -0.097, 1.577), (0.009, -0.098, 1.579), (0.022, -0.089, 1.575)], r=0.0045, smooth=true)
+_lol = tube([(-0.018, -0.088, 1.566), (0, -0.095, 1.563), (0.018, -0.088, 1.566)], r=0.0058, smooth=true)
+_head3 = _head2 | add(_eyes + _lids + [_upl, _lol], blend=0.004, voxel=VH)
+_ears = [ellr(0.008, 0.018, 0.03, s * 0.077, 0.022, 1.63, -12, 0, -s * 18) for s in SIDES]
+_head4 = _head3 | add(_ears, blend=0.006, voxel=VH)
+_head = _head4 | cut(sphere(0.0042, segs=16), at=[(-0.009, -0.095, 1.593 + FZ), (0.009, -0.095, 1.593 + FZ)], blend=0.003, voxel=VH) | cut(sphere(0.009, segs=16), at=[(-0.086, 0.022, 1.628), (0.086, 0.022, 1.628)], blend=0.004, voxel=VH) | cut(tube([(-0.017, -0.097, 1.5705), (0, -0.101, 1.5715), (0.017, -0.097, 1.5705)], r=0.002, smooth=true), blend=0.003, voxel=VH)
+
+# ---------------- NECK ----------------
+_neck = tube([(0, 0.02, 1.40), (0, 0.012, 1.50), (0, 0.008, 1.60)], r=[0.062, 0.052, 0.045], smooth=true)
+_scm = [tube([(s * 0.05, 0.02, 1.56), (s * 0.038, -0.016, 1.50), (s * 0.016, -0.046, 1.44)], r=0.012, smooth=true) for s in SIDES]
+
+# ---------------- TRUNK ----------------
+_rib = ell(0.152, 0.105, 0.21, 0, 0.01, 1.25)
+_upch = ell(0.19, 0.095, 0.08, 0, 0.0, 1.37)
+_abd = ell(0.13, 0.09, 0.13, 0, 0.0, 1.06)
+_pelv = ell(0.146, 0.1, 0.13, 0, 0.01, 0.91)
+_lats = [ell(0.07, 0.05, 0.12, s * 0.105, 0.05, 1.23) for s in SIDES]
+_flank = [ell(0.045, 0.065, 0.07, s * 0.115, 0.0, 0.95) for s in SIDES]
+_acro = [ell(0.05, 0.05, 0.035, s * 0.175, 0.0, 1.425) for s in SIDES]
+_trunk0 = union([_rib, _upch, _abd, _pelv] + _lats + _flank + _acro, blend=0.06, voxel=0.006)
+_pecs = [ellr(0.085, 0.022, 0.05, s * 0.072, -0.07, 1.315, 0, s * 12, 0) for s in SIDES]
+_glut = [ell(0.075, 0.06, 0.085, s * 0.07, 0.065, 0.865) for s in SIDES]
+_traps = tube([(-0.17, 0.03, 1.43), (-0.08, 0.035, 1.465), (0, 0.04, 1.48), (0.08, 0.035, 1.465), (0.17, 0.03, 1.43)], r=0.042, smooth=true)
+_scap = [ellr(0.055, 0.016, 0.07, s * 0.085, 0.1, 1.3, 0, 0, -s * 15) for s in SIDES]
+_trunk1 = _trunk0 | add(_pecs + _glut + _scap + [_traps, _neck], blend=0.03, voxel=0.005)
+_clav = [tube([(s * 0.025, -0.045, 1.425), (s * 0.09, -0.047, 1.435), (s * 0.17, -0.025, 1.44)], r=0.0095, smooth=true) for s in SIDES]
+_abs = ell(0.065, 0.02, 0.12, 0, -0.078, 1.08)
+_erect = [ell(0.024, 0.02, 0.16, s * 0.032, 0.083, 1.1) for s in SIDES]
+_trunk = _trunk1 | add(_clav + _scm + [_abs] + _erect, blend=0.015, voxel=0.005)
+
+# ---------------- ARMS ----------------
+def arm(s):
+    up = tube([ap(s, -0.02), ap(s, 0.15), ap(s, 0.34)], r=[0.052, 0.045, 0.036], smooth=true)
+    fo = tube([ap(s, 0.26), ap(s, 0.36), ap(s, 0.45), ap(s, 0.555)], r=[0.036, 0.038, 0.031, 0.025], smooth=true)
+    delt = arm_ell(s, 0.085, 0.058, 0.055, 0.05, 0, 0.022)
+    bic = arm_ell(s, 0.085, 0.034, 0.034, 0.18, -0.02, 0.0)
+    tri = arm_ell(s, 0.09, 0.033, 0.034, 0.14, 0.022, 0.006)
+    fmus = arm_ell(s, 0.085, 0.03, 0.033, 0.37, -0.004, 0.006)
+    olec = sphere(0.016, segs=24) | move(ap(s, 0.30, 0.028)[0], ap(s, 0.30, 0.028)[1], ap(s, 0.30, 0.028)[2])
+    return up | add([fo, delt, bic, tri, fmus, olec], blend=0.032, voxel=0.004)
+
+# ---------------- HANDS: built hanging along -Z, wrist at the origin, palm toward -s*X, thumb toward -Y ----------------
+FING = [(-0.027, 0.072, 0.0085), (-0.009, 0.08, 0.009), (0.009, 0.076, 0.0085), (0.026, 0.06, 0.0076)]
+def hand(s):
+    palm = ell(0.016, 0.044, 0.05, 0, 0, -0.052)
+    knrow = ell(0.015, 0.042, 0.016, 0, 0, -0.085)
+    wr = ell(0.018, 0.03, 0.025, 0, 0, -0.005)
+    fings = [tube([(0, y0, -0.088), (-s * 0.004, y0 * 1.35, -0.088 - L * 0.5), (-s * 0.012, y0 * 1.75, -0.088 - L)], r=[r, r * 0.9, r * 0.78], smooth=true) for (y0, L, r) in FING]
+    tips = [sphere(r * 0.78, segs=16) | move(-s * 0.012, y0 * 1.75, -0.088 - L) for (y0, L, r) in FING]
+    knk = [sphere(r * 1.05, segs=16) | move(s * 0.004, y0, -0.09) for (y0, L, r) in FING]
+    th = tube([(-s * 0.006, -0.022, -0.025), (-s * 0.016, -0.042, -0.05), (-s * 0.024, -0.052, -0.072), (-s * 0.029, -0.054, -0.09)], r=[0.013, 0.011, 0.0095, 0.008], smooth=true)
+    thtip = sphere(0.008, segs=16) | move(-s * 0.029, -0.054, -0.09)
+    then = ell(0.013, 0.018, 0.026, -s * 0.009, -0.024, -0.042)
+    h = palm | add([wr, knrow, th, thtip, then] + fings + tips + knk, blend=0.004, voxel=0.002)
+    return h | rot(0, -55 * s, 0) | move(ap(s, 0.545)[0], ap(s, 0.545)[1], ap(s, 0.545)[2])
+
+# ---------------- LEGS ----------------
+def leg(s):
+    th = tube([(s * 0.08, 0.01, 0.99), (s * 0.095, 0.005, 0.86), (s * 0.1, 0.0, 0.75), (s * 0.108, -0.005, 0.56), (s * 0.11, -0.005, 0.50)], r=[0.07, 0.08, 0.072, 0.058, 0.043], smooth=true)
+    troch = ell(0.045, 0.065, 0.1, s * 0.12, 0.005, 0.87)
+    quad = ell(0.05, 0.045, 0.15, s * 0.11, -0.03, 0.72)
+    vl = ell(0.035, 0.045, 0.13, s * 0.145, -0.005, 0.69)
+    vm = ell(0.03, 0.03, 0.05, s * 0.082, -0.025, 0.585)
+    ham = ell(0.055, 0.045, 0.15, s * 0.1, 0.04, 0.72)
+    pat = ell(0.022, 0.012, 0.025, s * 0.11, -0.045, 0.50)
+    calf = tube([(s * 0.11, 0.0, 0.57), (s * 0.115, 0.01, 0.40), (s * 0.12, 0.015, 0.25), (s * 0.125, 0.02, 0.12), (s * 0.125, 0.022, 0.06)], r=[0.044, 0.049, 0.035, 0.026, 0.025], smooth=true)
+    gm = ell(0.034, 0.04, 0.09, s * 0.099, 0.045, 0.38)
+    gl = ell(0.032, 0.035, 0.075, s * 0.13, 0.04, 0.395)
+    tib = ell(0.02, 0.02, 0.09, s * 0.118, -0.025, 0.35)
+    mal = [sphere(0.013, segs=16) | move(s * 0.1, 0.022, 0.085), sphere(0.012, segs=16) | move(s * 0.15, 0.03, 0.07)]
+    heel = ell(0.032, 0.04, 0.04, s * 0.125, 0.04, 0.035)
+    fb = ell(0.042, 0.1, 0.035, s * 0.13, -0.05, 0.03)
+    dors = ell(0.035, 0.06, 0.04, s * 0.125, -0.01, 0.06)
+    ball = ell(0.048, 0.03, 0.022, s * 0.135, -0.15, 0.02)
+    bigt = ell(0.017, 0.026, 0.017, s * 0.112, -0.19, 0.015)
+    toes = [ell(0.009, 0.012, 0.01, s * x, y, 0.011) for (x, y) in [(0.132, -0.183), (0.146, -0.176), (0.158, -0.168), (0.168, -0.158)]]
+    return th | add([troch, quad, vl, vm, ham, pat, calf, gm, gl, tib, heel, fb, dors, ball, bigt] + mal + toes, blend=0.025, voxel=0.004)
+
+# ---------------- ASSEMBLY: limbs onto the trunk (large blend), hands (smaller), then the fine head ----------------
+_limbs = [arm(s) for s in SIDES] + [leg(s) for s in SIDES]
+_hands = [hand(s) for s in SIDES]
+_body = _trunk | add(_limbs, blend=0.03, voxel=0.005) | add(_hands, blend=0.0085, voxel=0.0042)
+# the head keeps its finer voxel: exact union at the neck (the body neck ends inside the head), both decimated to fit the face budget
+corps = (_body | decimate(0.4)) | add(_head | decimate(0.5)) | cut(box(3, 3, 1, z0=-1)) | mat("peau", tex="skin.ftex")

@@ -1,0 +1,12 @@
+# peau : teint de base, rougeurs douces, pores fins, grain (bruit solide wpos, sans UV)
+size 2048
+depth 0.15 mm
+param tint = #c99a7f
+rougeur = smoothstep(0.45, 0.8, fbm(wpos*7, oct=4))
+taches = smoothstep(0.72, 0.9, fbm(wpos*40 + vec(3,1,7), oct=3))
+base = mix(tint, #c07a6a, 0.35*rougeur) * (0.94 + 0.08*fbm(wpos*25)) * (1 - 0.08*taches)
+pores = smoothstep(0.62, 0.8, perlin(wpos*900))
+height = 0.55 - 0.35*pores + 0.1*fbm(wpos*120)
+rough = 0.5 + 0.12*pores + 0.05*fbm(wpos*30)
+subsurface = #d0705a
+sheen = #2a1d18

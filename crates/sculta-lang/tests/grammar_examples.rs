@@ -34,10 +34,11 @@ fn gbnf_derives_every_sculta_script_of_the_repo() {
     let g = Gbnf::parse(SPEC_PIPE_GBNF);
     // The style_ville sets are long agent-written scenes: the backtracking matcher takes
     // minutes on some of them (multi-line loft lists, block defs), so they are checked by
-    // eval instead of by this derivation test.
+    // eval instead of by this derivation test. examples/organic is the same case (a 119-line
+    // agent-written body; evaluated by tests/smooth_blend.rs).
     let files: Vec<PathBuf> = repo_files("sculta")
         .into_iter()
-        .filter(|p| !p.components().any(|c| c.as_os_str() == "style_ville"))
+        .filter(|p| !p.components().any(|c| c.as_os_str() == "style_ville" || c.as_os_str() == "organic"))
         .collect();
     assert!(files.len() >= 20, "found {}", files.len());
     let bad: Vec<String> = files
