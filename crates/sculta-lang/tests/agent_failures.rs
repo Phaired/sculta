@@ -215,6 +215,18 @@ fn a_bend_may_use_all_of_a_short_end_leg() {
 }
 
 #[test]
+fn a_comprehension_unpacks_without_parentheses() {
+    // 12 city and bench scripts wrote `for a, z in [...]` (Python's form) and failed on the comma
+    let ok = eval("f = union([sphere(0.2, at=(cos(a), sin(a), z)) for a, z in [(0, 1.15), (1.3, 1.3), (2.6, 1.1)]])").unwrap();
+    assert!(ok.ok && ok.text.contains("parts=1"), "{}", ok.text);
+    let same = eval("f = union([sphere(0.2, at=(cos(a), sin(a), z)) for (a, z) in [(0, 1.15), (1.3, 1.3), (2.6, 1.1)]])").unwrap();
+    let body = |t: &str| t.lines().skip(1).collect::<Vec<_>>().join("\n");
+    assert_eq!(body(&ok.text), body(&same.text));
+    let err = eval("f = [a for a, z in [(1, 2, 3)]]").unwrap_err();
+    assert!(err.contains("2-tuple"), "{err}");
+}
+
+#[test]
 fn a_tuple_field_says_to_index_it() {
     // a rig agent wrote `p.y` for a pivot's height and got "unexpected character '.'"
     let err = eval("p = (1, 2, 3)\nb = box(1, 1, 1) | move(0, p.y, 0)").unwrap_err();

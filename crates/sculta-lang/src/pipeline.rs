@@ -2508,6 +2508,11 @@ impl<'a> Parser<'a> {
             } else {
                 vars.push(name_at(p)?);
                 p += 1;
+                // `for a, z in pairs`, as in Python: the same as `for (a, z) in pairs`
+                while matches!(self.toks[p].0, Tok::Comma) {
+                    vars.push(name_at(p + 1)?);
+                    p += 2;
+                }
             }
             match &self.toks[p].0 {
                 Tok::Ident(s) if s == "in" => {}
