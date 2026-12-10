@@ -1,0 +1,11 @@
+size 512
+# bande de salissure translucide (décal posé à 2 mm d'un mur) ; haut=0 : sale en bas (pied de mur), haut=1 : sale en haut (coulure sous un appui)
+param force = 0.6
+param haut = 0
+param bords = 0.12
+h = mix(1 - uv.y, uv.y, haut)
+a = smoothstep(1.0, 0.0, h)*(0.55 + 0.45*fbm(uv*vec(24, 3)))
+base = rgb(0.18, 0.13, 0.09)
+fx = smoothstep(0, bords, uv.x)*smoothstep(0, bords, 1 - uv.x)
+alpha = force*a*a*fx
+rough = 1

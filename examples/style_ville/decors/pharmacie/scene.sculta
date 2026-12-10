@@ -1,0 +1,88 @@
+# Façade de pharmacie, centre-ville, années 70-80. Façade sur y=0 (vue depuis -Y), trottoir à z=0.15
+def bx(w, d, h, x, y, z) = box(w, d, h, at=(x, y, z)) | bevel(all, 0.008)
+def frm(cx, cz, w, h, t=0.06, y=-0.03, d=0.08) = union([bx(w, d, t, cx, y, cz + h/2 - t/2), bx(w, d, t, cx, y, cz - h/2 + t/2), bx(t, d, h, cx - w/2 + t/2, y, cz), bx(t, d, h, cx + w/2 - t/2, y, cz)])
+def shut(cx, cz, h, w=0.5) = bx(w, 0.04, h, cx, -0.025, cz)
+def tb(x1, z1, x2, z2, y=-0.55) = tube([(x1, y, z1), (x2, y, z2)], r=0.02)
+
+# --- sol ---
+trottoir = union([box(12, 2.6, 0.15, at=(0, -1.3, 0.075)), box(2, 3, 0.15, at=(-5, 1.5, 0.075)), box(2, 3, 0.15, at=(5, 1.5, 0.075))]) | mat("paves_t", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0))
+bordure = box(12, 0.2, 0.19, at=(0, -2.7, 0.095)) | bevel(top_rim, 0.01) | mat("bordure_m", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#b3aca0")
+chaussee = box(12, 1.8, 0.1, at=(0, -3.7, -0.05)) | mat("bitume_r", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0))
+
+# --- murs ---
+_wall = box(8, 3, 6.4, at=(0, 1.5, 3.2))
+_wall = _wall | cut(box(3.8, 0.5, 2.1), at=(-1.3, 0.25, 1.65)) | cut(box(1.0, 0.5, 2.2), at=(1.5, 0.25, 1.25))
+_wall = _wall | cut(box(1.0, 0.25, 1.5), at=[(-2.7, 0.125, 4.75), (2.7, 0.125, 4.75)]) | cut(box(1.1, 0.25, 2.1), at=(0, 0.125, 4.55))
+mur = _wall | mat("crepi_f", tex="../../kit/crepi.ftex", tile=2, origin=(0,0,0), tint="#d98c7a")
+soub = union([box(5, 0.04, 0.55, at=(-1.5, -0.02, 0.425)), box(2, 0.04, 0.55, at=(3, -0.02, 0.425))]) | mat("beton_soub", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#6b6358")
+pilastres = union([bx(0.2, 0.05, 6.25, -3.9, -0.025, 3.275), bx(0.2, 0.05, 6.25, 3.9, -0.025, 3.275)]) | mat("beton_pil", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#e8dcc0")
+corniche = box(8.5, 0.35, 0.22, at=(0, -0.125, 6.51)) | bevel(top_rim, 0.02) | mat("beton_cor", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#d9cfb8")
+pignons = union([extrude2d([(0, -0.05), (0, 3.0), (-1.34, 3.0), (-0.23, -0.05)], -0.1, 0.1) | rot(0, 90, 0) | move(-3.9, 0, 6.4), extrude2d([(0, -0.05), (0, 3.0), (-1.34, 3.0), (-0.23, -0.05)], -0.1, 0.1) | rot(0, 90, 0) | move(3.9, 0, 6.4)]) | mat("crepi_f")
+toit = box(8.6, 3.9, 0.12) | rot(20, 0, 0) | move(0, 1.38, 7.22) | mat("tuiles_t", tex="../../kit/tuiles.ftex", tile=1, origin=(0,0,0), tint="#b5532f")
+cheminee = box(0.6, 0.6, 1.6, at=(2.4, 2.2, 7.7)) | bevel(top_rim, 0.02) | mat("brique_c", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0))
+gouttiere = union([cyl(0.045, 8.7, segs=8, axis=x, at=(0, -0.5, 6.5)), cyl(0.04, 6.25, segs=8, z0=0.15, at=(3.9, -0.09, 0))]) | mat("zinc", tex="../../kit/metal_peint.ftex", tint="#8a8f8c")
+
+# --- vitrine ---
+_back = box(3.8, 0.02, 2.1, at=(-1.3, 0.49, 1.65)) | mat("papier_vit", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#c9d6c4", motif="#9fc3b0")
+fond_vitrine = _back
+vitre_vit = box(3.8, 0.02, 2.1, at=(-1.3, 0.03, 1.65)) | mat("verre_v", tex="../../kit/verre.ftex")
+cadres_verts = union([frm(-1.3, 1.65, 3.92, 2.22), bx(3.92, 0.08, 0.45, -1.3, -0.03, 0.375), frm(1.5, 1.25, 1.14, 2.34, t=0.07), bx(0.9, 0.05, 0.5, 1.5, 0.0, 0.4), bx(0.04, 0.05, 1.55, 1.5, 0.0, 1.43), bx(0.88, 0.05, 0.04, 1.5, 0.0, 1.9), frm(-2.7, 4.75, 1.12, 1.62), frm(2.7, 4.75, 1.12, 1.62), frm(0, 4.55, 1.22, 2.22), bx(0.04, 0.04, 1.5, -2.7, 0.06, 4.75), bx(1.0, 0.04, 0.04, -2.7, 0.06, 4.9), bx(0.04, 0.04, 1.5, 2.7, 0.06, 4.75), bx(1.0, 0.04, 0.04, 2.7, 0.06, 4.9), bx(0.04, 0.04, 2.1, 0, 0.06, 4.55), bx(1.1, 0.04, 0.04, 0, 0.06, 4.0)]) | mat("vert_b", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+etageres = union([bx(2.7, 0.4, 0.03, -1.85, 0.26, 1.1), bx(2.7, 0.4, 0.03, -1.85, 0.26, 1.6), bx(2.7, 0.4, 0.03, -1.85, 0.26, 2.1)]) | mat("etagere_m", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+produits = box(0.3, 0.12, 0.35, at=[(-2.95 + 0.55*i, 0.16, 1.29 + 0.5*j) for j in range(3) for i in range(5)]) | mat("flacons", tex="../../kit/etiquettes.ftex", nom=["SIROP","TOUX","VITA C","CREME","GEL","SPRAY","ALCOOL","SOLAIRE","THE","PILULES","GRIPPE","COTON","DENTS","SOMMEIL","RHUME"], fond=["#e8dcc0","#d9e3d0","#f1d27a","#e3b8a8","#cfe3e0","#e8dcc0","#d98c7a","#f1d27a","#cfe3e0","#e3b8a8","#e8dcc0","#d9e3d0","#cfe3e0","#f1d27a","#e3b8a8"], bande=["#2f5a3a","#8a1d22","#0d6b78","#2f5a3a","#8a1d22","#0d6b78","#2f5a3a","#8a1d22","#0d6b78","#2f5a3a","#8a1d22","#0d6b78","#2f5a3a","#8a1d22","#0d6b78"])
+gros_produits = box(0.5, 0.2, 0.3, at=[(-2.8 + 0.7*i, 0.2, 0.77) for i in range(4)]) | mat("grosprod", tex="../../kit/etiquettes.ftex", nom=["SOLAIRE","LAIT","VITAMINES","SHAMPOING"], fond=["#f1d27a","#e8dcc0","#d98c7a","#cfe3e0"], bande=["#0d6b78","#2f5a3a","#8a1d22","#6e1a1f"])
+lumiere_vit = box(3.7, 0.12, 0.03, at=(-1.3, 0.25, 2.66)) | mat("neon", color="#302410", emissive=(0.9, 0.85, 0.65), emissive_strength=1)
+
+# --- affiches ---
+aff_vit = box(0.38, 0.004, 0.62, at=[(-0.15, 0.465, 1.7), (0.3, 0.465, 1.7)]) | mat("aff_v", tex="../../kit/affiche.ftex", motif=[1, 2], nom=["VACCIN", "SOLEIL"], fond=["#e8dcc0", "#9fc3b0"], encre=["#2f5a3a", "#6e1a1f"], accent=["#8a1d22", "#c9a227"]) | allow("floating")
+aff_mur = box(0.5, 0.004, 0.7, at=[(2.45, -0.005, 1.6), (3.0, -0.005, 1.6)]) | mat("aff_m", tex="../../kit/affiche.ftex", motif=[3, 0], nom=["SANTE", "DENTS"], fond=["#f1d27a", "#e8dcc0"], encre=["#2f5a3a", "#0d6b78"], accent=["#8a1d22", "#2f5a3a"]) | allow("floating")
+
+# --- porte vitrée ---
+vitre_porte = box(0.88, 0.02, 1.55, at=(1.5, 0.05, 1.43)) | mat("verre_p", tex="../../kit/verre.ftex")
+fond_porte = box(1.0, 0.02, 2.2, at=(1.5, 0.49, 1.25)) | mat("papier_porte", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#6b3a24", motif="#8a5a3a")
+poignee = box(0.03, 0.06, 0.28, at=(1.88, -0.07, 1.25)) | mat("laiton", color="#c9a227", metallic=1, roughness=0.35)
+marche = box(1.3, 0.3, 0.05, at=(1.5, -0.15, 0.175)) | bevel(top_rim, 0.01) | mat("beton_marche", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#b3aca0")
+
+# --- enseigne ---
+cadre_ens = bx(6.36, 0.06, 0.62, -0.6, -0.04, 3.15) | mat("vert_b")
+enseigne = box(6.2, 0.06, 0.5, at=(-0.6, -0.075, 3.15)) | mat("ens_ph", tex="../../kit/enseigne.ftex", fond="#2f5a3a", encre="#f1d27a", nom="PHARMACIE", ar=12.4)
+
+# --- store banne ---
+store = box(6.2, 1.0, 0.04) | rot(15, 0, 0) | move(-0.6, -0.483, 2.57) | mat("store_v", tex="../../kit/store.ftex", tile=1, along="x", c1="#2f5a3a", c2="#f1ece0")
+volant = box(6.2, 0.03, 0.22, at=(-0.6, -0.985, 2.33)) | mat("store_v")
+bras_store = union([tube([(-3.5, -0.03, 2.68), (-3.5, -0.95, 2.45)], r=0.015), tube([(-0.6, -0.03, 2.68), (-0.6, -0.95, 2.45)], r=0.015), tube([(2.3, -0.03, 2.68), (2.3, -0.95, 2.45)], r=0.015), cyl(0.02, 6.2, segs=8, axis=x, at=(-0.6, -0.98, 2.45))]) | mat("fer_s", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+
+# --- croix verte en drapeau ---
+_croix = union([box(0.34, 0.3, 1.0), box(1.0, 0.3, 0.34)]) | rot(0, 0, 55) | move(3.5, -0.9, 3.1)
+croix = _croix | mat("croix_l", color="#0c3a1c", emissive=(0.25, 0.9, 0.4), emissive_strength=1)
+cadre_croix = union([box(0.42, 0.22, 1.1), box(1.1, 0.22, 0.42)]) | rot(0, 0, 55) | move(3.5, -0.9, 3.1) | mat("croix_f", tex="../../kit/metal_peint.ftex", tint="#1e3a28")
+bras_croix = tube([(3.5, -0.02, 3.1), (3.5, -0.8, 3.1)], r=0.035) | mat("fer_s")
+
+# --- étage : volets, appuis, balcon ---
+volets_v = union([shut(-3.47, 4.75, 1.5), shut(-1.93, 4.75, 1.5), shut(1.93, 4.75, 1.5), shut(3.47, 4.75, 1.5)]) | mat("volet_g", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+volets_b = union([shut(-0.82, 4.55, 2.1), shut(0.82, 4.55, 2.1)]) | mat("volet_c", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+vitres_et = union([box(1.0, 0.02, 1.5, at=(-2.7, 0.1, 4.75)), box(1.0, 0.02, 1.5, at=(2.7, 0.1, 4.75)), box(1.1, 0.02, 2.1, at=(0, 0.1, 4.55))]) | mat("vitre_e", tex="../../kit/vitre.ftex")
+rideaux = box(0.9, 0.02, 1.0, at=[(-2.7, 0.18, 4.95), (2.7, 0.18, 4.95)]) | mat("rideau_t", tex="../../kit/tissu.ftex", tile=0.5, tint="#e8dcc0", carreau=0)
+appuis = union([box(1.3, 0.12, 0.05, at=(-2.7, -0.06, 3.975)), box(1.3, 0.12, 0.05, at=(2.7, -0.06, 3.975))]) | mat("beton_app", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#e8dcc0")
+dalle_balcon = box(3.0, 0.7, 0.1, at=(0, -0.35, 3.45)) | bevel(top_rim, 0.01) | mat("beton_bal", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#9a958c")
+fer_poteaux = union([cyl(0.012, 0.95, segs=6, z0=3.5, at=(-1.4 + 0.2*i, -0.66, 0)) for i in range(15)] + [cyl(0.012, 0.95, segs=6, z0=3.5, at=(-1.4, -0.46 + 0.2*j, 0)) for j in range(3)] + [cyl(0.012, 0.95, segs=6, z0=3.5, at=(1.4, -0.46 + 0.2*j, 0)) for j in range(3)]) | mat("fer_f", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+fer_mains = union([tube([(-1.4, -0.06, 4.45), (-1.4, -0.66, 4.45), (1.4, -0.66, 4.45), (1.4, -0.06, 4.45)], r=0.016, bend=0.04), tube([(-1.4, -0.06, 3.65), (-1.4, -0.66, 3.65), (1.4, -0.66, 3.65), (1.4, -0.06, 3.65)], r=0.012, bend=0.04)]) | mat("fer_f")
+fer_volutes = union([torus(0.075, 0.008, segs=10, rings=4, rot=(90, 0, 0), at=(-1.3 + 0.2*i, -0.66, 4.05)) for i in range(14)]) | mat("fer_f")
+
+# --- vélo ---
+_pn = union([torus(0.34, 0.025, segs=14, rings=5, rot=(90, 0, 0), at=(-2.3, -0.55, 0.51)), torus(0.34, 0.025, segs=14, rings=5, rot=(90, 0, 0), at=(-1.2, -0.55, 0.51))])
+velo_roues = _pn | mat("pneu_v", color="#1e1c1a", roughness=0.8)
+velo_cadre = union([tb(-2.3, 0.51, -1.9, 0.45), tb(-1.9, 0.45, -2.0, 0.98), tb(-2.3, 0.51, -2.0, 0.98), tb(-2.0, 0.98, -1.33, 0.96), tb(-1.9, 0.45, -1.27, 0.74), tb(-1.35, 1.0, -1.2, 0.51), tube([(-1.37, -0.83, 1.12), (-1.37, -0.27, 1.12)], r=0.015), tube([(-1.35, -0.55, 1.0), (-1.37, -0.55, 1.12)], r=0.018), cyl(0.03, 0.08, segs=8, axis=y, at=(-2.3, -0.55, 0.51)), cyl(0.03, 0.08, segs=8, axis=y, at=(-1.2, -0.55, 0.51))]) | mat("velo_m", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+velo_selle = box(0.24, 0.1, 0.05, at=(-2.02, -0.55, 1.02)) | bevel(all, 0.01) | mat("selle", color="#2a2826", roughness=0.6)
+
+# --- boîte aux lettres jaune ---
+boite = union([box(0.4, 0.3, 0.45, at=(3.5, -0.55, 1.15)) | bevel(all, 0.01), cyl(0.2, 0.3, segs=8, axis=y, at=(3.5, -0.55, 1.375)), box(0.06, 0.06, 0.8, at=(3.38, -0.55, 0.55)), box(0.06, 0.06, 0.8, at=(3.62, -0.55, 0.55))]) | mat("jaune_b", tex="../../kit/metal_peint.ftex", tint="#d9a920")
+fente = box(0.25, 0.004, 0.035, at=(3.5, -0.703, 1.3)) | mat("fente_m", color="#1e1c1a") | allow("floating")
+poste_logo = box(0.28, 0.004, 0.1, at=(3.5, -0.703, 1.1)) | mat("poste_l", tex="../../kit/enseigne.ftex", fond="#1d4f8c", encre="#f1d27a", nom="POSTE", ar=2.8) | allow("floating")
+
+# --- salissure et ombres de contact ---
+salete_pied = union([box(5, 0.004, 0.6, at=(-1.5, -0.046, 0.45)), box(2, 0.004, 0.6, at=(3, -0.046, 0.45))]) | mat("salete_p", tex="../../kit/salete.ftex") | allow("floating")
+salete_appuis = box(0.9, 0.004, 0.65, at=[(-2.7, -0.005, 3.625), (2.7, -0.005, 3.625)]) | mat("salete_h", tex="../../kit/salete.ftex", haut=1) | allow("floating")
+salete_sol = union([box(1.8, 0.9, 0.002, z0=0.153, at=(1.0, -1.7, 0)), box(1.4, 0.8, 0.002, z0=0.153, at=(-3.8, -2.0, 0)), box(1.0, 0.6, 0.002, z0=0.153, at=(4.2, -1.3, 0))]) | mat("salete_s", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+ombre_store = box(6.2, 1.2, 0.002, z0=0.153, at=(-0.6, -0.7, 0)) | mat("ombre_a", tex="../../kit/ombre.ftex", force=0.55) | allow("floating")
+ombre_velo = box(2.1, 0.55, 0.002, z0=0.153, at=(-1.75, -0.55, 0)) | mat("ombre_a") | allow("floating")
+ombre_boite = box(0.9, 0.7, 0.002, z0=0.153, at=(3.5, -0.55, 0)) | mat("ombre_a") | allow("floating")

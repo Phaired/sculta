@@ -1,0 +1,5 @@
+size 512 tile
+# chaussée (1 tuile = 2 m)
+param tint = #4a4846
+base = tint*(0.85 + 0.3*fbm(uv*30, oct=4))
+rough = 0.9

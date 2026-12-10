@@ -1,0 +1,8 @@
+size 1024 tile
+# béton / sol de garage (1 tuile = 2 m) : grain, taches, joints de dalle
+param tint = #9a958c
+n = fbm(uv*vec(20, 20))
+t = smoothstep(0.6, 0.75, fbm(uv*vec(4, 4)))
+j = 1 - 0.35*max(stripes(uv.x, width=0.006, soft=0.002), stripes(uv.y, width=0.006, soft=0.002))
+base = tint*(0.88 + 0.18*n)*(1 - 0.2*t)*j
+rough = 0.85

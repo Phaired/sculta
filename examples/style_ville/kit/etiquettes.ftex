@@ -1,0 +1,10 @@
+size 512
+# petits objets : étiquette / emballage (bouteille, boîte, bocal, carton) ; à poser sur la face principale
+param fond = #e8dcc0
+param encre = #8a1d22
+param nom = "VIN"
+param bande = #c9a227
+b = smoothstep(0.3, 0.32, uv.y)*smoothstep(0.72, 0.7, uv.y)
+t = text(nom, at=vec(0.5, 0.5), fit=vec(0.8, 0.25), weight=0.2)
+base = mix(mix(fond, bande, 1 - b), encre, t*b)*(0.92 + 0.1*fbm(uv*vec(10, 10)))
+rough = 0.6

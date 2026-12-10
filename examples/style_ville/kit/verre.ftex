@@ -1,0 +1,7 @@
+size 256
+# verre transparent (vitrine dont on voit l'intérieur, vitre de porte, vitrine de comptoir) : léger reflet en biais
+param teinte = #cfe3e0
+r = smoothstep(0.08, 0.0, abs(fract(uv.x*1.2 + uv.y*0.8) - 0.5) - 0.05)
+base = mix(teinte, rgb(1), r*0.6)
+alpha = 0.18 + 0.25*r
+rough = 0.05

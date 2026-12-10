@@ -1,0 +1,193 @@
+# Salon de coiffure dames, années 70 (x -3..3, y 0.55..5, mur du fond y=5, mur gauche x=-3)
+Y0 = 0.55
+L = 4.45
+YC = 2.775
+
+# ---------- fonctions ----------
+def fseat(x=0, y=0) = union([
+  box(0.56, 0.5, 0.14, at=(x, y, 0.56)) | bevel(all, 0.03, segs=2),
+  box(0.56, 0.12, 0.6, at=(x, y-0.27, 0.98)) | bevel(all, 0.03, segs=2),
+  box(0.3, 0.1, 0.2, at=(x, y-0.27, 1.43)) | bevel(all, 0.025, segs=2),
+  box(0.07, 0.46, 0.05, at=(x-0.33, y, 0.8)) | bevel(all, 0.01),
+  box(0.07, 0.46, 0.05, at=(x+0.33, y, 0.8)) | bevel(all, 0.01)])
+
+def fmetal(x=0, y=0) = union([
+  cyl(0.3, 0.035, segs=10, at=(x, y, 0.03)),
+  cone(0.12, 0.05, 0.1, segs=10, at=(x, y, 0.1)),
+  cyl(0.05, 0.38, segs=8, at=(x, y, 0.3)),
+  box(0.06, 0.06, 0.2, at=(x-0.33, y+0.1, 0.7)),
+  box(0.06, 0.06, 0.2, at=(x+0.33, y+0.1, 0.7)),
+  box(0.08, 0.5, 0.04, at=(x, y+0.2, 0.2)),
+  box(0.42, 0.28, 0.04, at=(x, y+0.5, 0.24)) | bevel(all, 0.01)])
+
+def seche(x=0, y=0) = union([
+  cyl(0.3, 0.04, segs=10, at=(x, y, 0.04)),
+  cone(0.1, 0.05, 0.15, segs=10, at=(x, y, 0.12)),
+  cyl(0.04, 1.35, segs=8, at=(x, y, 0.8)),
+  box(0.08, 0.3, 0.06, at=(x, y-0.1, 1.5)),
+  box(0.4, 0.05, 0.05, at=(x, y, 0.5))])
+
+def hood(x=0, y=0) = revolve([(0,0),(0.3,0),(0.33,0.04),(0.31,0.2),(0.22,0.33),(0,0.38)], segs=12, smooth=true) | move(x, y-0.1, 1.45)
+
+def bout(x, y, z, r=0.04, h=0.2) = revolve([(0,0),(r,0),(r,h*0.6),(r*0.5,h*0.8),(r*0.4,h),(0,h)], segs=10, smooth=true) | move(x, y, z)
+
+# cadre d'affiche sur le mur gauche (x=-3)
+def afr(y, z) = union([
+  box(0.03, 0.64, 0.04, at=(-2.985, y, z+0.395)), box(0.03, 0.64, 0.04, at=(-2.985, y, z-0.395)),
+  box(0.03, 0.04, 0.79, at=(-2.985, y-0.3, z)), box(0.03, 0.04, 0.79, at=(-2.985, y+0.3, z))])
+
+def appl(y, z) = union([
+  box(0.05, 0.08, 0.1, at=(-2.975, y, z-0.05)),
+  cone(0.05, 0.1, 0.16, segs=8, at=(-2.92, y, z+0.05))])
+
+# ---------- sol ----------
+sol = box(6, L, 0.1, at=(0, YC, -0.05)) | mat("carreau", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0), c1="#e8dcc0", c2="#0d6b78", joint="#b4a48e")
+tapis = box(1.5, 1.05, 0.012, at=(-1.7, 1.25, 0.006)) | bevel(all, 0.003) | mat("tapis", tex="../../kit/tissu.ftex", tile=0.5, tint="#8a1d22", carreau=1, c2="#e8dcc0")
+tapis_f = box(2.6, 0.7, 0.012, at=(-0.65, 4.12, 0.006)) | bevel(all, 0.003) | mat("tapis_f", tex="../../kit/tissu.ftex", tile=0.5, tint="#6e1a1f", carreau=1, c2="#c9a227")
+
+# ---------- murs ----------
+mur_fond = box(6.2, 0.1, 2.6, at=(0, 5.05, 1.3)) | mat("papier_f", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0), fond="#e3c48f", motif="#d79a4b")
+mur_g = box(0.1, L, 2.6, at=(-3.05, YC, 1.3)) | mat("papier_g", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#9fc3b0", motif="#e8dcc0")
+lambris_f = box(6.0, 0.03, 0.8, at=(0, 4.985, 0.4)) | mat("lamb", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+lambris_g = box(0.03, L, 0.8, at=(-2.985, YC, 0.4)) | mat("lamb")
+cimaise_f = box(6.0, 0.05, 0.05, at=(0, 4.97, 0.82)) | mat("lamb")
+cimaise_g = box(0.05, L, 0.05, at=(-2.97, YC, 0.82)) | mat("lamb")
+plinthe_f = box(6.0, 0.04, 0.1, at=(0, 4.98, 0.05)) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+plinthe_g = box(0.04, L, 0.1, at=(-2.98, YC, 0.05)) | mat("plinthe")
+corniche = union([box(6.0, 0.08, 0.08, at=(0, 4.96, 2.56)), box(0.08, L, 0.08, at=(-2.96, YC, 2.56))]) | mat("plinthe")
+salete_f = box(6, 0.002, 0.6, at=(0, 4.994, 0.3)) | allow("floating") | mat("sal", tex="../../kit/salete.ftex", force=0.6)
+salete_g = box(0.002, L, 0.6, at=(-2.994, YC, 0.3)) | allow("floating") | mat("sal")
+# haut des murs : salissure descendante sous la corniche
+salete_h = union([box(6, 0.002, 0.35, at=(0, 4.994, 2.42)), box(0.002, L, 0.35, at=(-2.994, YC, 2.42))]) | allow("floating") | mat("salh", tex="../../kit/salete.ftex", force=0.3, haut=1)
+# pilastres (décrochés)
+pil = union([
+  box(0.14, 0.14, 1.74, at=(-2.93, 4.93, 1.69)) | bevel(all, 0.008),
+  box(0.14, 0.14, 1.74, at=(2.93, 4.93, 1.69)) | bevel(all, 0.008),
+  box(0.2, 0.18, 0.06, at=(-2.9, 4.91, 0.84)), box(0.2, 0.18, 0.06, at=(2.9, 4.91, 0.84))]) | mat("tabl", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+
+# ---------- miroir ----------
+miroir = box(4.2, 0.02, 1.2, at=(-0.65, 4.975, 1.5)) | allow("floating") | mat("miroir", color="#d8dde0", metallic=1, roughness=0.05)
+cadre = union([
+  box(4.36, 0.04, 0.08, at=(-0.65, 4.97, 2.14)), box(4.36, 0.04, 0.08, at=(-0.65, 4.97, 0.9)),
+  box(0.08, 0.04, 1.32, at=(-2.79, 4.97, 1.52)), box(0.08, 0.04, 1.32, at=(1.49, 4.97, 1.52))]) | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+tablette = box(4.4, 0.3, 0.04, at=(-0.65, 4.83, 0.84)) | bevel(all, 0.008) | mat("tabl")
+tabl_sup = union([box(0.06, 0.2, 0.12, at=(-2.7, 4.88, 0.76)), box(0.06, 0.2, 0.12, at=(1.4, 4.88, 0.76)), box(0.06, 0.2, 0.12, at=(-0.65, 4.88, 0.76))]) | mat("tabl")
+
+# objets sur la tablette : plateaux + groupes de gros flacons
+plat = union([
+  box(0.62, 0.24, 0.015, at=(-2.35, 4.83, 0.8675)) | bevel(all, 0.004),
+  box(0.5, 0.24, 0.015, at=(-1.2, 4.83, 0.8675)) | bevel(all, 0.004),
+  box(0.5, 0.24, 0.015, at=(0.1, 4.83, 0.8675)) | bevel(all, 0.004),
+  box(0.55, 0.24, 0.015, at=(1.0, 4.83, 0.8675)) | bevel(all, 0.004)]) | mat("plat", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+fl_a = union([bout(-2.55, 4.85, 0.875, 0.055, 0.3), bout(-2.38, 4.8, 0.875, 0.045, 0.22), bout(-2.2, 4.86, 0.875, 0.05, 0.27), bout(0.0, 4.85, 0.875, 0.05, 0.28), bout(1.15, 4.8, 0.875, 0.05, 0.24)]) | mat("fl_rose", color="#d98c7a", roughness=0.3)
+fl_b = union([bout(-2.47, 4.78, 0.875, 0.045, 0.24), bout(0.2, 4.86, 0.875, 0.055, 0.3), bout(0.88, 4.86, 0.875, 0.045, 0.26), bout(1.0, 4.78, 0.875, 0.04, 0.2)]) | mat("fl_bleu", color="#0d6b78", roughness=0.3)
+peignes = union([box(0.28, 0.045, 0.02, at=(-1.35, 4.78, 0.885)), box(0.26, 0.045, 0.02, at=(-1.08, 4.74, 0.905)) , box(0.28, 0.045, 0.02, at=(-1.2, 4.84, 0.925))]) | mat("peigne", color="#1e1c1a", roughness=0.4)
+brosses = union([box(0.09, 0.26, 0.06, at=(-1.3, 4.9, 0.905)) | bevel(all, 0.008), box(0.09, 0.26, 0.06, at=(-1.12, 4.88, 0.905)) | bevel(all, 0.008)]) | mat("brosse", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+sech_main = union([box(0.3, 0.13, 0.13, at=(0.1, 4.8, 0.945)) | bevel(all, 0.01), box(0.09, 0.09, 0.15, at=(0.1, 4.8, 0.88)) | bevel(all, 0.008)]) | mat("sechmain", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+# enseigne
+enseigne = box(1.8, 0.05, 0.4, at=(-0.65, 4.95, 2.34)) | mat("ens", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="COIFFURE", ar=4.5)
+# horloge
+horl = cyl(0.26, 0.04, segs=24, axis=y, at=(2.2, 4.97, 2.2)) | mat("horl", tex="../../kit/horloge.ftex", fond="#f1d27a", encre="#1e1c1a", h=10, mn=10)
+horl_c = cyl(0.3, 0.03, segs=16, axis=y, at=(2.2, 4.985, 2.2)) | mat("horlc", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+
+# ---------- fauteuils ----------
+f1s = fseat(-1.8, 3.4) | mat("vin1", tex="../../kit/tissu.ftex", tile=0.5, tint="#8a1d22", carreau=0, c2="#6e1a1f")
+f2s = fseat(-0.65, 3.4) | mat("vin2", tex="../../kit/tissu.ftex", tile=0.5, tint="#0d6b78", carreau=0, c2="#0d6b78")
+f3s = fseat(0.5, 3.4) | mat("vin3", tex="../../kit/tissu.ftex", tile=0.5, tint="#c9a227", carreau=0, c2="#c9a227")
+f1m = fmetal(-1.8, 3.4) | mat("chrome", tex="../../kit/metal_peint.ftex", tint="#a9aeb2")
+f2m = fmetal(-0.65, 3.4) | mat("chrome")
+f3m = fmetal(0.5, 3.4) | mat("chrome")
+
+# ---------- casques séchoirs ----------
+s1 = seche(1.9, 2.5) | mat("sechpied", tex="../../kit/metal_peint.ftex", tint="#a9aeb2")
+s2 = seche(2.65, 2.5) | mat("sechpied")
+h1 = hood(1.9, 2.5) | mat("casque1", tex="../../kit/metal_peint.ftex", tint="#d98c7a")
+h2 = hood(2.65, 2.5) | mat("casque2", tex="../../kit/metal_peint.ftex", tint="#9fc3b0")
+
+# ---------- poste de shampoing ----------
+BY = 2.7
+bac_meuble = box(0.62, 0.94, 0.78, at=(-2.69, BY, 0.39)) | bevel(all, 0.01) | mat("bacm", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+bac_portes = union([
+  box(0.02, 0.4, 0.55, at=(-2.37, BY-0.22, 0.4)) | bevel(all, 0.006), box(0.02, 0.4, 0.55, at=(-2.37, BY+0.22, 0.4)) | bevel(all, 0.006),
+  box(0.62, 0.94, 0.07, at=(-2.69, BY, 0.035))]) | mat("bacp", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+bac_poignees = union([cyl(0.02, 0.04, segs=8, axis=x, at=(-2.34, BY-0.05, 0.55)), cyl(0.02, 0.04, segs=8, axis=x, at=(-2.34, BY+0.05, 0.55))]) | mat("poign", color="#c8ccd0", metallic=1, roughness=0.3)
+bac_dessus = box(0.66, 0.98, 0.04, at=(-2.68, BY, 0.8)) | bevel(all, 0.006) | mat("bacd", tex="../../kit/faience.ftex", tile=0.6, tint="#9fc3b0", joint="#e8dcc0")
+bac_cuv = revolve([(0,0),(0.24,0),(0.34,0.06),(0.4,0.16),(0.4,0.2),(0,0.2)], segs=16, smooth=true) | move(-2.6, BY, 0.82) | cut(cyl(0.33, 0.14, segs=16), at=(-2.6, BY, 0.97)) | cut(box(0.2, 0.3, 0.1), at=(-2.2, BY, 1.0)) | mat("cuv", tex="../../kit/faience.ftex", tile=0.6, tint="#f4f0e6", joint="#f4f0e6")
+bac_dosseret = box(0.03, 1.1, 0.55, at=(-2.985, BY, 1.1)) | allow("floating") | mat("fmur", tex="../../kit/faience.ftex", tile=0.6, tint="#9fc3b0", joint="#e8dcc0")
+bac_robinet = union([
+  tube([(-2.9, BY, 0.84), (-2.9, BY, 1.2), (-2.78, BY, 1.26), (-2.68, BY, 1.15)], r=0.022, smooth=true),
+  cyl(0.04, 0.08, segs=8, at=(-2.9, BY, 0.88)),
+  cyl(0.025, 0.07, segs=8, axis=y, at=(-2.9, BY-0.12, 1.0)), cyl(0.025, 0.07, segs=8, axis=y, at=(-2.9, BY+0.12, 1.0)),
+  box(0.04, 0.2, 0.025, at=(-2.9, BY, 0.99))]) | mat("robinet", tex="../../kit/metal_peint.ftex", tint="#c8ccd0")
+bac_douchette = union([
+  tube([(-2.9, BY+0.18, 1.02), (-2.8, BY+0.26, 0.96), (-2.7, BY+0.3, 0.9)], r=0.012, smooth=true),
+  cyl(0.032, 0.14, segs=8, at=(-2.68, BY+0.3, 0.92), rot=(0, 25, 0))]) | mat("douch", color="#1e1c1a", roughness=0.4)
+# fauteuil de shampoing, dossier incliné vers la vasque
+fsh = union([
+  box(0.5, 0.56, 0.12, at=(-1.85, BY, 0.5)) | bevel(all, 0.03, segs=2),
+  box(0.1, 0.56, 0.6, at=(-2.05, BY, 0.85), rot=(0, -15, 0)) | bevel(all, 0.03, segs=2),
+  box(0.4, 0.5, 0.1, at=(-1.55, BY, 0.2)) | bevel(all, 0.02, segs=2)]) | mat("fsh", tex="../../kit/tissu.ftex", tile=0.5, tint="#d98c7a", carreau=0, c2="#d98c7a")
+fsh_m = union([cyl(0.26, 0.04, segs=10, at=(-1.85, BY, 0.03)), cyl(0.055, 0.4, segs=8, at=(-1.85, BY, 0.28)), box(0.05, 0.5, 0.04, at=(-1.85, BY, 0.44)), box(0.04, 0.04, 0.3, at=(-1.55, BY, 0.34))]) | mat("chrome")
+bac_flacons = union([bout(-2.85, BY-0.38, 0.83, 0.05, 0.28), bout(-2.72, BY-0.36, 0.83, 0.04, 0.2), bout(-2.58, BY-0.38, 0.83, 0.045, 0.24)]) | mat("fl_rose")
+bac_serv = box(0.28, 0.22, 0.07, at=(-2.8, BY+0.36, 0.865)) | bevel(all, 0.015) | mat("serv", tex="../../kit/tissu.ftex", tile=0.5, tint="#e8dcc0", carreau=1, c2="#0d6b78")
+
+# ---------- chariot à flacons ----------
+chariot_m = union([
+  box(0.7, 0.44, 0.03, at=(1.2, 3.95, 0.45)), box(0.7, 0.44, 0.03, at=(1.2, 3.95, 0.8)), box(0.7, 0.44, 0.03, at=(1.2, 3.95, 0.12)),
+  box(0.04, 0.04, 0.85, at=(0.87, 3.76, 0.45)), box(0.04, 0.04, 0.85, at=(1.53, 3.76, 0.45)),
+  box(0.04, 0.04, 0.85, at=(0.87, 4.14, 0.45)), box(0.04, 0.04, 0.85, at=(1.53, 4.14, 0.45)),
+  box(0.03, 0.44, 0.03, at=(1.53, 3.95, 0.9)), box(0.03, 0.44, 0.03, at=(0.87, 3.95, 0.9)),
+  cyl(0.04, 0.03, segs=8, at=(0.87, 3.76, 0.03)), cyl(0.04, 0.03, segs=8, at=(1.53, 3.76, 0.03)),
+  cyl(0.04, 0.03, segs=8, at=(0.87, 4.14, 0.03)), cyl(0.04, 0.03, segs=8, at=(1.53, 4.14, 0.03))]) | mat("chario", tex="../../kit/metal_peint.ftex", tint="#e8dcc0")
+chariot_f = union([bout(0.98, 3.95, 0.825, 0.055, 0.26), bout(1.17, 3.88, 0.825, 0.045, 0.3), bout(1.36, 3.97, 0.825, 0.055, 0.22), bout(1.47, 3.9, 0.825, 0.04, 0.2), bout(1.0, 3.92, 0.465, 0.06, 0.28), bout(1.25, 3.95, 0.465, 0.05, 0.22)]) | mat("fl_vert", color="#9fc3b0", roughness=0.3)
+chariot_b = box(0.5, 0.3, 0.08, at=(1.2, 3.95, 0.175)) | bevel(all, 0.02, segs=2) | mat("serv")
+
+# ---------- présentoir ----------
+pres_m = union([
+  box(1.3, 0.04, 1.85, at=(2.2, 4.94, 0.925)),
+  box(0.04, 0.4, 1.85, at=(1.57, 4.78, 0.925)), box(0.04, 0.4, 1.85, at=(2.83, 4.78, 0.925)),
+  box(1.3, 0.4, 0.04, at=(2.2, 4.78, 0.15)), box(1.3, 0.4, 0.04, at=(2.2, 4.78, 0.6)),
+  box(1.3, 0.4, 0.04, at=(2.2, 4.78, 1.05)), box(1.3, 0.4, 0.04, at=(2.2, 4.78, 1.5)),
+  box(1.36, 0.44, 0.05, at=(2.2, 4.78, 1.86))]) | mat("presm", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+prod_a = union([box(0.16, 0.11, 0.28, at=(1.82, 4.8, 0.31)), box(0.16, 0.11, 0.28, at=(2.08, 4.8, 0.31)), box(0.16, 0.11, 0.28, at=(2.34, 4.8, 0.31)), box(0.16, 0.11, 0.28, at=(2.6, 4.8, 0.31))]) | mat("prodA", tex="../../kit/etiquettes.ftex", fond="#e3c48f", encre="#6e1a1f", bande="#6e1a1f", nom="LAQUE")
+prod_b = union([box(0.16, 0.11, 0.28, at=(1.82, 4.8, 0.76)), box(0.16, 0.11, 0.28, at=(2.08, 4.8, 0.76)), box(0.16, 0.11, 0.28, at=(2.34, 4.8, 0.76))]) | mat("prodB", tex="../../kit/etiquettes.ftex", fond="#9fc3b0", encre="#1e1c1a", bande="#0d6b78", nom="SHAMPOING")
+prod_c = union([box(0.16, 0.11, 0.28, at=(1.82, 4.8, 1.21)), box(0.16, 0.11, 0.28, at=(2.08, 4.8, 1.21)), box(0.16, 0.11, 0.28, at=(2.34, 4.8, 1.21)), box(0.16, 0.11, 0.28, at=(2.6, 4.8, 1.21))]) | mat("prodC", tex="../../kit/etiquettes.ftex", fond="#d98c7a", encre="#1e1c1a", bande="#8a1d22", nom="LOTION")
+prod_d = union([box(0.16, 0.11, 0.28, at=(1.82, 4.8, 1.66)), box(0.16, 0.11, 0.28, at=(2.08, 4.8, 1.66)), box(0.16, 0.11, 0.28, at=(2.34, 4.8, 1.66)), box(0.16, 0.11, 0.28, at=(2.6, 4.8, 1.66))]) | mat("prodD", tex="../../kit/etiquettes.ftex", fond="#f1d27a", encre="#2f5a3a", bande="#2f5a3a", nom="BRILLANTINE")
+
+# ---------- banquette d'attente + table basse + magazines ----------
+banq_m = union([
+  box(0.55, 1.2, 0.12, at=(-2.65, 1.3, 0.4)) | bevel(all, 0.03, segs=2),
+  box(0.12, 1.2, 0.5, at=(-2.88, 1.3, 0.72)) | bevel(all, 0.03, segs=2)]) | mat("banq", tex="../../kit/tissu.ftex", tile=0.5, tint="#6e1a1f", carreau=0, c2="#6e1a1f")
+banq_p = union([box(0.5, 0.06, 0.34, at=(-2.65, 0.72, 0.17)), box(0.5, 0.06, 0.34, at=(-2.65, 1.88, 0.17)), box(0.5, 1.16, 0.04, at=(-2.65, 1.3, 0.3))]) | mat("banqp", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+table_b = union([box(0.9, 0.55, 0.04, at=(-1.7, 1.25, 0.4)) | bevel(all, 0.008), box(0.05, 0.05, 0.4, at=(-2.1, 1.03, 0.2)), box(0.05, 0.05, 0.4, at=(-1.3, 1.03, 0.2)), box(0.05, 0.05, 0.4, at=(-2.1, 1.47, 0.2)), box(0.05, 0.05, 0.4, at=(-1.3, 1.47, 0.2))]) | mat("tabb", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+mag1 = box(0.4, 0.3, 0.015, at=(-1.95, 1.22, 0.4275), rot=(0, 0, 12)) | mat("mag1", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#8a1d22", motif=1, nom="MODE")
+mag2 = box(0.4, 0.3, 0.015, at=(-1.5, 1.14, 0.4275), rot=(0, 0, -10)) | mat("mag2", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#1e1c1a", accent="#0d6b78", motif=2, nom="ELLE")
+mag3 = box(0.38, 0.28, 0.015, at=(-1.72, 1.36, 0.4425), rot=(0, 0, 5)) | mat("mag3", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#6e1a1f", motif=0, nom="COIFFURE")
+mag_b = box(0.28, 0.4, 0.015, at=(-2.62, 1.0, 0.4675), rot=(0, 0, 8)) | mat("mag4", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#1e1c1a", accent="#8a1d22", motif=3, nom="STARS")
+mag_c = box(0.28, 0.4, 0.015, at=(-2.6, 1.5, 0.4675), rot=(0, 0, -6)) | mat("mag5", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#0d6b78", motif=2, nom="MODE")
+
+# ---------- affiches (cadres + halos de lumière) ----------
+aff1 = box(0.004, 0.55, 0.75, at=(-2.99, 1.25, 1.75)) | allow("floating") | mat("aff1", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#1e1c1a", accent="#8a1d22", motif=0, nom="PERMANENTE")
+aff2 = box(0.004, 0.55, 0.75, at=(-2.99, 2.4, 1.75)) | allow("floating") | mat("aff2", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#0d6b78", motif=1, nom="BRUSHING")
+aff3 = box(0.004, 0.55, 0.75, at=(-2.99, 3.55, 1.75)) | allow("floating") | mat("aff3", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#6e1a1f", motif=2, nom="GARCONNE")
+aff4 = box(0.55, 0.004, 0.75, at=(-2.1, 4.99, 2.0)) | allow("floating") | mat("aff4", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#1e1c1a", accent="#2f5a3a", motif=3, nom="CARRE")
+affr = union([afr(1.25, 1.75), afr(2.4, 1.75), afr(3.55, 1.75),
+  box(0.64, 0.03, 0.04, at=(-2.1, 4.975, 2.395)), box(0.64, 0.03, 0.04, at=(-2.1, 4.975, 1.605)),
+  box(0.04, 0.03, 0.79, at=(-2.4, 4.975, 2.0)), box(0.04, 0.03, 0.79, at=(-1.8, 4.975, 2.0))]) | mat("affr", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+
+# appliques (lumière) + halos
+appl_g = union([appl(1.9, 1.95), appl(3.0, 1.95), appl(4.15, 1.95)]) | mat("appl", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+lampe_g = union([cyl(0.04, 0.13, segs=8, at=(-2.92, 1.9, 2.07)), cyl(0.04, 0.13, segs=8, at=(-2.92, 3.0, 2.07)), cyl(0.04, 0.13, segs=8, at=(-2.92, 4.15, 2.07))]) | mat("lampe", color="#301000", emissive=(1, 0.88, 0.55), emissive_strength=2)
+halos = union([cyl(0.42, 0.003, segs=20, axis=x, at=(-2.9965, 1.9, 2.05)), cyl(0.42, 0.003, segs=20, axis=x, at=(-2.9965, 3.0, 2.05)), cyl(0.42, 0.003, segs=20, axis=x, at=(-2.9965, 4.15, 2.05))]) | allow("floating") | mat("lueur", color="#301000", alpha=0.2, emissive=(1, 0.9, 0.6), emissive_strength=0.4)
+
+# ---------- néons fixés aux murs (plus de poutre) ----------
+neon = union([box(1.1, 0.04, 0.05, at=(-2.2, 4.935, 2.46)), box(1.1, 0.04, 0.05, at=(0.95, 4.935, 2.46))]) | mat("neon", color="#301000", emissive=(1, 0.97, 0.9), emissive_strength=3)
+neon_g = box(0.04, 2.4, 0.05, at=(-2.935, 2.9, 2.44)) | mat("neon")
+neon_sup = union([box(0.04, 0.06, 0.07, at=(-2.75, 4.95, 2.46)), box(0.04, 0.06, 0.07, at=(-1.65, 4.95, 2.46)), box(0.04, 0.06, 0.07, at=(0.4, 4.95, 2.46)), box(0.04, 0.06, 0.07, at=(1.5, 4.95, 2.46)), box(0.05, 0.06, 0.07, at=(-2.95, 1.8, 2.44)), box(0.05, 0.06, 0.07, at=(-2.95, 4.0, 2.44))]) | mat("neon_s", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+
+# ---------- ombres de contact ----------
+om_f = union([box(1.2, 1.2, 0.002, at=(-1.8, 3.55, 0.002)), box(1.2, 1.2, 0.002, at=(-0.65, 3.55, 0.002)), box(1.2, 1.2, 0.002, at=(0.5, 3.55, 0.002))]) | allow("floating") | mat("ombre", tex="../../kit/ombre.ftex")
+om_s = union([box(0.9, 0.9, 0.002, at=(1.9, 2.5, 0.002)), box(0.9, 0.9, 0.002, at=(2.65, 2.5, 0.002))]) | allow("floating") | mat("ombre")
+om_m = union([box(1.15, 1.5, 0.002, at=(-2.55, BY, 0.002)), box(1.0, 1.0, 0.002, at=(-1.75, BY, 0.002)), box(0.9, 1.7, 0.002, at=(-2.6, 1.3, 0.002)), box(1.2, 0.8, 0.002, at=(1.2, 3.95, 0.002)), box(1.5, 0.7, 0.002, at=(2.2, 4.7, 0.002)), box(1.2, 0.9, 0.002, at=(-1.7, 1.25, 0.002))]) | allow("floating") | mat("ombre")
+# usure du sol : flaques et traces devant le miroir et le bac
+taches = union([cyl(0.35, 0.002, segs=16, at=(-2.0, BY+0.5, 0.003)), cyl(0.25, 0.002, segs=16, at=(0.0, 2.2, 0.003)), cyl(0.3, 0.002, segs=16, at=(-1.2, 2.0, 0.003))]) | allow("floating") | mat("tache", tex="../../kit/ombre.ftex", force=0.35, rond=1)

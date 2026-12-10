@@ -1,0 +1,9 @@
+size 512 tile
+# tissu d'ameublement (canapé, nappe, rideau) : tissage fin + petit carreau optionnel (carreau=0..1)
+param tint = #7a2e2a
+param carreau = 0
+param c2 = #e8dcc0
+w = weave(uv*40)
+k = max(stripes(uv.x*4, width=0.25, soft=0.02), stripes(uv.y*4, width=0.25, soft=0.02))
+base = mix(tint, c2, k*carreau*0.6)*(0.75 + 0.3*w.h)
+rough = 0.9

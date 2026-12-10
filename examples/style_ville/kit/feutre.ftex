@@ -1,0 +1,6 @@
+size 512 tile
+# feutre de table de jeu / billard (1 tuile = 0,5 m)
+param tint = #1f5a36
+base = tint*(0.9 + 0.12*fbm(uv*vec(60, 60)))
+rough = 1
+sheen = #3a7a50

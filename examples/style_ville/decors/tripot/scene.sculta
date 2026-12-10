@@ -1,0 +1,186 @@
+// Arrière-salle de casino clandestin, 6 x 5 m, coupe (mur -Y absent)
+CX = 0.3
+CY = -0.3
+
+// ---------- matières ----------
+mat("parquet", tex="../../kit/parquet.ftex", tile=1, origin=(0,0,0), tint="#8a5030")
+mat("papier", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#3a1c24", motif="#4e2a30")
+mat("lambris", tex="../../kit/bois_peint.ftex", tint="#4a2a1c")
+mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+mat("feutre", tex="../../kit/feutre.ftex", tile=0.5, origin=(0,0,0))
+mat("cuir", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("boisT", tex="../../kit/bois_peint.ftex", tint="#7a4a2a")
+mat("bois_a", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("bois_b", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+mat("bois_c", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+mat("bois_d", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("caisse", tex="../../kit/bois_peint.ftex", tint="#b88a52")
+mat("metal_g", tex="../../kit/metal_peint.ftex", tint="#9a9e9c")
+mat("metal_v", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("metal_n", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+mat("tapis", tex="../../kit/tissu.ftex", tile=0.5, origin=(0,0,0), tint="#5a1c24", carreau=1, c2="#c9a227")
+mat("rideau", tex="../../kit/tissu.ftex", tile=0.5, origin=(0,0,0), tint="#7a1a22", carreau=0)
+mat("fauteuil", tex="../../kit/tissu.ftex", tile=0.5, tint="#0d6b78", carreau=0)
+mat("ombre_s", tex="../../kit/ombre.ftex", force=0.9)
+mat("ombre_r", tex="../../kit/ombre.ftex", force=0.9, rond=1)
+mat("salete", tex="../../kit/salete.ftex", force=0.7)
+mat("salete_l", tex="../../kit/salete.ftex", force=0.7)
+mat("verre_v", color="#2f5a3a", roughness=0.15)
+mat("verre_m", color="#8a4a1a", roughness=0.15)
+mat("verre_b", color="#7a3a14", roughness=0.15)
+mat("verre_t", color="#cfe3e0", roughness=0.1, alpha=0.6)
+mat("cendre", color="#d8cfc0", roughness=0.3)
+mat("miroir", color="#d8dde0", metallic=1, roughness=0.05)
+mat("et1", tex="../../kit/etiquettes.ftex", nom="ANIS", fond="#e8dcc0", encre="#0d6b78")
+mat("et2", tex="../../kit/etiquettes.ftex", nom="RHUM", fond="#f1d27a", encre="#6e1a1f")
+mat("et3", tex="../../kit/etiquettes.ftex", nom="VIN", fond="#e8dcc0", encre="#8a1d22")
+mat("chip_r", color="#a02a2a", roughness=0.4)
+mat("chip_b", color="#0d6b78", roughness=0.4)
+mat("chip_w", color="#e8dcc0", roughness=0.4)
+mat("chip_k", color="#1e1c1a", roughness=0.4)
+mat("chip_g", color="#c9a227", roughness=0.4)
+mat("carte_f", tex="../../kit/etiquettes.ftex", nom=["A","K","7","Q","10"], fond="#f1ece0", encre="#8a1d22", bande="#f1ece0")
+mat("carte_m", tex="../../kit/etiquettes.ftex", nom=["J","9","A","3","K","8","Q","2"], fond="#f1ece0", encre="#1e1c1a", bande="#f1ece0")
+mat("carte_d", color="#8a1d22", roughness=0.5)
+mat("ampoule", color="#301000", emissive=(1,0.95,0.8), emissive_strength=3)
+mat("abat", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("pend", color="#301000", emissive=(1,0.8,0.5), emissive_strength=1)
+mat("poignee", color="#c9a227", metallic=1, roughness=0.3)
+mat("aff1", tex="../../kit/affiche.ftex", fond="#e8d9b0", encre="#8a1d22", accent="#0d6b78", motif=0, nom="LOTO")
+mat("aff2", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#f1d27a", motif=3, nom="CIRQUE")
+mat("aff3", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#6e1a1f", accent="#c9a227", motif=1, nom="COURSES")
+mat("aff4", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#0d6b78", accent="#8a1d22", motif=2, nom="BAL")
+mat("aff5", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#6e1a1f", accent="#2f5a3a", motif=3, nom="CATCH")
+mat("ardo", tex="../../kit/ardoise.ftex", nom="TARIFS", lignes=1, l1="PASTIS 2F", l2="CAFE 1F", l3="RHUM 3F", ar=0.8)
+mat("enseigne", tex="../../kit/enseigne.ftex", nom="PRIVE", ar=4.1, fond="#2f5a3a", encre="#f1d27a")
+
+// ---------- aides ----------
+def bx(sx,sy,sz,x,y,z) = box(sx,sy,sz, at=(x,y,z)) | bevel(all,0.006)
+
+def bout(x,y,z,s) = revolve([(0,0),(0.033,0),(0.033,0.19),(0.027,0.22),(0.013,0.24),(0.012,0.295),(0.014,0.305),(0,0.305)], segs=12, smooth=true) | scale(1,1,s) | move(x,y,z)
+def etq(x,y,z) = cyl(0.0345, 0.07, segs=12, at=(x,y,z+0.1))
+
+// ---------- gros volumes ----------
+sol = box(6,5,0.1, at=(0,0,-0.05)) | mat("parquet")
+tapis_p = box(3.0,3.0,0.01, at=(CX,CY,0.005)) | bevel(top_rim,0.003) | mat("tapis")
+
+mur_fond = box(6.2,0.1,2.6, at=(0,2.55,1.3)) | mat("papier")
+mur_g = box(0.1,5.1,2.6, at=(-3.05,0.05,1.3)) | mat("papier")
+lamb_f = box(5.98,0.04,1.0, at=(0.01,2.48,0.5)) | mat("lambris")
+lamb_g = box(0.04,4.96,1.0, at=(-2.98,-0.02,0.5)) | mat("lambris")
+cim_f = box(5.98,0.07,0.045, at=(0.01,2.465,1.02)) | bevel(all,0.008) | mat("cimaise")
+cim_g = box(0.07,4.96,0.045, at=(-2.965,-0.02,1.02)) | bevel(all,0.008) | mat("cimaise")
+pln_f = box(5.98,0.06,0.1, at=(0.01,2.47,0.05)) | bevel(top_rim,0.008) | mat("cimaise")
+pln_g = box(0.06,4.96,0.1, at=(-2.97,-0.02,0.05)) | bevel(top_rim,0.008) | mat("cimaise")
+// panneaux du lambris
+pan_f = union([box(0.9,0.01,0.6, at=(-2.5+1.0*i,2.455,0.55)) | bevel(all,0.006) for i in range(6)]) | allow("floating") | mat("cimaise")
+pan_g = union([box(0.01,0.9,0.6, at=(-2.955,-2.2+1.0*i,0.55)) | bevel(all,0.006) for i in range(5)]) | allow("floating") | mat("cimaise")
+poutre = box(0.36,0.36,0.06, at=(CX,CY,2.5)) | bevel(all,0.01) | allow("floating") | mat("cimaise")
+poutre2 = box(0.14,5,0.14, at=(-2.93,0,2.53)) | bevel(all,0.01) | mat("cimaise")
+salete_f = box(5.9,0.002,0.55, at=(0.0,2.457,0.28)) | allow("floating") | mat("salete")
+salete_g = box(0.002,4.9,0.55, at=(-2.957,0,0.28)) | allow("floating") | mat("salete_l")
+
+// ---------- table de poker ----------
+t_pied = revolve([(0,0),(0.4,0),(0.38,0.04),(0.12,0.1),(0.1,0.65),(0,0.65)], segs=12, smooth=true) | move(CX,CY,0) | mat("boisT")
+t_plateau = cyl(0.95, 0.06, segs=24, at=(CX,CY,0.73)) | bevel(all,0.01) | mat("boisT")
+t_feutre = cyl(0.82, 0.014, segs=24, at=(CX,CY,0.765)) | mat("feutre")
+t_rail = pipe(0.95, 0.80, 0.035, at=(CX,CY,0.7925), segs=24) | mat("cuir")
+
+// jetons
+def pile(x,y,n) = union([cyl(0.038, 0.012, segs=12, at=(x,y,0.772+0.006+0.012*i)) for i in range(n)])
+jr = union([pile(CX+0.45,CY+0.35,5), pile(CX-0.1,CY-0.55,4), pile(CX-0.5,CY+0.2,3)]) | mat("chip_r")
+jb = union([pile(CX+0.52,CY+0.28,3), pile(CX+0.05,CY-0.5,6), pile(CX-0.55,CY+0.28,4)]) | mat("chip_b")
+jw = union([pile(CX+0.38,CY-0.35,4), pile(CX-0.2,CY+0.5,5), pile(CX+0.1,CY+0.1,2)]) | mat("chip_w")
+jk = union([pile(CX+0.3,CY+0.5,4), pile(CX-0.45,CY-0.35,3), pile(CX+0.22,CY-0.12,3)]) | mat("chip_k")
+jg = union([pile(CX+0.55,CY-0.1,2), pile(CX-0.3,CY-0.3,3), pile(CX-0.05,CY+0.35,3)]) | mat("chip_g")
+
+// cartes : communes + mains
+cartes_f = union([box(0.07,0.1,0.003, at=(CX-0.2+0.1*i,CY-0.02,0.7735), rot=(0,0,3*i-6)) for i in range(5)]) | mat("carte_f")
+cartes_m = union([box(0.07,0.1,0.003, at=(CX+0.52,CY+0.1,0.7735), rot=(0,0,35)), box(0.07,0.1,0.003, at=(CX+0.58,CY+0.02,0.7735), rot=(0,0,50)), box(0.07,0.1,0.003, at=(CX-0.62,CY-0.15,0.7735), rot=(0,0,-70)), box(0.07,0.1,0.003, at=(CX-0.6,CY-0.05,0.7735), rot=(0,0,-85)), box(0.07,0.1,0.003, at=(CX-0.1,CY-0.68,0.7735), rot=(0,0,8)), box(0.07,0.1,0.003, at=(CX-0.02,CY-0.68,0.7735), rot=(0,0,-6)), box(0.07,0.1,0.003, at=(CX-0.2,CY+0.65,0.7735), rot=(0,0,170)), box(0.07,0.1,0.003, at=(CX-0.12,CY+0.66,0.7735), rot=(0,0,185))]) | mat("carte_m")
+paquet = box(0.075,0.105,0.03, at=(CX+0.25,CY+0.18,0.789), rot=(0,0,20)) | mat("carte_d")
+
+// cendriers
+cdr = revolve([(0,0),(0.07,0),(0.075,0.03),(0.058,0.03),(0.05,0.012),(0,0.012)], segs=14, round=0.003)
+cend_t = cdr | move(CX-0.35,CY+0.55,0.772) | mat("cendre")
+cend_b1 = cdr | move(-1.0,1.78,1.02) | mat("cendre")
+cend_b2 = cdr | move(-2.3,1.7,1.02) | mat("cendre")
+verre_p = union([revolve([(0,0),(0.032,0),(0.036,0.1),(0.03,0.1),(0.027,0.01),(0,0.01)], segs=10) | move(CX+0.38,CY-0.62,0.772), revolve([(0,0),(0.032,0),(0.036,0.1),(0.03,0.1),(0.027,0.01),(0,0.01)], segs=10) | move(CX-0.62,CY+0.42,0.772)]) | mat("verre_t")
+
+// suspension basse
+cable = tube([(CX,CY,2.5),(CX,CY,1.95)], r=0.012) | mat("metal_n")
+abat_j = revolve([(0.06,1.98),(0.44,1.62),(0.42,1.6),(0.05,1.94),(0.06,1.98)], segs=16) | move(CX,CY,0) | mat("abat")
+ampoule = sphere(0.07, segs=8, rings=5, at=(CX,CY,1.6)) | mat("ampoule")
+cone_l = cyl(0.04, 0.2, segs=8, at=(CX,CY,1.8)) | mat("pend")
+
+// ---------- chaises ----------
+def chaise(x,y,a) = union([bx(0.42,0.42,0.045, 0,0,0.45), bx(0.04,0.04,0.45, -0.17,-0.17,0.225), bx(0.04,0.04,0.45, 0.17,-0.17,0.225), bx(0.04,0.04,0.45, -0.17,0.17,0.225), bx(0.04,0.04,0.45, 0.17,0.17,0.225), bx(0.04,0.04,0.45, -0.17,-0.19,0.68), bx(0.04,0.04,0.45, 0.17,-0.19,0.68), bx(0.42,0.04,0.1, 0,-0.19,0.9), bx(0.42,0.03,0.07, 0,-0.19,0.74)]) | rot(0,0,a) | move(x,y,0)
+def tabouret(x,y,a) = union([cyl(0.2, 0.05, segs=10, at=(0,0,0.62)) | bevel(all,0.008), bx(0.035,0.035,0.62, -0.13,-0.13,0.31), bx(0.035,0.035,0.62, 0.13,-0.13,0.31), bx(0.035,0.035,0.62, -0.13,0.13,0.31), bx(0.035,0.035,0.62, 0.13,0.13,0.31), bx(0.3,0.02,0.02, 0,0.13,0.2), bx(0.3,0.02,0.02, 0,-0.13,0.2)]) | rot(0,0,a) | move(x,y,0)
+def fauteuil_pieds(x,y,a) = union([bx(0.05,0.05,0.2, -0.24,-0.24,0.1), bx(0.05,0.05,0.2, 0.24,-0.24,0.1), bx(0.05,0.05,0.2, -0.24,0.24,0.1), bx(0.05,0.05,0.2, 0.24,0.24,0.1)]) | rot(0,0,a) | move(x,y,0)
+def fauteuil_corps(x,y,a) = union([box(0.6,0.6,0.16, at=(0,0,0.28)), box(0.6,0.14,0.6, at=(0,-0.26,0.6)), box(0.1,0.56,0.3, at=(-0.3,0,0.46)), box(0.1,0.56,0.3, at=(0.3,0,0.46))]) | bevel(all,0.02) | rot(0,0,a) | move(x,y,0)
+
+ch1 = chaise(CX+1.35*cos(rad(110)), CY+1.35*sin(rad(110)), 200) | mat("bois_a")
+ch2 = chaise(CX+1.3*cos(rad(165)), CY+1.3*sin(rad(165)), 255) | mat("bois_b")
+ch3 = chaise(CX+1.3*cos(rad(255)), CY+1.3*sin(rad(255)), 345) | mat("bois_c")
+tab1 = tabouret(CX+1.25*cos(rad(310)), CY+1.25*sin(rad(310)), 40) | mat("bois_d")
+fau_p = fauteuil_pieds(CX+1.45*cos(rad(25)), CY+1.45*sin(rad(25)), 115) | mat("bois_a")
+fau_c = fauteuil_corps(CX+1.45*cos(rad(25)), CY+1.45*sin(rad(25)), 115) | mat("fauteuil")
+// tabourets de bar
+tab2 = tabouret(-1.1,1.0,15) | mat("bois_a")
+tab3 = tabouret(-2.0,1.05,-20) | mat("bois_c")
+
+// ---------- comptoir ----------
+cpt = box(2.5,0.55,0.98, at=(-1.65,1.75,0.49)) | bevel(all,0.01) | mat("lambris")
+cpt_pan = union([box(0.5,0.02,0.65, at=(-2.6+0.6*i,1.465,0.52)) | bevel(all,0.006) for i in range(4)]) | allow("floating") | mat("cimaise")
+cpt_dessus = box(2.65,0.7,0.04, at=(-1.65,1.72,1.0)) | bevel(all,0.008) | mat("metal_g")
+cpt_barre = tube([(-2.85,1.3,0.2),(-0.5,1.3,0.2)], r=0.025) | mat("metal_g")
+cpt_barre_p = union([bx(0.04,0.04,0.2, -2.8,1.3,0.1), bx(0.04,0.04,0.2, -1.65,1.3,0.1), bx(0.04,0.04,0.2, -0.55,1.3,0.1)]) | mat("metal_g")
+ombre_c = box(4.0,1.6,0.002, at=(-1.65,1.6,0.003)) | allow("floating") | mat("ombre_s")
+// verres sur le comptoir
+v_b = union([revolve([(0,0),(0.032,0),(0.036,0.1),(0.03,0.1),(0.027,0.01),(0,0.01)], segs=10) | move(-1.4+0.2*i,1.6+0.05*(i%2),1.02) for i in range(4)]) | mat("verre_t")
+bout_b = bout(-0.75,1.85,1.02,1.1) | mat("verre_v")
+
+// ---------- étagères et miroir ----------
+cadre_m = box(2.6,0.025,1.2, at=(-1.7,2.4575,1.7)) | bevel(all,0.01) | mat("cimaise")
+miroir = box(2.4,0.01,1.0, at=(-1.7,2.4715,1.7)) | mat("miroir")
+et_b = box(2.7,0.22,0.04, at=(-1.7,2.36,1.35)) | bevel(all,0.006) | mat("cimaise")
+et_h = box(2.7,0.22,0.04, at=(-1.7,2.36,1.8)) | bevel(all,0.006) | mat("cimaise")
+b_v = union([bout(-2.8+0.22*i, 2.36, 1.3725, 1.0) for i in range(11) if i%3==0] + [bout(-2.8+0.22*i, 2.36, 1.8225, 0.9) for i in range(11) if i%3==1]) | mat("verre_v")
+b_m = union([bout(-2.8+0.22*i, 2.36, 1.3725, 0.9) for i in range(11) if i%3==1] + [bout(-2.8+0.22*i, 2.36, 1.8225, 1.1) for i in range(11) if i%3==2]) | mat("verre_m")
+b_t = union([bout(-2.8+0.22*i, 2.36, 1.3725, 1.1) for i in range(11) if i%3==2] + [bout(-2.8+0.22*i, 2.36, 1.8225, 1.0) for i in range(11) if i%3==0]) | mat("verre_t")
+l1 = union([etq(-2.8+0.22*i, 2.36, 1.3725) for i in range(11) if i%3==0] + [etq(-2.8+0.22*i, 2.36, 1.8225) for i in range(11) if i%3==1]) | allow("floating") | mat("et1")
+l2 = union([etq(-2.8+0.22*i, 2.36, 1.3725) for i in range(11) if i%3==1] + [etq(-2.8+0.22*i, 2.36, 1.8225) for i in range(11) if i%3==2]) | allow("floating") | mat("et2")
+l3 = union([etq(-2.8+0.22*i, 2.36, 1.3725) for i in range(11) if i%3==2] + [etq(-2.8+0.22*i, 2.36, 1.8225) for i in range(11) if i%3==0]) | allow("floating") | mat("et3")
+
+// ---------- porte + rideau ----------
+cadre_p = box(1.15,0.06,2.25, at=(1.9,2.45,1.125)) | bevel(all,0.01) | mat("cimaise")
+porte = box(0.92,0.04,2.1, at=(1.9,2.42,1.05)) | bevel(all,0.01) | mat("bois_b")
+porte_pan = union([box(0.34,0.012,0.75, at=(1.9-0.2+0.4*i,2.395,0.45+1.0*j)) | bevel(all,0.006) for i in range(2) for j in range(2)]) | allow("floating") | mat("cimaise")
+poignee_p = sphere(0.035, segs=8, rings=5, at=(2.25,2.38,1.0)) | mat("poignee")
+ens = box(0.95,0.02,0.23, at=(1.9,2.49,2.4)) | allow("floating") | mat("enseigne")
+tringle = tube([(0.9,2.3,2.28),(2.55,2.3,2.28)], r=0.015) | mat("metal_n")
+rid = union([box(0.2,0.06,2.15, at=(1.1+0.2*i,2.32+0.025*(i%2),1.2)) | bevel(all,0.01) for i in range(7)]) | mat("rideau")
+anneaux = union([cyl(0.03,0.02, segs=8, axis=y, at=(1.1+0.2*i,2.3,2.27)) for i in range(7)]) | mat("metal_n")
+ombre_pt = box(1.8,0.5,0.002, at=(1.9,2.2,0.003)) | allow("floating") | mat("ombre_s")
+
+// ---------- caisses de bouteilles ----------
+def caisse(x,y,z,a) = box(0.5,0.34,0.28) | shell(0.02) | bevel(all,0.004) | rot(0,0,a) | move(x,y,z)
+cs1 = caisse(-2.55,-0.8,0,5) | mat("caisse")
+cs2 = caisse(-2.55,-1.4,0,-3) | mat("caisse")
+cs3 = caisse(-2.52,-1.1,0.28,12) | mat("caisse")
+bt_c = union([bout(-2.7+0.13*i, -0.88+0.16*j, 0.03, 1.0) for i in range(3) for j in range(2)] + [bout(-2.7+0.13*i, -1.48+0.16*j, 0.03, 0.95) for i in range(3) for j in range(2)]) | mat("verre_b")
+bt_c2 = union([bout(-2.65+0.13*i, -1.18+0.16*j, 0.31, 1.0) for i in range(3) for j in range(2)]) | mat("verre_v")
+ombre_cs = box(0.9,1.1,0.002, at=(-2.5,-1.1,0.003)) | allow("floating") | mat("ombre_s")
+
+// ---------- ombres de contact ----------
+om_table = box(3.04,3.04,0.002, at=(CX,CY,0.0155)) | allow("floating") | mat("ombre_r")
+om_ch = union([box(0.7,0.7,0.002, at=(CX+1.35*cos(rad(110)), CY+1.35*sin(rad(110)),0.0145)), box(0.7,0.7,0.002, at=(CX+1.3*cos(rad(165)), CY+1.3*sin(rad(165)),0.0145)), box(0.7,0.7,0.002, at=(CX+1.3*cos(rad(255)), CY+1.3*sin(rad(255)),0.0145)), box(0.9,0.9,0.002, at=(CX+1.45*cos(rad(25)), CY+1.45*sin(rad(25)),0.0145))]) | allow("floating") | mat("ombre_s")
+om_tab = union([box(0.5,0.5,0.002, at=(CX+1.25*cos(rad(310)), CY+1.25*sin(rad(310)),0.0115)), box(0.5,0.5,0.002, at=(-1.1,1.0,0.0015)), box(0.5,0.5,0.002, at=(-2.0,1.05,0.0015))]) | allow("floating") | mat("ombre_r")
+
+// ---------- affiches et ardoise ----------
+p1 = box(0.5,0.004,0.7, at=(-0.05,2.495,1.55)) | allow("floating") | mat("aff1")
+p2 = box(0.45,0.004,0.62, at=(0.6,2.495,1.5)) | allow("floating") | mat("aff2")
+p3 = box(0.004,0.5,0.7, at=(-2.995,-0.5,1.6)) | allow("floating") | mat("aff3")
+p4 = box(0.004,0.45,0.6, at=(-2.995,-1.5,1.55)) | allow("floating") | mat("aff4")
+p5 = box(0.004,0.4,0.55, at=(-2.995,0.3,1.6)) | allow("floating") | mat("aff5")
+ardo = box(0.004,0.8,1.0, at=(-2.9895,0.95,1.7)) | allow("floating") | mat("ardo")
+ardo_c = box(0.008,0.86,1.06, at=(-2.996,0.95,1.7)) | bevel(all,0.006) | allow("floating") | mat("cimaise")

@@ -1,0 +1,66 @@
+# Arrêt de bus, vue de -Y : route devant, trottoir, abribus, haie et arbre derrière
+# --- sol ---
+route = box(8, 1.4, 0.1, at=(0, -1.3, -0.05)) | mat("bitume", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0))
+caniveau = box(8, 0.25, 0.08, at=(0, -0.575, -0.04)) | mat("beton_can", tex="../../kit/beton.ftex", tile=2, tint="#8a857c")
+bordure = box(8, 0.16, 0.15, at=(0, -0.38, 0.075)) | bevel(top_rim, 0.01) | mat("beton_bord", tex="../../kit/beton.ftex", tile=2, tint="#c4bdb0")
+trottoir = box(8, 1.8, 0.14, at=(0, 0.6, 0.07)) | mat("paves", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0))
+marq_axe = union([box(0.9, 0.12, 0.004, at=(x, -1.5, 0.002)) for x in [-3.2, -1.6, 0, 1.6, 3.2]]) | mat("peinture_blanche", color=(0.9,0.88,0.8), roughness=0.8) | allow("floating")
+marq_bord = box(8, 0.1, 0.004, at=(0, -0.85, 0.002)) | mat("peinture_blanche") | allow("floating")
+taches_route = union([box(1.2, 0.5, 0.002, at=(-2.0, -1.1, 0.007)), box(1.5, 0.4, 0.002, at=(2.2, -1.75, 0.007))]) | mat("salete_route", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+salete_bord = box(8, 0.2, 0.002, at=(0, -0.58, 0.005)) | mat("salete_can", tex="../../kit/salete.ftex", force=0.7) | allow("floating")
+taches_trot = union([box(1.0, 0.7, 0.002, at=(-2.2, 0.3, 0.143)), box(1.2, 0.5, 0.002, at=(2.6, 0.2, 0.143))]) | mat("salete_trot", tex="../../kit/salete.ftex", force=0.4) | allow("floating")
+
+# --- abribus (x -2..1, y 0.3..1.2, sur trottoir z 0.14) ---
+def poteau(x, y, h=2.4) = cyl(0.035, h, segs=8, at=(x, y, 0.14 + h/2))
+_cadre = union([poteau(-2.0, 0.3), poteau(1.0, 0.3), poteau(-2.0, 1.2), poteau(1.0, 1.2),
+  box(3.1, 0.06, 0.06, at=(-0.5, 0.3, 2.5)), box(3.1, 0.06, 0.06, at=(-0.5, 1.2, 2.5)),
+  box(0.06, 0.96, 0.06, at=(-2.0, 0.75, 2.5)), box(0.06, 0.96, 0.06, at=(1.0, 0.75, 2.5)),
+  box(3.0, 0.05, 0.05, at=(-0.5, 1.2, 0.5)), box(3.0, 0.05, 0.05, at=(-0.5, 1.2, 1.3)),
+  box(0.05, 0.05, 2.3, at=(-1.0, 1.2, 1.29)), box(0.05, 0.05, 2.3, at=(0.0, 1.2, 1.29)),
+  box(0.05, 0.9, 0.05, at=(-2.0, 0.75, 0.5)), box(0.05, 0.9, 0.05, at=(1.0, 0.75, 0.5))])
+cadre = _cadre | mat("tube_vert", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+toit = box(3.4, 1.3, 0.05, at=(-0.5, 0.75, 2.55)) | bevel(top_rim, 0.01) | mat("toit_abri", tex="../../kit/metal_peint.ftex", tint="#3a6a4a")
+vitre_fond = union([box(0.94, 0.012, 1.8, at=(-1.5, 1.2, 1.4)), box(0.94, 0.012, 1.8, at=(-0.5, 1.2, 1.4)), box(0.94, 0.012, 1.8, at=(0.5, 1.2, 1.4))]) | mat("verre", tex="../../kit/verre.ftex", alpha=0.3, double_sided=true) | allow("floating")
+vitre_cote = union([box(0.012, 0.88, 1.8, at=(-2.0, 0.75, 1.4)), box(0.012, 0.88, 1.8, at=(1.0, 0.75, 1.4))]) | mat("verre") | allow("floating")
+# banc : lattes + pieds
+banc = union([box(1.6, 0.12, 0.04, at=(-0.5, 1.02, 0.5)), box(1.6, 0.12, 0.04, at=(-0.5, 0.9, 0.5)), box(1.6, 0.12, 0.04, at=(-0.5, 0.78, 0.5)),
+  box(1.6, 0.04, 0.12, at=(-0.5, 1.1, 0.78)), box(1.6, 0.04, 0.12, at=(-0.5, 1.1, 0.95))]) | mat("bois_banc", tex="../../kit/bois_peint.ftex", tint="#b5532f")
+pieds_banc = union([box(0.05, 0.4, 0.36, at=(-1.2, 0.9, 0.32)), box(0.05, 0.4, 0.36, at=(0.2, 0.9, 0.32)), box(0.05, 0.04, 0.5, at=(-1.2, 1.1, 0.7)), box(0.05, 0.04, 0.5, at=(0.2, 1.1, 0.7))]) | mat("tube_vert")
+ombre_abri = box(3.6, 1.6, 0.002, at=(-0.5, 0.75, 0.142)) | mat("ombre", tex="../../kit/ombre.ftex", force=0.5) | allow("floating")
+ombre_banc = box(2.0, 0.7, 0.002, at=(-0.5, 0.9, 0.143)) | mat("ombre") | allow("floating")
+# affichette plan dans l'abri
+plan = box(0.7, 0.012, 0.9, at=(0.5, 1.185, 1.4)) | mat("affiche_plan", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#0d6b78", accent="#8a1d22", motif=2, nom="PLAN") | allow("floating")
+
+# --- poteau d'arrêt (x 1.9, y 0.1) ---
+poteau_arret = cyl(0.05, 2.7, segs=8, at=(1.9, 0.1, 0.14 + 1.35)) | mat("poteau_m", tex="../../kit/metal_peint.ftex", tint="#6b6a68")
+plaque = cyl(0.33, 0.025, segs=12, axis=y, at=(1.9, 0.045, 2.5)) | mat("plaque_arret", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="BUS 12", ar=1) | allow("floating")
+horaire = box(0.5, 0.02, 0.7, at=(1.9, 0.04, 1.65)) | mat("horaire", tex="../../kit/enseigne.ftex", fond="#e8dcc0", encre="#1e1c1a", nom="8H 12H 18H", ar=0.71) | allow("floating")
+ombre_poteau = box(0.8, 0.8, 0.002, at=(1.9, 0.1, 0.142)) | mat("ombre") | allow("floating")
+
+# --- poubelle (x 1.3, y 1.0) ---
+poubelle = cyl(0.2, 0.8, segs=10, at=(1.4, 1.0, 0.54)) | mat("poubelle_m", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+couvercle = cyl(0.22, 0.05, segs=10, at=(1.4, 1.0, 0.965)) | mat("poubelle_m")
+bande_p = cyl(0.205, 0.08, segs=10, at=(1.4, 1.0, 0.7)) | mat("bande_poub", color=(0.55,0.5,0.4), roughness=0.7)
+ombre_poub = box(0.8, 0.8, 0.002, at=(1.4, 1.0, 0.142)) | mat("ombre") | allow("floating")
+
+# --- panneau publicitaire (x 3.1, y 1.1) ---
+pub_pieds = union([box(0.1, 0.1, 2.0, at=(2.4, 1.1, 1.14)), box(0.1, 0.1, 2.0, at=(3.8, 1.1, 1.14))]) | mat("pub_pied", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+pub_cadre = box(1.7, 0.1, 1.2, at=(3.1, 1.1, 1.8)) | bevel(all, 0.015) | mat("pub_cadre", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+pub_affiche = box(1.55, 0.012, 1.05, at=(3.1, 1.043, 1.8)) | mat("pub_aff", tex="../../kit/enseigne.ftex", fond="#c9a227", encre="#6e1a1f", nom="APÉRITIF", ar=1.48) | allow("floating")
+ombre_pub = box(1.9, 0.7, 0.002, at=(3.1, 1.1, 0.142)) | mat("ombre") | allow("floating")
+
+# --- lampadaire (x -3.2, y 0.0) ---
+def lampadaire(x, y) = union([cyl(0.05, 3.6, segs=8, at=(x, y, 0.14 + 1.8)), box(0.1, 0.9, 0.06, at=(x, y - 0.4, 3.7)), cyl(0.1, 0.1, segs=8, at=(x, y, 0.2))]) | mat("lampa_m", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+lampa = lampadaire(-3.2, 0.1)
+lanterne = box(0.28, 0.2, 0.1, at=(-3.2, -0.55, 3.64)) | mat("lampa_m")
+verre_lamp = box(0.22, 0.16, 0.04, at=(-3.2, -0.55, 3.58)) | mat("lampe_em", color="#301000", emissive=(1,0.85,0.5), emissive_strength=1) | allow("floating")
+ombre_lampa = box(0.8, 0.8, 0.002, at=(-3.2, 0.1, 0.142)) | mat("ombre") | allow("floating")
+
+# --- haie + arbre ---
+haie = union([box(1.3, 0.6, 0.9, at=(x, 1.75, 0.14 + 0.45)) | bevel(all, 0.05) for x in [-3.3, -2.0, 0.9, 2.0]]) | flat() | mat("haie_f", tex="../../kit/feuillage.ftex", tint="#4f7f3a")
+haie2 = union([box(1.3, 0.6, 0.8, at=(x, 1.78, 0.14 + 0.4)) | bevel(all, 0.05) for x in [-0.7, 3.3]]) | flat() | mat("haie_f2", tex="../../kit/feuillage.ftex", tint="#5f8f3e")
+ombre_haie = box(8, 0.9, 0.002, at=(0, 1.8, 0.142)) | mat("ombre", force=0.5) | allow("floating")
+tronc = cone(0.24, 0.12, 3.4, segs=8, z0=0.14) | move(-2.8, 1.9, 0) | mat("ecorce", tex="../../kit/bois_peint.ftex", tint="#6b4a2b")
+branches = union([cone(0.09, 0.05, 1.3, segs=6, z0=0) | rot(0, 35, 0) | move(0, 0, 2.3), cone(0.08, 0.04, 1.2, segs=6, z0=0) | rot(0, -30, 20) | move(0, 0, 2.6)]) | move(-2.8, 1.9, 0.14) | mat("ecorce")
+feuilles = union([sphere(1.5, segs=9, rings=6) | move(0, 0, 4.1), sphere(1.1, segs=8, rings=5) | move(0.95, 0.3, 3.6), sphere(1.0, segs=8, rings=5) | move(-0.85, -0.4, 3.8), sphere(0.9, segs=7, rings=5) | move(0.1, -0.2, 5.1)]) | flat() | move(-2.8, 1.9, 0.14) | mat("feuillage", tex="../../kit/feuillage.ftex", tint="#5f8f3e")
+ombre_arbre = box(4, 3, 0.002, at=(-2.8, 1.5, 0.143)) | mat("ombre", force=0.6) | allow("floating")

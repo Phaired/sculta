@@ -1,0 +1,7 @@
+size 512 tile
+param tint = #1f78a0
+a = fbm(uv*vec(5, 5), oct=3)
+b = fbm(uv*vec(5, 5) + vec(7.3, 2.1), oct=3)
+line = smoothstep(0.07, 0.0, abs(a - b))
+base = mix(tint*(0.8 + 0.5*a), rgb(0.82, 0.96, 1.0), line*0.65)
+rough = 0.08

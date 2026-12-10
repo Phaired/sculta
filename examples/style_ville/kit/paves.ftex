@@ -1,0 +1,11 @@
+size 1024 tile
+# dalles de trottoir (1 tuile = 2 m : 4x4 dalles de 50 cm), teinte et usure par dalle, quelques taches
+param tint = #b9b2a6
+t = tiles(uv*4, w=1, h=1, mortar=0.035, bevel=0.03)
+v = 0.86 + 0.18*t.id
+sp = smoothstep(0.58, 0.72, fbm(uv*vec(6, 6)))
+g = 0.94 + 0.1*fbm(uv*vec(40, 40))
+c = tint*v*g*(1 - 0.12*sp)
+base = mix(tint*0.55, c, t.mask)
+rough = mix(0.95, 0.8, t.mask)
+height = 0.3 + 0.5*t.mask

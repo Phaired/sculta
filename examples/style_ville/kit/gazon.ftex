@@ -1,0 +1,5 @@
+size 512 tile
+# pelouse (1 tuile = 2 m)
+param tint = #7fa75a
+base = tint*(0.85 + 0.25*fbm(uv*16, oct=5))
+rough = 0.95

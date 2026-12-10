@@ -1,0 +1,5 @@
+size 512
+# feuillage low-poly : facettes teintées par facette, plus clair en haut
+param tint = #5f8f3e
+base = tint*(0.75 + 0.35*fid)*mix(0.8, 1.15, smoothstep(-0.3, 0.9, n.z))
+rough = 0.9

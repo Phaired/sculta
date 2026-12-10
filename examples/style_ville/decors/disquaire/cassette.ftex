@@ -1,0 +1,4 @@
+size 64
+param tint = #c0392b
+base = mix(tint, rgb(0.92, 0.88, 0.78), step(abs(uv.y - 0.5), 0.22)*step(abs(uv.x - 0.5), 0.34))
+rough = 0.5

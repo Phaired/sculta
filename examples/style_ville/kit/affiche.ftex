@@ -1,0 +1,18 @@
+size 512
+# affiche murale : motif 0 rond, 1 bandes, 2 losange, 3 soleil ; nom = titre en bas (vide possible) ; vary par mat
+param fond = #e8d9b0
+param encre = #8a1d22
+param accent = #0d6b78
+param motif = 0
+param nom = "BAL"
+c = uv - vec(0.5, 0.42)
+m0 = fill(circle(c, 0.2))
+m1 = stripes((uv.x + uv.y)*5, width=0.5, soft=0.01)*fill(rect(c, vec(0.34, 0.26)))
+m2 = fill(abs(c.x) + abs(c.y) - 0.24)
+m3 = max(fill(circle(c, 0.12)), fill(stroke(circle(c, 0.2), 0.02)))
+m = sel(motif, m0, m1, m2, m3)
+t = text(nom, at=vec(0.5, 0.82), fit=vec(0.8, 0.12), weight=0.2)
+b = stroke(rect(uv - vec(0.5, 0.5), vec(0.44, 0.44)), 0.01)
+ink = mix(encre, accent, step(1.5, motif))
+base = mix(mix(fond, ink, max(m, b)), encre, t)*(0.9 + 0.12*fbm(uv*vec(6, 6)))
+rough = 0.9

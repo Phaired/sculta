@@ -1,0 +1,103 @@
+# Cour d'école avec préau : 14 x 10 m, x -7..7, y -5..5, façade au fond (y=+5), Z haut
+# ---------- sol ----------
+sol = box(14, 10, 0.2, at=(0, 0, -0.1)) | mat("bitume", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0), tint="#4a4846")
+dalle = box(5.2, 2.6, 0.05, at=(4.4, 3.3, 0.025)) | bevel(top_rim, 0.008) | mat("beton", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#b3ab9b")
+fosse = cyl(2.2, 0.04, segs=12, at=(-1.0, -0.6, 0.02)) | mat("gravier", tex="../../kit/beton.ftex", tile=1, origin=(0,0,0), tint="#a08f74")
+trottoir = box(11.6, 0.9, 0.08, at=(-0.9, 4.15, 0.04)) | bevel(top_rim, 0.01) | mat("beton") | mat("dallage", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0), tint="#b9b2a6")
+perron1 = box(2.8, 0.7, 0.16, at=(0, 4.2, 0.08)) | bevel(top_rim, 0.01) | mat("beton")
+perron2 = box(2.2, 0.45, 0.30, at=(0, 4.33, 0.15)) | bevel(top_rim, 0.01) | mat("beton")
+
+# ---------- façade ----------
+mur = box(14, 0.4, 7, at=(0, 4.8, 3.5)) | mat("brique", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#9a4a32")
+soubas = box(14, 0.05, 0.7, at=(0, 4.585, 0.35)) | mat("soubas", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#6e655a")
+bandeau = box(14, 0.08, 0.14, at=(0, 4.56, 3.45)) | mat("bandeau", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#d8cfc0")
+corniche = box(14.8, 0.8, 0.3, at=(0, 4.4, 7.1)) | bevel(all, 0.02) | mat("corniche", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+toit = box(14.8, 1.7, 0.15) | rot(35, 0, 0) | move(0, 4.75, 7.75) | mat("toit", tex="../../kit/tuiles.ftex", tile=1, origin=(0,0,0), tint="#b5532f") | allow("floating")
+_wpts = [(x, 4.53, z) for x in [-5.5, -2.8, 2.8, 5.5] for z in [1.7, 5.2]]
+cadres = box(1.5, 0.1, 1.9, at=_wpts) | bevel(all, 0.01) | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+_gpts = [(x, 4.465, z) for x in [-5.5, -2.8, 2.8, 5.5] for z in [1.7, 5.2]]
+vitres = box(1.15, 0.03, 1.55, at=_gpts) | mat("vitre", tex="../../kit/vitre.ftex")
+_cpts = [(x, 4.44, z) for x in [-5.5, -2.8, 2.8, 5.5] for z in [1.7, 5.2]]
+croisillons = union([box(0.05, 0.03, 1.55, at=_cpts), box(1.15, 0.03, 0.05, at=_cpts)]) | mat("cadre")
+_spts = [(x, 4.42, z) for x in [-5.5, -2.8, 2.8, 5.5] for z in [0.72, 4.22]]
+appuis = box(1.7, 0.26, 0.09, at=_spts) | bevel(top_rim, 0.01) | mat("beton")
+_lpts = [(x, 4.5, z) for x in [-5.5, -2.8, 2.8, 5.5] for z in [2.72, 6.22]]
+linteaux = box(1.7, 0.16, 0.14, at=_lpts) | mat("beton")
+porte = box(1.6, 0.1, 2.5, at=(0, 4.5, 1.45)) | bevel(all, 0.015) | mat("porte", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+porte_verre = box(1.0, 0.03, 1.5, at=(0, 4.43, 1.7)) | mat("verre", tex="../../kit/verre.ftex")
+porte_linteau = box(2.0, 0.2, 0.16, at=(0, 4.48, 2.78)) | mat("beton")
+panneau = box(3.8, 0.08, 0.9, at=(0, 4.52, 3.95)) | bevel(all, 0.01) | mat("enseigne_ecole", tex="../../kit/enseigne.ftex", fond="#2f5a3a", encre="#f1d27a", nom="ÉCOLE", ar=4.2)
+horloge_cadre = cyl(0.8, 0.08, segs=16, axis=y, at=(0, 4.53, 5.55)) | mat("cadre_horloge", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+horloge = cyl(0.68, 0.04, segs=24, axis=y, at=(0, 4.475, 5.55)) | mat("horloge", tex="../../kit/horloge.ftex", h=8, mn=30)
+salete_facade = box(14, 0.002, 0.9, at=(0, 4.557, 0.45)) | mat("salete_f", tex="../../kit/salete.ftex") | allow("floating")
+salete_sous = box(1.5, 0.002, 0.7, at=_spts) | move(0, -0.2, -0.45) | mat("salete_a", tex="../../kit/salete.ftex", haut=1) | allow("floating")
+
+# ---------- préau ----------
+_px = [2.9, 4.2, 5.5, 6.6]
+poteaux = box(0.14, 0.14, 3.0, at=[(x, 2.4, 1.55) for x in _px]) | bevel(all, 0.01) | mat("poteau", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+socles = box(0.3, 0.3, 0.15, at=[(x, 2.4, 0.125) for x in _px]) | mat("beton")
+poutre = box(4.3, 0.2, 0.26, at=(4.75, 2.4, 2.98)) | bevel(all, 0.015) | mat("poutre", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+chevrons = union([box(0.1, 2.6, 0.12) | rot(6, 0, 0) | move(x, 3.5, 3.12) for x in [3.0, 4.2, 5.4, 6.6]]) | mat("poutre")
+toit_preau = box(4.9, 2.7, 0.08, at=(0, 0, 0)) | rot(6, 0, 0) | move(4.75, 3.5, 3.25) | mat("tole_preau", tex="../../kit/tole.ftex", tile=1, along="x", tint="#8a8f8c")
+gouttiere = box(4.9, 0.1, 0.12, at=(4.75, 2.15, 3.06)) | mat("gout", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+ombre_preau = box(5.0, 2.3, 0.002, at=(4.55, 3.5, 0.06)) | mat("ombre_p", tex="../../kit/ombre.ftex", force=0.55) | allow("floating")
+
+# porte-manteaux, manteaux, cartables suspendus, banc
+planche = box(3.8, 0.08, 0.12, at=(4.75, 4.52, 1.75)) | bevel(all, 0.01) | mat("planche", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+_pegs = [(3.0 + 0.4*i, 4.43, 1.75) for i in range(9)]
+pateres = cyl(0.025, 0.16, segs=8, axis=y, at=_pegs) | mat("pateres", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+_cx = [3.0, 3.8, 4.6, 5.4, 6.2]
+manteaux = box(0.32, 0.1, 0.8, at=[(x, 4.37, 1.3) for x in _cx]) | bevel(all, 0.02) | mat("manteaux", tex="../../kit/tissu.ftex", tile=0.5, tint=["#8a1d22", "#0d6b78", "#c9a227", "#2f5a3a", "#6e1a1f"], carreau=0)
+_bx = [3.4, 4.2, 5.0, 5.8]
+sacs = box(0.3, 0.14, 0.3, at=[(x, 4.35, 1.4) for x in _bx]) | bevel(all, 0.02) | mat("sacs", tex="../../kit/tissu.ftex", tile=0.5, tint=["#c9a227", "#8a1d22", "#2f5a3a", "#0d6b78"], carreau=1, c2="#e8dcc0")
+banc_p = box(3.8, 0.32, 0.06, at=(4.75, 4.0, 0.46)) | bevel(all, 0.01) | mat("banc_p", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+pieds_bp = box(0.06, 0.28, 0.43, at=[(2.95 + 0.76*i, 4.0, 0.215) for i in range(6)]) | mat("pieds_bp", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+ombre_banc = box(4.4, 0.9, 0.002, at=(4.75, 4.0, 0.061)) | mat("ombre_b", tex="../../kit/ombre.ftex") | allow("floating")
+
+# ---------- murs d'enceinte et portail ----------
+mg1 = box(0.3, 3.6, 2.2, at=(-6.85, -3.2, 1.1)) | mat("brique")
+mg2 = box(0.3, 3.2, 2.2, at=(-6.85, 3.0, 1.1)) | mat("brique")
+md = box(0.3, 9.6, 1.0, at=(6.85, -0.2, 0.5)) | mat("brique")
+chaperons = union([box(0.46, 3.7, 0.08, at=(-6.85, -3.2, 2.24)), box(0.46, 3.3, 0.08, at=(-6.85, 3.0, 2.24)), box(0.46, 9.7, 0.08, at=(6.85, -0.2, 1.04))]) | bevel(top_rim, 0.01) | mat("beton")
+soub_m = union([box(0.34, 3.6, 0.4, at=(-6.85, -3.2, 0.2)), box(0.34, 3.2, 0.4, at=(-6.85, 3.0, 0.2)), box(0.34, 9.6, 0.4, at=(6.85, -0.2, 0.2))]) | mat("soubas")
+piliers = box(0.56, 0.56, 2.7, at=[(-6.85, -1.6, 1.35), (-6.85, 1.6, 1.35)]) | mat("brique")
+chapiteaux = box(0.74, 0.74, 0.12, at=[(-6.85, -1.6, 2.76), (-6.85, 1.6, 2.76)]) | bevel(top_rim, 0.02) | mat("beton")
+boules = sphere(0.14, segs=8, rings=5, at=[(-6.85, -1.6, 2.95), (-6.85, 1.6, 2.95)]) | flat() | mat("boules", tex="../../kit/beton.ftex", tile=1, tint="#d8cfc0")
+_gy = [-1.25 + 0.1*i for i in range(26)]
+barreaux = box(0.04, 0.04, 1.9, at=[(-6.85, y, 1.2) for y in _gy]) | mat("grille", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+pointes = cone(0.035, 0.0, 0.1, segs=4, at=[(-6.85, y, 2.2) for y in _gy]) | mat("grille")
+traverses = box(0.05, 2.6, 0.08, at=[(-6.85, 0, 0.35), (-6.85, 0, 1.2), (-6.85, 0, 2.0)]) | mat("grille")
+cadre_g = union([box(0.06, 0.08, 2.0, at=[(-6.85, -1.3, 1.2), (-6.85, 1.3, 1.2), (-6.85, 0, 1.2)])]) | mat("grille")
+panneau_portail = box(0.06, 2.6, 0.38, at=(-6.85, 0, 2.5)) | mat("enseigne_entree", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="ENTRÉE", ar=6.8)
+ombre_portail = box(1.4, 3.4, 0.002, at=(-6.6, 0, 0.003)) | mat("ombre_pt", tex="../../kit/ombre.ftex", force=0.5) | allow("floating")
+salete_mur_g = box(0.002, 9.6, 0.5, at=(6.69, -0.2, 0.25)) | mat("salete_md", tex="../../kit/salete.ftex") | allow("floating")
+
+# ---------- marelle ----------
+marelle = box(1.7, 5.1, 0.003, at=(-4.4, -1.8, 0.0035)) | mat("marelle", tex="marelle.ftex") | allow("floating")
+
+# ---------- marronnier + banc circulaire (construits en 0,0 puis déplacés) ----------
+tronc = cone(0.4, 0.22, 3.5, segs=8, z0=0) | move(-1.0, -0.6, 0) | mat("ecorce", tex="../../kit/bois_peint.ftex", tint="#5a4430")
+branches = union([cone(0.16, 0.07, 2.0, segs=6, z0=0) | rot(0, 40, 0) | move(0, 0, 2.6), cone(0.15, 0.06, 1.9, segs=6, z0=0) | rot(0, -38, 30) | move(0, 0, 2.8), cone(0.14, 0.06, 1.8, segs=6, z0=0) | rot(35, 0, 0) | move(0, 0, 2.7)]) | move(-1.0, -0.6, 0) | mat("ecorce")
+feuilles = union([sphere(1.9, segs=9, rings=6) | move(0, 0, 4.9), sphere(1.5, segs=8, rings=5) | move(1.5, 0.5, 4.3), sphere(1.4, segs=8, rings=5) | move(-1.4, -0.5, 4.4), sphere(1.4, segs=8, rings=5) | move(0.2, -1.4, 4.2), sphere(1.2, segs=8, rings=5) | move(-0.3, 1.3, 4.6), sphere(1.2, segs=7, rings=5) | move(0.2, 0.0, 6.2)]) | move(-1.0, -0.6, 0) | flat() | mat("feuillage", tex="../../kit/feuillage.ftex", tint="#4f7f36")
+siege = union([box(0.44, 1.02, 0.06, at=(1.55, 0, 0.45)) | rot(0, 0, 36*i) for i in range(10)]) | move(-1.0, -0.6, 0) | mat("banc_c", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+pieds_c = union([box(0.34, 0.08, 0.42, at=(1.55, 0, 0.21)) | rot(0, 0, 36*i) for i in range(10)]) | move(-1.0, -0.6, 0) | mat("pieds_c", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+ombre_arbre = box(7, 7, 0.002, at=(-1.0, -0.6, 0.045)) | mat("ombre_arbre", tex="../../kit/ombre.ftex", force=0.6) | allow("floating")
+
+# ---------- ballon, cartables ----------
+ballon = sphere(0.3, segs=10, rings=6, at=(1.4, -3.0, 0.3)) | mat("ballon", tex="size 256 tile; base = mix(#e8dcc0, #8a1d22, stripes(uv.x*3 + 0.3*uv.y, width=0.5, soft=0.02)); rough = 0.5", tile=0.6)
+ombre_ballon = box(1.2, 1.2, 0.002, at=(1.45, -3.0, 0.003)) | mat("ombre_ba", tex="../../kit/ombre.ftex") | allow("floating")
+
+def cartable(x, y, a) = box(0.52, 0.2, 0.42) | bevel(all, 0.025) | move(0, 0, 0.21) | rot(0, 0, a) | move(x, y, 0)
+def rabat(x, y, a) = box(0.54, 0.22, 0.17) | bevel(all, 0.02) | move(0, 0, 0.35) | rot(0, 0, a) | move(x, y, 0)
+c1 = cartable(3.4, 3.4, 20) | mat("cart1", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+c1r = rabat(3.4, 3.4, 20) | mat("rabat1", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+c2 = cartable(3.9, 3.2, -15) | mat("cart2", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+c2r = rabat(3.9, 3.2, -15) | mat("rabat2", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+c3 = cartable(-3.2, -3.6, 70) | mat("cart3", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+c3r = rabat(-3.2, -3.6, 70) | mat("rabat3", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+c4 = cartable(-1.6, -3.7, -30) | mat("cart4", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+c4r = rabat(-1.6, -3.7, -30) | mat("rabat4", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+ombre_cart = box(0.9, 0.6, 0.002, at=[(3.4, 3.4, 0.003), (3.9, 3.2, 0.003), (-3.2, -3.6, 0.003), (-1.6, -3.7, 0.003)]) | mat("ombre_c", tex="../../kit/ombre.ftex") | allow("floating")
+
+# ---------- taches au sol ----------
+taches = box(2.4, 1.4, 0.002, at=[(2.0, -1.0, 0.003), (-5.0, 3.0, 0.003), (3.5, -3.8, 0.003), (-3.0, 0.8, 0.003)]) | mat("tache", tex="../../kit/ombre.ftex", force=0.35) | allow("floating")

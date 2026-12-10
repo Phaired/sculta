@@ -1,0 +1,159 @@
+# Pizzeria de quartier en coupe 7 x 4.9 m. Fond = +y, mur gauche = -x.
+T = [(-2.1, -0.4), (-0.5, -1.15), (0.85, -0.15), (2.25, -1.25)]
+
+# ---------- sol et murs ----------
+sol = box(7.2, 4.9, 0.1, at=(0, 0.15, -0.05)) | mat("carrelage", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0))
+mur_fond = box(7.2, 0.1, 2.7, at=(0, 2.55, 0), z0=0) | mat("papierL", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0))
+mur_gauche = box(0.1, 4.9, 2.7, at=(-3.55, 0.15, 0), z0=0) | mat("papierR", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0))
+faience_f = box(7.0, 0.02, 1.1, at=(0, 2.49, 0), z0=0) | mat("faience", tex="../../kit/faience.ftex", tile=0.6, origin=(0,0,0), tint="#d8cfb8")
+faience_g = box(0.02, 4.7, 1.1, at=(-3.49, 0.15, 0), z0=0) | mat("faience")
+cimaise = union([box(7.0, 0.04, 0.05, at=(0, 2.48, 0), z0=1.1), box(0.04, 4.7, 0.05, at=(-3.48, 0.15, 0), z0=1.1)]) | mat("bois_v", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+plinthe = union([box(7.0, 0.03, 0.1, at=(0, 2.475, 0), z0=0), box(0.03, 4.7, 0.1, at=(-3.475, 0.15, 0), z0=0)]) | mat("bois_b", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+salete_f = box(7.0, 0.004, 0.5, at=(0, 2.476, 0), z0=0.1) | mat("salete", tex="../../kit/salete.ftex") | allow("floating")
+salete_g = box(0.004, 4.7, 0.5, at=(-3.476, 0.15, 0), z0=0.1) | mat("salete") | allow("floating")
+
+# ---------- four a bois voute ----------
+_base = box(2.2, 1.38, 0.9, at=(2.3, 1.79, 0), z0=0) | cut(box(0.8, 0.5, 0.5), at=(2.3, 1.1, 0.3))
+four_base = _base | mat("brique", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#b5532f")
+_dome = cyl(1.0, 1.38, segs=24, axis=y) | intersect(box(2.2, 1.4, 1.0, z0=0)) | move(2.3, 1.79, 0.9)
+four_dome = _dome | cut(box(0.7, 0.8, 0.5), at=(2.3, 1.1, 1.15)) | mat("brique")
+cheminee = box(0.5, 0.5, 1.1, at=(2.3, 2.2, 0), z0=1.7) | mat("brique")
+seuil = box(1.1, 0.22, 0.06, at=(2.3, 1.0, 0), z0=0.88) | bevel(all, 0.01) | mat("pierre", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#8a8070")
+braise = union([box(0.62, 0.02, 0.38, at=(2.3, 1.49, 1.15)), cone(0.18, 0.0, 0.32, segs=6, at=(2.2, 1.35, 0), z0=0.9), cone(0.14, 0.0, 0.25, segs=6, at=(2.45, 1.38, 0), z0=0.9)]) | mat("feu", color="#301000", emissive=(1.0, 0.4, 0.05), emissive_strength=1.2) | allow("floating")
+buches = union([cyl(0.07, 0.62, segs=8, axis=x, at=(2.3, 1.12 + 0.14 * (i % 3), 0), z0=0.05 + 0.13 * floor(i / 3)) for i in range(6)]) | mat("buche", tex="../../kit/bois_peint.ftex", tint="#7a4a28") | allow("floating")
+cavite = box(0.7, 0.3, 0.45, at=(2.3, 1.3, 0.28)) | mat("noir", color="#1e1c1a") | allow("floating")
+
+# ---------- pelle ----------
+_pelle = union([box(0.42, 0.02, 0.48, at=(0, 0, 0.24)), box(0.05, 0.03, 1.8, at=(0, 0, 1.35))])
+pelle = _pelle | rot(-8, 0, 0) | move(0.98, 2.14, 0.02) | mat("pelle_m", tex="../../kit/bois_peint.ftex", tint="#b88a4a")
+
+
+# ---------- comptoir de preparation ----------
+comptoir = box(2.6, 0.86, 0.86, at=(-1.7, 2.05, 0), z0=0) | bevel(all, 0.01) | mat("comptoir_m", tex="../../kit/bois_peint.ftex", tint="#9fc3b0")
+dessus = box(2.7, 0.88, 0.05, at=(-1.7, 2.04, 0), z0=0.86) | bevel(all, 0.008) | mat("beton", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#e6e0d2")
+farine = union([box(0.7, 0.4, 0.004, at=(-2.45, 1.85, 0), z0=0.91), box(0.4, 0.25, 0.004, at=(-0.95, 1.7, 0), z0=0.91), box(0.3, 0.2, 0.004, at=(-1.95, 1.7, 0), z0=0.914)]) | mat("farine", color="#f4efe4", roughness=0.95) | allow("floating")
+caisson = box(2.72, 0.38, 0.07, at=(-1.7, 2.29, 0), z0=0.91) | bevel(all, 0.008) | mat("inox_bac", tex="../../kit/metal_peint.ftex", tint="#c8cece")
+
+def bac(x, c, col) = union([union([box(0.4, 0.32, 0.012, at=(x, 2.29, 0), z0=0.98), box(0.4, 0.02, 0.13, at=(x, 2.44, 0), z0=0.98), box(0.4, 0.02, 0.13, at=(x, 2.14, 0), z0=0.98), box(0.02, 0.32, 0.13, at=(x - 0.19, 2.29, 0), z0=0.98), box(0.02, 0.32, 0.13, at=(x + 0.19, 2.29, 0), z0=0.98)]) | mat("inox_bac"), union([box(0.36, 0.28, 0.08, at=(x, 2.29, 0), z0=0.99)] + [sphere(0.075, segs=8, rings=5, at=(x + 0.11 * cos(a), 2.29 + 0.07 * sin(a * 2.3), 1.07)) | scale(1, 1, 0.8) for a in [0.0, 1.3, 2.6, 3.9, 5.2]]) | mat(c, color=col, roughness=0.5)])
+bac_tomate = bac(-2.8, "ing_tom", "#b0281e")
+bac_mozza = bac(-2.36, "ing_moz", "#f0e8d0")
+bac_basilic = bac(-1.92, "ing_bas", "#3c7a34")
+bac_olives = bac(-1.48, "ing_oli", "#2a2a1c")
+bac_jambon = bac(-1.04, "ing_jam", "#e0907e")
+bac_champi = bac(-0.6, "ing_cha", "#cbb89a")
+
+# plaquettes de noms au mur au-dessus des bacs
+barre_pl = box(2.8, 0.02, 0.34, at=(-1.7, 2.49, 1.38)) | bevel(all, 0.004) | mat("bois_v")
+def plaque(x, nom, fd) = box(0.38, 0.004, 0.22, at=(x, 2.4775, 1.38)) | mat("pl_" + nom, tex="../../kit/ardoise.ftex", fond=fd, craie="#f4efe4", nom=nom, ar=1.73) | allow("floating")
+pl1 = plaque(-2.8, "TOMATE", "#8a1d22")
+pl2 = plaque(-2.36, "MOZZA", "#3a4a5a")
+pl3 = plaque(-1.92, "BASILIC", "#2f5a3a")
+pl4 = plaque(-1.48, "OLIVES", "#3a3a24")
+pl5 = plaque(-1.04, "JAMBON", "#8a4a40")
+pl6 = plaque(-0.6, "CHAMPIS", "#5a4a38")
+
+planche = box(1.05, 0.5, 0.03, at=(-1.55, 1.8, 0), z0=0.91) | bevel(all, 0.006) | mat("planche_m", tex="../../kit/bois_peint.ftex", tint="#c8a070")
+_dx = [-0.33, 0, 0.33, -0.33, 0, 0.33]
+_dy = [-0.1, -0.1, -0.1, 0.1, 0.1, 0.1]
+boules = union([sphere(0.1, segs=10, rings=6) | scale(1, 1, 0.75) | move(-1.55 + _dx[i], 1.8 + _dy[i], 0.975) for i in range(6)]) | mat("pate", color="#efe4c8", roughness=0.9)
+abaisse = cyl(0.2, 0.014, segs=14, at=(-2.5, 1.85, 0), z0=0.914) | mat("pate")
+rouleau = cyl(0.035, 0.55, segs=8, axis=x, at=(-2.5, 1.6, 0), z0=0.912) | mat("rouleau_m", tex="../../kit/bois_peint.ftex", tint="#c8a070")
+sac1 = box(0.4, 0.3, 0.58, at=(-3.28, 2.25, 0), z0=0) | bevel(all, 0.03, segs=2) | bulge(0.02) | mat("sac", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#8a1d22", bande="#c9a227", nom="FARINE")
+sac2 = box(0.4, 0.3, 0.5, at=(-3.28, 1.8, 0), z0=0) | bevel(all, 0.03, segs=2) | bulge(0.02) | mat("sac2", tex="../../kit/etiquettes.ftex", fond="#d8c8a0", encre="#2f5a3a", bande="#e8dcc0", nom="SEMOULE")
+# huile d'olive et cartons a pizza sur le comptoir
+_bt = revolve([(0,0),(0.04,0),(0.05,0.02),(0.05,0.2),(0.03,0.28),(0.017,0.33),(0.017,0.42),(0.022,0.43),(0,0.43)], segs=12, smooth=true)
+huiles = union([_bt | scale(1.1, 1.1, 0.9) | move(-0.95, y, 0.91) for y in [1.68, 1.84, 2.0]]) | mat("huile_m", color="#a8a020", roughness=0.15)
+cartons = union([box(0.42, 0.42, 0.05, at=(-0.58 + 0.015 * i, 1.8, 0), z0=0.91 + 0.05 * i) | bevel(all, 0.004) for i in range(3)]) | mat("carton_m", tex="../../kit/etiquettes.ftex", fond="#d8b878", encre="#8a1d22", bande="#d8b878", nom="PIZZA")
+
+# ---------- tables, chaises ----------
+def chair(x, y, s=1) = union([box(0.52, 0.52, 0.05, at=(x, y, 0), z0=0.5) | bevel(all, 0.008), box(0.08, 0.08, 0.5, at=(x - 0.2, y - 0.2, 0)) | bevel(all, 0.006), box(0.08, 0.08, 0.5, at=(x + 0.2, y - 0.2, 0)) | bevel(all, 0.006), box(0.08, 0.08, 0.5, at=(x - 0.2, y + 0.2, 0)) | bevel(all, 0.006), box(0.08, 0.08, 0.5, at=(x + 0.2, y + 0.2, 0)) | bevel(all, 0.006), box(0.52, 0.05, 0.12, at=(x, y + s * 0.235, 0), z0=0.92) | bevel(all, 0.008), box(0.52, 0.05, 0.1, at=(x, y + s * 0.235, 0), z0=0.74) | bevel(all, 0.008), box(0.07, 0.05, 0.45, at=(x - 0.225, y + s * 0.235, 0), z0=0.55) | bevel(all, 0.006), box(0.07, 0.05, 0.45, at=(x + 0.225, y + s * 0.235, 0), z0=0.55) | bevel(all, 0.006)])
+chA = union([chair(T[0][0] + 0.12, T[0][1] + 0.74, 1), chair(T[2][0] - 0.08, T[2][1] - 0.74, -1)]) | mat("chA", tex="../../kit/bois_peint.ftex", tint="#8a5a2a")
+chB = union([chair(T[0][0] - 0.1, T[0][1] - 0.74, -1), chair(T[3][0] + 0.1, T[3][1] + 0.74, 1)]) | mat("chB", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+chC = union([chair(T[1][0] + 0.08, T[1][1] + 0.74, 1), chair(T[3][0] - 0.12, T[3][1] - 0.74, -1)]) | mat("chC", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+chD = union([chair(T[1][0] - 0.1, T[1][1] - 0.74, -1), chair(T[2][0] + 0.1, T[2][1] + 0.74, 1)]) | mat("chD", tex="../../kit/bois_peint.ftex", tint="#b88a2a")
+
+def nappe(x, y) = union([box(1.05, 1.05, 0.04, at=(x, y, 0), z0=0.73) | bevel(all, 0.008), box(1.03, 0.016, 0.24, at=(x, y + 0.517, 0), z0=0.5), box(1.03, 0.016, 0.24, at=(x, y - 0.517, 0), z0=0.5), box(0.016, 1.03, 0.24, at=(x + 0.517, y, 0), z0=0.5), box(0.016, 1.03, 0.24, at=(x - 0.517, y, 0), z0=0.5)])
+nappes = union([nappe(T[0][0], T[0][1]), nappe(T[1][0], T[1][1]), nappe(T[2][0], T[2][1]), nappe(T[3][0], T[3][1])]) | mat("nappe_m", tex="../../kit/tissu.ftex", tile=0.3, origin=(0,0,0), tint="#b3262b", carreau=1, c2="#f3ece0")
+def pied(x, y) = union([box(0.12, 0.12, 0.55, at=(x, y, 0), z0=0.02) | bevel(all, 0.008), box(0.6, 0.09, 0.03, at=(x, y, 0), z0=0) | bevel(all, 0.006), box(0.09, 0.6, 0.03, at=(x, y, 0), z0=0) | bevel(all, 0.006)])
+pieds = union([pied(T[0][0], T[0][1]), pied(T[1][0], T[1][1]), pied(T[2][0], T[2][1]), pied(T[3][0], T[3][1])]) | mat("pied_m", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+
+# fiaschi pailles (grands)
+_fb = revolve([(0,0),(0.055,0),(0.085,0.05),(0.10,0.125),(0.088,0.21),(0.05,0.28),(0.02,0.34),(0.019,0.43),(0.024,0.45),(0,0.45)], segs=14, smooth=true)
+_fs = revolve([(0,0),(0.059,0),(0.089,0.05),(0.104,0.125),(0.099,0.165),(0,0.165)], segs=14, smooth=true)
+fiaschi_t = union([_fb | scale(1.15, 1.15, 1.15) | move(t[0] - 0.38, t[1], 0.77) for t in T]) | mat("verre_v", color="#2b4a2c", roughness=0.15)
+paille_t = union([_fs | scale(1.15, 1.15, 1.15) | move(t[0] - 0.38, t[1], 0.77) for t in T]) | mat("paille", color="#c9a64a", roughness=0.9) | allow("shells")
+_verre = revolve([(0,0),(0.04,0),(0.04,0.005),(0.005,0.012),(0.005,0.09),(0.045,0.13),(0.05,0.19),(0.044,0.19),(0.04,0.13),(0,0.11)], segs=12)
+verres = union([_verre | scale(1.3, 1.3, 1.3) | move(t[0] + 0.3, t[1] + dy, 0.77) for t in T for dy in [0.4, -0.4]]) | mat("verre_c", color="#cfe0e0", roughness=0.1)
+# burettes et sel groupes
+burettes = union([_bt | scale(0.8, 0.8, 0.8) | move(t[0] + 0.4, t[1] - 0.06, 0.77) for t in T] + [_bt | scale(0.8, 0.8, 0.8) | move(t[0] + 0.4, t[1] + 0.08, 0.77) for t in T]) | mat("burette_m", color="#7a3a22", roughness=0.2)
+sels = union([cyl(0.035, 0.12, segs=8, at=(t[0] + 0.3, t[1] + 0.0, 0), z0=0.77) for t in T]) | mat("sel_m", color="#f1ece0", roughness=0.3)
+
+# pizzas servies (assiette + pate + sauce + mozza + basilic)
+P = [(t[0], t[1] + 0.28 * sg) for t in T for sg in [-1, 1]]
+_assiette = revolve([(0,0),(0.12,0),(0.17,0.014),(0.18,0.02),(0.16,0.02),(0.11,0.009),(0,0.009)], segs=14)
+assiettes = union([_assiette | scale(1.15, 1.15, 1) | move(p[0], p[1], 0.77) for p in P]) | mat("assiette", color="#f1ece0", roughness=0.25)
+pates = union([cyl(0.18, 0.016, segs=14, at=(p[0], p[1], 0), z0=0.782) for p in P]) | mat("croute", color="#d9a05a", roughness=0.8)
+sauces = union([cyl(0.155, 0.006, segs=14, at=(p[0], p[1], 0), z0=0.798) for p in P]) | mat("sauce", color="#b0281e", roughness=0.5)
+mozzas = union([cyl(0.04, 0.009, segs=7, at=(p[0] + 0.085 * cos(a), p[1] + 0.085 * sin(a), 0), z0=0.803) for p in P for a in [0.3, 1.6, 2.9, 4.2, 5.3]]) | mat("mozza", color="#f4ead0", roughness=0.5)
+basils = union([cyl(0.022, 0.009, segs=6, at=(p[0] + 0.035 * cos(a), p[1] + 0.035 * sin(a), 0), z0=0.803) for p in P for a in [1.0, 3.5, 5.0]]) | mat("basil_m", color="#3c7a34", roughness=0.6)
+
+# ---------- enseigne et ardoise ----------
+cadre_ens = box(2.7, 0.08, 0.9, at=(-1.7, 2.46, 2.2)) | bevel(all, 0.012) | mat("bois_enseigne", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+enseigne = box(2.5, 0.004, 0.78, at=(-1.7, 2.417, 2.2)) | mat("enseigne_m", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="PIZZERIA", ar=3.2) | allow("floating")
+usure_ens = box(2.5, 0.004, 0.15, at=(-1.7, 2.411, 1.895)) | mat("salete", force=0.5) | allow("floating")
+coulure_ens = box(2.7, 0.004, 0.3, at=(-1.7, 2.495, 1.6)) | mat("salete_h", tex="../../kit/salete.ftex", haut=1, force=0.5) | allow("floating")
+ampoules_ens = union([sphere(0.03, segs=6, rings=4, at=(x, 2.415, 1.78)) for x in [-2.9, -2.64, -2.38, -2.12, -1.86, -1.6, -1.34, -1.08, -0.82, -0.56]] + [sphere(0.03, segs=6, rings=4, at=(x, 2.415, 2.62)) for x in [-2.9, -2.64, -2.38, -2.12, -1.86, -1.6, -1.34, -1.08, -0.82, -0.56]]) | mat("neon", color="#301000", emissive=(1, 0.95, 0.75), emissive_strength=3) | allow("floating")
+cadre_ard = box(1.0, 0.05, 1.35, at=(0.2, 2.475, 1.78)) | bevel(all, 0.012) | mat("bois_ardoise", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+ardoise = box(0.86, 0.004, 1.2, at=(0.2, 2.447, 1.78)) | mat("ardoise_m", tex="../../kit/ardoise.ftex", fond="#22302a", craie="#e8e4d8", nom="PIZZAS", lignes=1, l1="REINE 14F", l2="MARGHERITA 12F", l3="4 FROMAGES 15F", ar=0.72) | allow("floating")
+poussiere_ard = box(0.86, 0.004, 0.3, at=(0.2, 2.444, 1.26)) | mat("salete", force=0.45) | allow("floating")
+plateau_ard = box(0.9, 0.12, 0.04, at=(0.2, 2.42, 1.08)) | bevel(all, 0.008) | mat("bois_ardoise")
+craies = union([box(0.1, 0.025, 0.025, at=(0.0 + 0.14 * i, 2.40, 1.115)) for i in range(3)] + [box(0.14, 0.05, 0.04, at=(0.5, 2.41, 1.12))]) | mat("craie_m", color="#e8e4d8", roughness=0.9) | allow("floating")
+
+# ---------- chianti au mur : etageres, tonneau, caisse ----------
+_ys1 = [-1.2, -0.87, -0.54, -0.21, 0.12, 0.45, 0.78]
+etag1 = box(0.28, 2.5, 0.04, at=(-3.36, -0.2, 1.15)) | bevel(all, 0.006) | mat("etag_m", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+etag2 = box(0.28, 2.5, 0.04, at=(-3.36, -0.2, 1.87)) | bevel(all, 0.006) | mat("etag_m")
+consoles = union([box(0.22, 0.05, 0.18, at=(-3.39, y, z)) for y in [-1.3, -0.2, 0.9] for z in [1.05, 1.77]]) | mat("etag_m")
+fiaschi_m = union([_fb | scale(1.25, 1.25, 1.25) | move(-3.36, y, 1.17) for y in _ys1]) | mat("verre_v")
+paille_m = union([_fs | scale(1.25, 1.25, 1.25) | move(-3.36, y, 1.17) for y in _ys1]) | mat("paille") | allow("shells")
+bouteilles_m = union([_bt | scale(1.3, 1.3, 1.3) | move(-3.36, y, 1.89) for y in [-1.2, -0.54, 0.12, 0.78]]) | mat("verre_r", color="#3b1d1d", roughness=0.12)
+bouteilles_v = union([_bt | scale(1.3, 1.3, 1.3) | move(-3.36, y, 1.89) for y in [-0.87, -0.21, 0.45]]) | mat("verre_v")
+cadre_aff = box(0.03, 0.66, 0.9, at=(-3.485, 1.75, 1.75)) | mat("bois_enseigne")
+affiche = box(0.004, 0.58, 0.82, at=(-3.465, 1.75, 1.75)) | mat("aff_chianti", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#6e1a1f", accent="#c9a227", motif=2, nom="CHIANTI") | allow("floating")
+tonneau = revolve([(0,0),(0.26,0),(0.29,0.1),(0.315,0.25),(0.32,0.38),(0.315,0.51),(0.29,0.66),(0.26,0.76),(0,0.76)], segs=14, smooth=true) | move(-3.1, -1.65, 0) | mat("tonneau_m", tex="../../kit/bois_peint.ftex", tint="#8a5a2a")
+cerclages = union([torus(0.3, 0.016, segs=14, rings=6, at=(-3.1, -1.65, z)) for z in [0.15, 0.61]]) | mat("cercle_m", color="#2a2826", metallic=0.5, roughness=0.5) | allow("floating")
+etiq_tonneau = box(0.004, 0.32, 0.22, at=(-2.775, -1.65, 0.38)) | mat("etiq_ton", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#6e1a1f", bande="#c9a227", nom="CHIANTI") | allow("floating")
+caisse = union([box(0.62, 0.38, 0.03, at=(-2.35, -1.95, 0), z0=0.0), box(0.62, 0.03, 0.26, at=(-2.35, -2.135, 0), z0=0), box(0.62, 0.03, 0.26, at=(-2.35, -1.765, 0), z0=0), box(0.03, 0.38, 0.26, at=(-2.665, -1.95, 0), z0=0), box(0.03, 0.38, 0.26, at=(-2.035, -1.95, 0), z0=0)]) | mat("caisse_m", tex="../../kit/bois_peint.ftex", tint="#c8a070")
+bout_caisse = union([_bt | scale(1.2, 1.2, 1.2) | move(-2.35 + 0.115 * i, -1.95 + 0.07 * (i % 2 * 2 - 1), 0.02) for i in range(5)]) | mat("verre_r")
+etiq_caisse = box(0.34, 0.004, 0.18, at=(-2.35, -2.153, 0.13)) | mat("etiq_cai", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#6e1a1f", bande="#c9a227", nom="CHIANTI") | allow("floating")
+# cagette de tomates pres du four
+cagette = union([box(0.55, 0.36, 0.03, at=(0.0, 2.15, 0), z0=0.0), box(0.55, 0.03, 0.2, at=(0.0, 2.315, 0), z0=0), box(0.55, 0.03, 0.2, at=(0.0, 1.985, 0), z0=0), box(0.03, 0.36, 0.2, at=(-0.26, 2.15, 0), z0=0), box(0.03, 0.36, 0.2, at=(0.26, 2.15, 0), z0=0)]) | mat("caisse_m")
+tomates = union([sphere(0.065, segs=8, rings=5, at=(-0.18 + 0.12 * (i % 4), 2.1 + 0.1 * floor(i / 4) * 1.0, 0.2 + 0.05 * (i % 2))) for i in range(8)]) | mat("ing_tom") | allow("floating")
+
+# ---------- lampes suspendues ----------
+_abat = revolve([(0.05,0.2),(0.22,0.0),(0.226,0.0),(0.056,0.212),(0.05,0.2)], segs=12)
+abats = union([_abat | scale(1.3, 1.3, 1.3) | move(t[0], t[1], 1.95) for t in T]) | mat("abat_m", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+ampoules = union([sphere(0.065, segs=8, rings=5, at=(t[0], t[1], 1.97)) for t in T]) | mat("ampoule", color="#301000", emissive=(1, 0.9, 0.6), emissive_strength=3) | allow("floating")
+fils = union([cyl(0.008, 0.5, segs=6, at=(t[0], t[1], 0), z0=2.18) for t in T]) | mat("fil_m", color="#1e1c1a") | allow("floating")
+
+# ---------- lumiere au sol ----------
+def lum(x, y, k) = box(1.9, 1.9, 0.0006, at=(x, y, 0), z0=0.002 + 0.0001 * k)
+lu1 = lum(T[0][0], T[0][1], 0) | mat("lumiere_m", tex="../../kit/lumiere.ftex", force=0.35) | allow("floating")
+lu2 = lum(T[1][0], T[1][1], 1) | mat("lumiere_m") | allow("floating")
+lu3 = lum(T[2][0], T[2][1], 2) | mat("lumiere_m") | allow("floating")
+lu4 = lum(T[3][0], T[3][1], 3) | mat("lumiere_m") | allow("floating")
+
+# ---------- ombres de contact ----------
+def ombre(x, y, w, d) = box(w * 1.6, d * 1.6, 0.002, at=(x, y, 0), z0=0.001)
+o_four = ombre(2.3, 1.79, 2.2, 1.38) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+o_comptoir = ombre(-1.7, 2.05, 2.6, 0.86) | mat("ombre") | allow("floating")
+o_t1 = ombre(T[0][0], T[0][1], 1.1, 1.9) | mat("ombre") | allow("floating")
+o_t2 = ombre(T[1][0], T[1][1], 1.1, 1.9) | mat("ombre") | allow("floating")
+o_t3 = ombre(T[2][0], T[2][1], 1.1, 1.9) | mat("ombre") | allow("floating")
+o_t4 = ombre(T[3][0], T[3][1], 1.1, 1.9) | mat("ombre") | allow("floating")
+o_sac1 = ombre(-3.28, 2.25, 0.4, 0.3) | mat("ombre") | allow("floating")
+o_sac2 = ombre(-3.28, 1.8, 0.4, 0.3) | mat("ombre") | allow("floating")
+o_pelle = ombre(0.98, 2.3, 0.4, 0.3) | mat("ombre") | allow("floating")
+o_tonneau = ombre(-3.1, -1.65, 0.64, 0.64) | mat("ombre") | allow("floating")
+o_caisse = ombre(-2.35, -1.95, 0.62, 0.38) | mat("ombre") | allow("floating")
+o_cagette = ombre(0.0, 2.15, 0.55, 0.36) | mat("ombre") | allow("floating")

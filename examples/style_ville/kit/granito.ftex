@@ -1,0 +1,15 @@
+size 512 tile
+# granito / terrazzo (1 tuile = 1 m) : éclats anguleux de marbre dans un liant clair, poli
+param tint = #d8d0c2
+param eclat1 = #8a3b2a
+param eclat2 = #4a4642
+param eclat3 = #c2aa80
+v = voronoi(uv*vec(22, 22), jitter=1)
+on = step(0.62, v.id)*step(0.09, v.edge)
+c = mix(mix(eclat1, eclat2, step(0.75, v.id)), eclat3, step(0.88, v.id))
+w = voronoi(uv*vec(55, 55) + vec(0.3, 0.7), jitter=1)
+on2 = step(0.8, w.id)*step(0.12, w.edge)
+n = fbm(uv*vec(8, 8), oct=3)
+fond = tint*(0.95 + 0.08*n)
+base = mix(mix(fond, eclat2, on2*0.8), c, on)
+rough = 0.35

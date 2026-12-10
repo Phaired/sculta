@@ -1,0 +1,45 @@
+# Voiture années 70 (~4 m, avant = +X), construite centrée en (0,0,0) : caisse et habitacle en loft de sections en plan à coins arrondis (rr), passages de roue découpés.
+# Pose : tout est assemblé dans _voiture (union : chaque pièce garde son matériau), puis `voitureN = _voiture | rot(0,0,ANGLE) | move(x,y,0)`. Pour une autre teinte, copie avec un autre mat("carrosserie2", ...).
+# Ombre : box(4.8, 2.6, 0.002, z0=0.001) | mat("ombre", tex="ombre.ftex") | allow("floating")
+def rr(x0, x1, w, r):
+    cs = [(x1-r, w-r, 0), (x0+r, w-r, 90), (x0+r, -w+r, 180), (x1-r, -w+r, 270)]
+    return [(cx + r*cos(rad(a0 + 15*k)), cy + r*sin(rad(a0 + 15*k))) for (cx, cy, a0) in cs for k in range(7)]
+
+# caisse (avant = +X)
+caisse = loft([
+  (0.20, rr(-1.80, 1.80, 0.70, 0.30)),
+  (0.30, rr(-1.96, 1.98, 0.80, 0.34)),
+  (0.55, rr(-2.00, 2.00, 0.84, 0.38)),
+  (0.72, rr(-2.00, 2.00, 0.84, 0.38)),
+  (0.82, rr(-1.93, 1.94, 0.78, 0.40)),
+  (0.86, rr(-1.80, 1.84, 0.70, 0.40))
+], segs=28)
+arches = [cyl(0.37, 0.5, axis=y, at=(x, s*0.84, 0.32)) for x in (1.25, -1.25) for s in (1, -1)]
+caisse = caisse | cut(arches) | mat("carrosserie", tex="metal_peint.ftex", tint="#0d6b78")
+
+cabine = loft([
+  (0.82, rr(-1.15, 0.70, 0.64, 0.25)),
+  (1.05, rr(-1.00, 0.55, 0.60, 0.25)),
+  (1.28, rr(-0.82, 0.30, 0.52, 0.25)),
+  (1.38, rr(-0.70, 0.12, 0.44, 0.22))
+], segs=28) | mat("carrosserie")
+
+_slices = union([box(0.36, 3, 0.36, at=(-0.93, 0, 1.12)), box(0.48, 3, 0.36, at=(-0.46, 0, 1.12)), box(0.40, 3, 0.36, at=(0.08, 0, 1.12)), box(0.30, 3, 0.36, at=(0.52, 0, 1.0))])
+vitres = cabine | scale(1.015, 1.03, 1.0) | intersect(_slices) | mat("verre", color=(0.25,0.4,0.5), roughness=0.05, metallic=0.1)
+
+roues = union([cyl(0.31, 0.22, axis=y, segs=28, at=(x, s*0.76, 0.31)) for x in (1.25, -1.25) for s in (1, -1)]) | mat("pneu", tex="pneu.ftex")
+jantes = union([cyl(0.18, 0.24, axis=y, segs=20, at=(x, s*0.76, 0.31)) for x in (1.25, -1.25) for s in (1, -1)]) | mat("jante", color=(0.75,0.75,0.78), metallic=0.8, roughness=0.3)
+bords = union([torus(0.37, 0.025, segs=28, rot=(90,0,0), at=(x, s*0.80, 0.32)) for x in (1.25, -1.25) for s in (1, -1)]) | mat("noir", color=(0.05,0.05,0.05))
+
+pc_av = box(0.14, 1.56, 0.16, at=(2.02, 0, 0.36)) | bevel(all, 0.04, segs=2) | mat("chrome", color=(0.8,0.8,0.82), metallic=0.9, roughness=0.25)
+pc_ar = box(0.14, 1.56, 0.16, at=(-2.02, 0, 0.36)) | bevel(all, 0.04, segs=2) | mat("chrome")
+phares = union([cyl(0.12, 0.08, axis=x, segs=20, at=(1.98, s*0.55, 0.64)) for s in (1, -1)]) | mat("phare", color="#302810", emissive=(1,0.9,0.5))
+calandre = box(0.06, 0.60, 0.16, at=(1.99, 0, 0.60)) | mat("grille", color=(0.08,0.08,0.08))
+feux = union([box(0.06, 0.28, 0.10, at=(-1.98, s*0.58, 0.66)) for s in (1, -1)]) | mat("feu", color=(0.8,0.05,0.05), emissive=(0.8,0.05,0.05))
+retros = union([box(0.10, 0.14, 0.08, at=(0.12, s*0.76, 1.00)) | bevel(all, 0.02) for s in (1, -1)]) | mat("carrosserie")
+
+_voiture = union([caisse, cabine, vitres, roues, jantes, bords, pc_av, pc_ar, phares, calandre, feux, retros])
+del("caisse"); del("cabine"); del("vitres"); del("roues"); del("jantes"); del("bords"); del("pc_av"); del("pc_ar"); del("phares"); del("calandre"); del("feux"); del("retros")
+# Pose (testé) : une ligne par voiture ; l'union garde les matériaux de chaque pièce.
+voiture1 = _voiture | rot(0,0,30) | move(3,1,0)
+# voiture2 = _voiture | rot(0,0,-90) | move(-2,-2,0)

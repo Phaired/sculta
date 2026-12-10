@@ -1,0 +1,134 @@
+// Bureau de poste en coupe 8 x 6 m : x -4..4, y 0 (ouvert) .. 6 (fond), z haut
+units("m")
+
+mat("chrome", color="#c8c8c0", metallic=0.8, roughness=0.3)
+mat("noir", color="#1e1c1a", roughness=0.6)
+
+def ombre(w, d, x, y, f=0.8) = box(w, d, 0.002, at=(x, y, 0.002)) | mat("ombre_" + str(w) + "_" + str(x) + "_" + str(y), tex="../../kit/ombre.ftex", force=f) | allow("floating")
+
+// ---------- sol et murs ----------
+sol = box(8, 6, 0.1, at=(0, 3, -0.05)) | mat("carr", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0))
+mur_fond = box(8.2, 0.2, 2.8, at=(-0.1, 6.1, 1.4)) | mat("papier", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e3c48f", motif="#b9925a")
+mur_g = box(0.2, 6, 2.8, at=(-4.1, 3, 1.4)) | mat("papier")
+
+lamb_f = box(8, 0.03, 1.0, at=(0, 5.985, 0.5)) | mat("lambris", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+lamb_g = box(0.03, 6, 1.0, at=(-3.985, 3, 0.5)) | mat("lambris")
+cim_f = box(8, 0.05, 0.06, at=(0, 5.975, 1.03)) | mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+cim_g = box(0.05, 6, 0.06, at=(-3.975, 3, 1.03)) | mat("cimaise")
+plin_f = box(8, 0.03, 0.12, at=(0, 5.955, 0.06)) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#4a2a1a")
+plin_g = box(0.03, 6, 0.12, at=(-3.955, 3, 0.06)) | mat("plinthe")
+
+sal_f = box(8, 0.004, 0.45, at=(0, 5.964, 0.35)) | mat("salete1", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+sal_g = box(0.004, 6, 0.45, at=(-3.964, 3, 0.35)) | mat("salete1") | allow("floating")
+
+// ---------- comptoir ----------
+cptr = box(4.8, 0.7, 1.0, at=(-1.2, 3.8, 0.5)) | bevel(all, 0.01) | mat("cptr", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+cptr_top = box(4.95, 0.8, 0.05, at=(-1.2, 3.8, 1.025)) | bevel(all, 0.01) | mat("cptr_top", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+cptr_pan = union([box(1.4, 0.02, 0.7, at=(-2.8 + 1.6 * i, 3.44, 0.5)) | bevel(all, 0.01) for i in range(3)]) | mat("cptr_pan", tex="../../kit/bois_peint.ftex", tint="#8a1d22") | allow("shells")
+cptr_cok = box(4.8, 0.02, 0.12, at=(-1.2, 3.44, 0.06)) | mat("plinthe")
+
+// guichets vitrés
+montants = union([box(0.08, 0.1, 0.95, at=(-3.6 + 1.6 * i, 3.6, 1.5)) | bevel(all, 0.01) for i in range(4)]) | mat("montant", tex="../../kit/bois_peint.ftex", tint="#6b3a24") | allow("shells")
+barre = box(4.9, 0.12, 0.16, at=(-1.2, 3.6, 2.03)) | bevel(all, 0.01) | mat("montant")
+vitres = union([box(1.52, 0.02, 0.65, at=(-2.8 + 1.6 * i, 3.6, 1.625)) for i in range(3)]) | mat("vit_g", tex="../../kit/verre.ftex") | allow("shells")
+seuil = union([box(1.52, 0.06, 0.04, at=(-2.8 + 1.6 * i, 3.6, 1.32)) | bevel(all, 0.005) for i in range(3)]) | mat("chrome") | allow("shells")
+
+// hygiaphones (grille ronde chromee + trous sombres)
+hyg_c = union([cyl(0.13, 0.03, segs=16, axis=y, at=(-2.8 + 1.6 * i, 3.575, 1.7)) for i in range(3)]) | mat("chrome") | allow("shells")
+hyg_g = union([cyl(0.08, 0.03, segs=12, axis=y, at=(-2.8 + 1.6 * i, 3.56, 1.7)) for i in range(3)]) | mat("noir") | allow("shells")
+hyg_b = union([cyl(0.025, 0.03, segs=8, axis=y, at=(-2.8 + 1.6 * i + 0.05 * j, 3.55, 1.7 + 0.04 * j)) for i in range(3) for j in range(-1, 2)]) | mat("chrome") | allow("shells")
+
+// plaques guichet
+pg1 = box(0.6, 0.004, 0.15, at=(-2.8, 3.536, 2.03)) | mat("gu1", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="GUICHET 1", ar=4) | allow("floating")
+pg2 = box(0.6, 0.004, 0.15, at=(-1.2, 3.536, 2.03)) | mat("gu2", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="GUICHET 2", ar=4) | allow("floating")
+pg3 = box(0.6, 0.004, 0.15, at=(0.4, 3.536, 2.03)) | mat("gu3", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="GUICHET 3", ar=4) | allow("floating")
+
+// objets sur le comptoir
+tampon = box(0.2, 0.12, 0.05, at=(-3.3, 3.95, 1.075)) | bevel(all, 0.01) | mat("tampon", tex="../../kit/etiquettes.ftex", nom="PTT", fond="#e8dcc0", encre="#0d6b78")
+encrier = box(0.16, 0.1, 0.03, at=(-0.6, 3.95, 1.065)) | mat("encre_t", color="#2a2e5a")
+piles = box(0.3, 0.2, 0.08, at=(0.8, 3.95, 1.09)) | bevel(all, 0.01) | mat("lettres_p", tex="../../kit/etiquettes.ftex", nom="LETTRES", fond="#e8dcc0", encre="#8a1d22")
+ordre = box(0.12, 0.3, 0.02, at=(-1.9, 3.6, 1.06)) | mat("chrome")
+
+// ---------- cartons derrière le comptoir ----------
+cart1 = box(0.6, 0.5, 0.4, at=(-3.2, 5.3, 0.2)) | bevel(all, 0.01) | mat("carton1", tex="../../kit/bois_peint.ftex", tint="#b08a55")
+cart2 = box(0.5, 0.45, 0.35, at=(-2.5, 5.4, 0.175)) | bevel(all, 0.01) | mat("carton2", tex="../../kit/bois_peint.ftex", tint="#9c7a4a")
+cart3 = box(0.4, 0.35, 0.3, at=(-3.2, 5.3, 0.55)) | bevel(all, 0.01) | mat("carton3", tex="../../kit/bois_peint.ftex", tint="#c0996a")
+el1 = box(0.3, 0.004, 0.12, at=(-3.2, 5.048, 0.22)) | mat("elc1", tex="../../kit/etiquettes.ftex", nom="COLIS", fond="#e8dcc0", encre="#8a1d22") | allow("floating")
+el2 = box(0.28, 0.004, 0.1, at=(-2.5, 5.173, 0.19)) | mat("elc2", tex="../../kit/etiquettes.ftex", nom="PARIS", fond="#f1d27a", encre="#1e1c1a") | allow("floating")
+
+// ---------- panneau POSTE ----------
+cadre_poste = box(3.1, 0.04, 0.72, at=(-1.2, 5.98, 2.45)) | bevel(all, 0.01) | mat("cimaise")
+poste = box(2.9, 0.004, 0.55, at=(-1.2, 5.956, 2.45)) | mat("poste_p", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="POSTE", ar=5.27) | allow("floating")
+
+// ---------- horloge ----------
+h_cad = cyl(0.37, 0.03, segs=16, axis=y, at=(1.7, 5.985, 2.35)) | mat("cimaise")
+horl = cyl(0.32, 0.04, segs=24, axis=y, at=(1.7, 5.955, 2.35)) | mat("horl1", tex="../../kit/horloge.ftex", h=10, mn=10)
+
+// ---------- affiches ----------
+def cadreaf(w, h) = box(w + 0.05, 0.012, h + 0.05)
+af_b = union([cadreaf(0.55, 0.75) | move(0.6 + 0.7 * i, 5.992, 1.7) for i in range(3)]) | mat("cimaise") | allow("shells")
+af1 = box(0.55, 0.004, 0.75, at=(0.6, 5.983, 1.7)) | mat("af1", tex="../../kit/affiche.ftex", motif=0, nom="TIMBRES", fond="#e8d9b0", encre="#8a1d22", accent="#0d6b78") | allow("floating")
+af2 = box(0.55, 0.004, 0.75, at=(1.3, 5.983, 1.7)) | mat("af2", tex="../../kit/affiche.ftex", motif=1, nom="POSTE", fond="#9fc3b0", encre="#1e1c1a", accent="#c9a227") | allow("floating")
+af3 = box(0.55, 0.004, 0.75, at=(2.0, 5.983, 1.7)) | mat("af3", tex="../../kit/affiche.ftex", motif=2, nom="COLIS", fond="#d98c7a", encre="#6e1a1f", accent="#e8dcc0") | allow("floating")
+afg_b = union([cadreaf(0.6, 0.8) | rot(0, 0, 90) | move(-3.99, 1.2 + 0.8 * i, 2.35) for i in range(3)]) | mat("cimaise") | allow("shells")
+afg1 = box(0.004, 0.6, 0.8, at=(-3.982, 1.2, 2.35)) | mat("ag1", tex="../../kit/affiche.ftex", motif=3, nom="TIMBRES", fond="#e3c48f", encre="#6e1a1f", accent="#0d6b78") | allow("floating")
+afg2 = box(0.004, 0.6, 0.8, at=(-3.982, 2.0, 2.35)) | mat("ag2", tex="../../kit/affiche.ftex", motif=1, nom="BAL", fond="#9fc3b0", encre="#2f5a3a", accent="#c9a227") | allow("floating")
+afg3 = box(0.004, 0.6, 0.8, at=(-3.982, 2.8, 2.35)) | mat("ag3", tex="../../kit/affiche.ftex", motif=0, nom="PTT", fond="#e8dcc0", encre="#0d6b78", accent="#8a1d22") | allow("floating")
+
+// ---------- boîtes aux lettres ----------
+bal_c = union([box(0.28, 0.6, 0.8, at=(-3.86, 1.2 + 0.8 * i, 1.35)) | bevel(all, 0.015) for i in range(3)]) | mat("bal_j", tex="../../kit/metal_peint.ftex", tint="#c9a227") | allow("shells")
+bal_f = union([box(0.02, 0.4, 0.04, at=(-3.71, 1.2 + 0.8 * i, 1.55)) for i in range(3)]) | mat("noir") | allow("shells")
+bl1 = box(0.004, 0.44, 0.16, at=(-3.718, 1.2, 1.3)) | mat("bl1", tex="../../kit/etiquettes.ftex", nom="PARIS", fond="#e8dcc0", encre="#1e1c1a", bande="#0d6b78") | allow("floating")
+bl2 = box(0.004, 0.44, 0.16, at=(-3.718, 2.0, 1.3)) | mat("bl2", tex="../../kit/etiquettes.ftex", nom="LOCAL", fond="#e8dcc0", encre="#1e1c1a", bande="#8a1d22") | allow("floating")
+bl3 = box(0.004, 0.44, 0.16, at=(-3.718, 2.8, 1.3)) | mat("bl3", tex="../../kit/etiquettes.ftex", nom="AUTRES", fond="#e8dcc0", encre="#1e1c1a", bande="#2f5a3a") | allow("floating")
+
+// ---------- banc d'attente ----------
+bc_assise = box(2.4, 0.5, 0.06, at=(-1.0, 1.7, 0.46)) | bevel(all, 0.01) | mat("banc", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+bc_dos = box(2.4, 0.05, 0.4, at=(-1.0, 1.95, 0.76)) | bevel(all, 0.01) | mat("banc")
+bc_pieds = union([box(0.08, 0.5, 0.44, at=(-2.1 + 2.2 * i, 1.7, 0.22)) | bevel(all, 0.01) for i in range(2)]) | mat("pied_banc", tex="../../kit/metal_peint.ftex", tint="#1e1c1a") | allow("shells")
+bc_mont = union([box(0.07, 0.06, 0.4, at=(-2.1 + 2.2 * i, 1.95, 0.6)) for i in range(2)]) | mat("pied_banc") | allow("shells")
+bc_barre = box(2.2, 0.05, 0.05, at=(-1.0, 1.9, 0.2)) | mat("pied_banc")
+
+// ---------- présentoir de formulaires ----------
+fo_dos = box(0.9, 0.04, 1.5, at=(3.0, 2.6, 0.95)) | bevel(all, 0.01) | mat("pres", tex="../../kit/bois_peint.ftex", tint="#2f5a3a") | move(0.3, -0.6, 0)
+fo_cot = union([box(0.04, 0.34, 1.5, at=(2.55 + 0.9 * i, 2.45, 0.95)) | bevel(all, 0.01) for i in range(2)]) | mat("pres") | allow("shells") | move(0.3, -0.6, 0)
+fo_base = box(0.9, 0.4, 0.2, at=(3.0, 2.45, 0.1)) | bevel(all, 0.01) | mat("pres") | move(0.3, -0.6, 0)
+fo_ten = union([box(0.82, 0.04, 0.09, at=(3.0, 2.31, 0.5 + 0.35 * i)) | bevel(all, 0.005) for i in range(3)]) | mat("pres2", tex="../../kit/bois_peint.ftex", tint="#6b3a24") | allow("shells") | move(0.3, -0.6, 0)
+fo_pap1 = union([box(0.7, 0.15, 0.1, at=(3.0, 2.45, 0.6 + 0.35 * i)) for i in range(3)]) | mat("papier_f", color="#efe6d0") | allow("shells") | move(0.3, -0.6, 0)
+fo_pap2 = union([box(0.5, 0.12, 0.04, at=(3.0, 2.45, 0.67 + 0.35 * i)) for i in range(3)]) | mat("papier_r", color="#d98c7a") | allow("shells") | move(0.3, -0.6, 0)
+fo_titre = box(0.86, 0.004, 0.2, at=(3.0, 2.578, 1.62)) | mat("fo_t", tex="../../kit/enseigne.ftex", fond="#8a1d22", encre="#f1d27a", nom="FORMULAIRES", ar=4.3) | allow("floating") | move(0.3, -0.6, 0)
+fo_titre_b = box(0.9, 0.05, 0.26, at=(3.0, 2.61, 1.62)) | mat("pres2") | move(0.3, -0.6, 0)
+fo_lab = union([box(0.5, 0.004, 0.08, at=(3.0, 2.292, 0.38 + 0.35 * i)) for i in range(3)]) | mat("fo_l", tex="../../kit/etiquettes.ftex", nom="IMPRIME", fond="#e8dcc0", encre="#1e1c1a", bande="#c9a227") | allow("floating") | allow("shells") | move(0.3, -0.6, 0)
+
+// ---------- balance à colis ----------
+ba_soc = box(0.7, 0.55, 0.7, at=(1.95, 3.0, 0.35)) | bevel(all, 0.01) | mat("ba_soc", tex="../../kit/bois_peint.ftex", tint="#4a4846")
+ba_pl = box(0.62, 0.48, 0.05, at=(1.95, 3.0, 0.725)) | bevel(all, 0.01) | mat("ba_met", tex="../../kit/metal_peint.ftex", tint="#7a8a86")
+ba_col = box(0.1, 0.1, 0.55, at=(1.95, 3.18, 1.0)) | mat("ba_met")
+ba_cad = cyl(0.23, 0.07, segs=16, axis=y, at=(1.95, 3.15, 1.35)) | mat("ba_met")
+ba_dial = cyl(0.19, 0.04, segs=24, axis=y, at=(1.95, 3.1, 1.35)) | mat("ba_dial", tex="../../kit/horloge.ftex", fond="#f1ece0", h=2, mn=40)
+ba_colis = box(0.38, 0.28, 0.2, at=(1.9, 2.95, 0.85)) | bevel(all, 0.01) | mat("carton1")
+ba_ficelle = box(0.4, 0.05, 0.205, at=(1.9, 2.95, 0.85)) | mat("ficelle", color="#8a1d22")
+ba_lab = box(0.2, 0.004, 0.1, at=(1.9, 2.805, 0.86)) | mat("ba_l", tex="../../kit/etiquettes.ftex", nom="COLIS", fond="#e8dcc0", encre="#1e1c1a") | allow("floating")
+
+// ---------- cabine téléphonique (coin droit) ----------
+cb_sol = box(1.0, 1.0, 0.1, at=(3.2, 5.45, 0.05)) | mat("cb_sol", tex="../../kit/beton.ftex", tint="#6b6a66")
+cb_poteaux = union([box(0.07, 0.07, 2.2, at=(3.2 + dx, 5.45 + dy, 1.2)) for dx in [-0.46, 0.46] for dy in [-0.46, 0.46]]) | mat("cabine", tex="../../kit/metal_peint.ftex", tint="#8a1d22") | allow("shells")
+cb_toit = box(1.08, 1.08, 0.12, at=(3.2, 5.45, 2.36)) | bevel(all, 0.01) | mat("cabine")
+cb_vit_f = box(0.84, 0.02, 1.85, at=(3.2, 4.99, 1.17)) | mat("vit_c", tex="../../kit/verre.ftex")
+cb_vit_g = box(0.02, 0.84, 1.85, at=(2.74, 5.45, 1.17)) | mat("vit_c")
+cb_bar = union([box(0.88, 0.03, 0.05, at=(3.2, 4.98, 0.75 + 0.55 * i)) for i in range(2)]) | mat("cabine") | allow("shells")
+cb_bar2 = union([box(0.03, 0.88, 0.05, at=(2.73, 5.45, 0.75 + 0.55 * i)) for i in range(2)]) | mat("cabine") | allow("shells")
+cb_mont = box(0.05, 0.03, 1.85, at=(3.2, 4.98, 1.17)) | mat("cabine")
+cb_enseigne = box(0.9, 0.004, 0.18, at=(3.2, 4.89, 2.0)) | mat("cb_e", tex="../../kit/enseigne.ftex", fond="#c9a227", encre="#1e1c1a", nom="TELEPHONE", ar=5) | allow("floating")
+cb_tel = box(0.22, 0.1, 0.3, at=(3.2, 5.88, 1.3)) | bevel(all, 0.01) | mat("tel", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+cb_cad = cyl(0.06, 0.02, segs=12, axis=y, at=(3.2, 5.82, 1.33)) | mat("chrome")
+cb_comb = box(0.06, 0.07, 0.25, at=(3.08, 5.8, 1.32)) | mat("noir")
+cb_poi = box(0.06, 0.03, 0.04, at=(3.2, 4.95, 1.0)) | mat("chrome")
+
+// ---------- ombres de contact ----------
+o1 = ombre(5.6, 1.2, -1.2, 3.8)
+o2 = ombre(2.8, 0.8, -1.0, 1.85)
+o3 = ombre(1.2, 0.7, 3.3, 1.85)
+o4 = ombre(1.0, 0.8, 1.95, 3.0)
+o5 = ombre(1.3, 1.3, 3.2, 5.45)
+o6 = ombre(1.2, 0.9, -3.0, 5.3)

@@ -1,0 +1,253 @@
+# Coin de rue avec cabine telephonique, Z vers le haut, facade au fond (+y), pan gauche (-x)
+S = 0.15
+H = 3.6
+WZ = 3.0
+
+# ---------- matieres ----------
+mat("pave", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0), tint="#b9b2a6")
+mat("bitu", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0), tint="#4a4846")
+mat("bitu2", tex="../../kit/bitume.ftex", tile=1, origin=(0,0,0), tint="#37353a")
+mat("bitu3", tex="../../kit/bitume.ftex", tile=1, origin=(0,0,0), tint="#5e5a56")
+mat("cani", tex="../../kit/paves_rue.ftex", tile=1, origin=(0,0,0), tint="#8f877c")
+mat("bord_a", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#d2cabb")
+mat("bord_b", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#a39b8d")
+mat("crepi", tex="../../kit/crepi.ftex", tile=2, origin=(0,0,0), tint="#d98c7a")
+mat("pierre", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#bdb4a2")
+mat("tuile", tex="../../kit/tuiles.ftex", tile=1, origin=(0,0,0), tint="#b5532f")
+mat("jaune", tex="../../kit/metal_peint.ftex", tint="#d1a81f")
+mat("gris", tex="../../kit/metal_peint.ftex", tint="#7f878b")
+mat("gris_c", tex="../../kit/metal_peint.ftex", tint="#8d969a")
+mat("vert", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("noir", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+mat("bois", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+mat("volet_b", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("volet_v", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+mat("porte", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("cadre", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+mat("verre", tex="../../kit/verre.ftex")
+mat("vitre", tex="../../kit/vitre.ftex")
+mat("ombre", tex="../../kit/ombre.ftex", force=0.9)
+mat("ombre_r", tex="../../kit/ombre.ftex", force=0.9, rond=1)
+mat("salete", tex="../../kit/salete.ftex", force=0.7)
+mat("salete_h", tex="../../kit/salete.ftex", force=0.55, haut=1)
+mat("lum", tex="../../kit/lumiere.ftex", force=0.3)
+mat("blanc", color="#ece6d6", roughness=0.7)
+mat("lampe", color="#301000", emissive=(1,0.85,0.5), emissive_strength=1)
+mat("neon", color="#301000", emissive=(1,0.97,0.9), emissive_strength=2)
+mat("combine", color="#1e1c1a", roughness=0.3)
+mat("chrome", color="#c8ccce", metallic=1, roughness=0.25)
+mat("fonte", color="#8a8680", metallic=0.5, roughness=0.6)
+mat("fonte_c", color="#2a2826", metallic=0.5, roughness=0.5)
+mat("marque", color="#e8e2d0", roughness=0.8)
+mat("marque_j", color="#c9a227", roughness=0.8)
+
+mat("e_tel", tex="../../kit/enseigne.ftex", fond="#1e1c1a", encre="#f1d27a", nom="TÉLÉPHONE", ar=4.6)
+mat("e_bal", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="COURRIER", ar=3.2)
+mat("e_rue1", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="RUE DES LILAS", ar=3.6)
+mat("e_rue2", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="RUE DU PORT", ar=3.6)
+mat("e_bus", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="ARRÊT BUS", ar=8)
+mat("e_busr", tex="../../kit/enseigne.ftex", fond="#c9a227", encre="#1e1c1a", nom="BUS", ar=1)
+mat("e_prim", tex="../../kit/enseigne.ftex", fond="#2f5a3a", encre="#f1d27a", nom="PRIMEURS", ar=4.5)
+mat("annu", tex="../../kit/etiquettes.ftex", fond="#d1a81f", encre="#1e1c1a", bande="#1e1c1a", nom="ANNUAIRE")
+mat("horaire", tex="../../kit/ardoise.ftex", fond="#0d6b78", craie="#f1ece0", nom="HORAIRES", lignes=1, l1="LIGNE 4", ar=1.25)
+mat("plan", tex="../../kit/carte.ftex", nom="PLAN")
+mat("aff1", tex="../../kit/affiche.ftex", fond="#e8d9b0", encre="#8a1d22", accent="#0d6b78", motif=0, nom="BAL")
+mat("aff2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#8a1d22", motif=1, nom="CIRQUE")
+mat("aff3", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#6e1a1f", accent="#0d6b78", motif=3, nom="FOIRE")
+mat("aff4", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#2f5a3a", accent="#e8dcc0", motif=2, nom="LOTO")
+mat("aff5", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#0d6b78", accent="#8a1d22", motif=1, nom="CINÉMA")
+mat("aff6", tex="../../kit/affiche.ftex", fond="#b4a48e", encre="#6e1a1f", accent="#f1d27a", motif=3, nom="")
+mat("aff7", tex="../../kit/affiche.ftex", fond="#c9a227", encre="#1e1c1a", accent="#8a1d22", motif=0, nom="KERMESSE")
+
+# ---------- sol ----------
+_trot = union([box(7.4,1.75,S, at=(1.3,0.325,S/2)), box(1.2,2.9,S, at=(-1.8,-2.0,S/2))])
+trottoir = _trot | mat("pave")
+route = box(6.2,2.9,0.2, at=(1.9,-2.0,-0.1)) | mat("bitu")
+# bordure alternee clair / sombre
+bord_a = union([box(0.775,0.15,S+0.02, at=(-1.2+0.775*(i+0.5),-0.625,(S+0.02)/2)) for i in [0,2,4,6]] + [box(0.15,0.7125,S+0.02, at=(-1.275,-3.45+0.7125*(j+0.5),(S+0.02)/2)) for j in [0,2]]) | mat("bord_a") | allow("shells")
+bord_b = union([box(0.775,0.15,S+0.02, at=(-1.2+0.775*(i+0.5),-0.625,(S+0.02)/2)) for i in [1,3,5,7]] + [box(0.15,0.7125,S+0.02, at=(-1.275,-3.45+0.7125*(j+0.5),(S+0.02)/2)) for j in [1,3]]) | mat("bord_b") | allow("shells")
+# caniveau pave
+cani = box(6.2,0.3,0.01, at=(1.9,-0.85,0.005)) | mat("cani") | allow("floating")
+cani_g = box(0.3,2.85,0.01, at=(-0.9,-2.025,0.005)) | mat("cani") | allow("floating")
+ligne_j = box(4.6,0.1,0.002, at=(2.4,-1.1,0.001)) | mat("marque_j") | allow("floating")
+
+# marquage routier : axe pointille + passage pieton
+mar = union([box(0.7,0.15,0.002, at=(x,-2.0,0.001)) for x in [-0.5,0.7,1.9]]) | mat("marque") | allow("floating")
+zebra = union([box(0.36,2.1,0.002, at=(x,-2.0,0.001)) for x in [3.35,4.05,4.75]]) | mat("marque") | allow("floating")
+# rapiecages et fissures
+rap1 = box(1.3,0.6,0.006, at=(2.35,-1.55,0.003)) | mat("bitu2") | allow("floating")
+rap2 = box(1.2,0.5,0.006, at=(0.1,-3.0,0.003)) | mat("bitu3") | allow("floating")
+rap3 = box(0.5,1.1,0.006, at=(-0.55,-1.5,0.003)) | mat("bitu2") | allow("floating")
+fis1 = box(1.6,0.25,0.002, at=(3.2,-2.9,0.008)) | mat("salete") | allow("floating")
+fis2 = box(1.4,0.3,0.002, at=(0.9,-2.55,0.008)) | mat("salete") | allow("floating")
+# plaque d'egout
+ex = 1.3
+ey = -1.5
+egout = cyl(0.32, 0.012, segs=16, at=(ex,ey,0.006)) | mat("fonte")
+egout_c = pipe(0.33, 0.28, 0.016, at=(ex,ey,0.008)) | mat("fonte_c")
+egout_b = union([box(0.5,0.03,0.006, at=(ex,ey+k*0.1,0.014)) for k in [-2,-1,0,1,2]]) | mat("fonte_c") | allow("floating")
+
+# ---------- facade d'angle ----------
+mur = box(8.4,1.0,H, at=(0.8,1.7,H/2)) | mat("crepi")
+mur_g = box(1.0,4.6,H, at=(-2.9,-1.1,H/2)) | mat("crepi")
+sou = box(8.4,0.03,0.9, at=(0.8,1.185,0.45)) | mat("pierre")
+sou_g = box(0.03,4.6,0.9, at=(-2.385,-1.1,0.45)) | mat("pierre")
+corn = box(8.7,0.3,0.2, at=(0.8,1.05,H-0.1)) | bevel(all,0.01) | mat("pierre")
+corn_g = box(0.3,5.0,0.2, at=(-2.25,-1.05,H-0.1)) | bevel(all,0.01) | mat("pierre")
+toit = box(8.7,1.5,0.3, at=(0.8,1.55,H+0.15)) | mat("tuile")
+toit_g = box(1.3,5.0,0.3, at=(-2.8,-1.05,H+0.15)) | mat("tuile")
+chaine = box(0.18,0.05,H, at=(-2.49,1.175,H/2)) | mat("pierre")
+gout = tube([(-3.3,0.92,H-0.3),(5.0,0.92,H-0.3)], r=0.045) | mat("gris")
+desc = tube([(-2.5,1.12,H-0.3),(-2.5,1.12,S)], r=0.04) | mat("gris")
+desc2 = tube([(4.9,0.92,H-0.3),(4.9,0.92,S)], r=0.04) | mat("gris")
+
+# porte (bordeaux) avec imposte
+porte = box(0.9,0.05,2.05, at=(-1.8,1.175,S+1.025)) | bevel(all,0.01) | mat("porte")
+porte_c = union([box(0.06,0.06,2.15, at=(-2.28,1.17,S+1.075)), box(0.06,0.06,2.15, at=(-1.32,1.17,S+1.075)), box(1.02,0.06,0.07, at=(-1.8,1.17,S+2.18))]) | mat("cadre")
+porte_v = box(0.55,0.01,0.5, at=(-1.8,1.145,S+1.55)) | mat("verre")
+porte_p = box(0.06,0.04,0.2, at=(-1.5,1.13,S+1.0)) | mat("chrome")
+marche = box(1.1,0.3,0.07, at=(-1.8,1.05,S/2+0.02)) | mat("pierre") | allow("floating")
+
+def fenetre(x, z, vm) = union([box(0.95,0.05,0.9, at=(x,1.175,z)) | mat("cadre"), box(0.75,0.02,0.72, at=(x,1.14,z)) | mat("vitre"), box(0.04,0.03,0.72, at=(x,1.125,z)) | mat("cadre"), box(0.75,0.03,0.04, at=(x,1.125,z+0.1)) | mat("cadre"), box(1.15,0.14,0.06, at=(x,1.13,z-0.5)) | mat("pierre"), box(0.4,0.04,0.88, at=(x-0.7,1.17,z)) | mat(vm), box(0.4,0.04,0.88, at=(x+0.7,1.17,z)) | mat(vm)])
+f1 = fenetre(-1.8, WZ, "volet_b")
+f2 = fenetre(0.0, WZ, "volet_v")
+f3 = fenetre(1.9, WZ, "volet_b")
+f4 = fenetre(3.8, WZ, "volet_v")
+
+def fenetre_g(y, z, vm) = union([box(0.05,0.95,0.9, at=(-2.375,y,z)) | mat("cadre"), box(0.02,0.75,0.72, at=(-2.34,y,z)) | mat("vitre"), box(0.03,0.04,0.72, at=(-2.325,y,z)) | mat("cadre"), box(0.03,0.75,0.04, at=(-2.325,y,z+0.1)) | mat("cadre"), box(0.14,1.15,0.06, at=(-2.33,y,z-0.5)) | mat("pierre"), box(0.04,0.4,0.88, at=(-2.37,y-0.7,z)) | mat(vm), box(0.04,0.4,0.88, at=(-2.37,y+0.7,z)) | mat(vm)])
+g1 = fenetre_g(0.0, WZ, "volet_v")
+g2 = fenetre_g(-1.7, WZ, "volet_b")
+g3 = fenetre_g(-3.2, WZ, "volet_v")
+
+# vitrine d'epicerie sur le pan gauche
+vit_cadre = union([box(0.06,1.5,0.1, at=(-2.37,-2.45,S+1.7)), box(0.06,1.5,0.1, at=(-2.37,-2.45,S+0.7)), box(0.06,0.1,1.1, at=(-2.37,-1.75,S+1.2)), box(0.06,0.1,1.1, at=(-2.37,-3.15,S+1.2))]) | mat("porte")
+vit_verre = box(0.02,1.3,0.95, at=(-2.355,-2.45,S+1.2)) | mat("verre") | allow("thin")
+vit_ens = box(0.03,1.35,0.3, at=(-2.365,-2.45,S+1.98)) | mat("e_prim") | allow("floating")
+vit_appui = box(0.12,1.6,0.05, at=(-2.32,-2.45,S+0.65)) | mat("pierre") | allow("floating")
+_cg = union([box(0.3,0.4,0.16, at=(-2.1,-2.9+0.45*k,S+0.08)) | bevel(all,0.01) for k in [0,1,2]]) | mat("bois") | allow("shells")
+vit_cageots = _cg
+vit_fruits = union([cyl(0.085, 0.07, segs=8, at=(-2.1,-2.9+0.45*k,S+0.19)) for k in [0,1,2]]) | mat("lampe") | allow("floating")
+
+# salissures facade
+sal1 = box(8.4,0.002,0.8, at=(0.8,1.166,S+0.4)) | mat("salete") | allow("floating")
+sal2 = box(0.002,4.6,0.8, at=(-2.366,-1.1,S+0.4)) | mat("salete") | allow("floating")
+sal3 = box(1.1,0.002,0.6, at=(0.0,1.197,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal4 = box(1.1,0.002,0.6, at=(1.9,1.193,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal5 = box(1.1,0.002,0.6, at=(3.8,1.197,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal6 = box(1.1,0.002,0.6, at=(-1.8,1.197,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal7 = box(0.002,1.1,0.6, at=(-2.363,0.0,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal8 = box(0.002,1.1,0.6, at=(-2.363,-1.7,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal9 = box(0.002,1.1,0.6, at=(-2.366,-3.2,WZ-0.8)) | mat("salete_h") | allow("floating")
+sal10 = box(8.4,0.002,0.4, at=(0.8,1.166,H-0.5)) | mat("salete_h") | allow("floating")
+
+# affiches (facade, pan gauche)
+a1 = box(0.6,0.002,0.85, at=(0.85,1.197,1.7)) | mat("aff1") | allow("floating")
+a2 = box(0.6,0.002,0.85, at=(1.55,1.197,1.75)) | mat("aff2") | allow("floating")
+a3 = box(0.6,0.002,0.85, at=(2.25,1.197,1.7)) | mat("aff3") | allow("floating")
+a7 = box(0.6,0.002,0.85, at=(2.95,1.197,1.65)) | mat("aff7") | allow("floating")
+a4 = box(0.002,0.6,0.85, at=(-2.367,-0.35,1.7)) | mat("aff4") | allow("floating")
+a5 = box(0.002,0.6,0.85, at=(-2.367,-1.05,1.7)) | mat("aff5") | allow("floating")
+a6 = box(0.002,0.6,0.85, at=(-2.367,0.4,1.65)) | mat("aff6") | allow("floating")
+
+# ---------- cabine telephonique (grise et jaune) ----------
+cx = -0.3
+cy = 0.62
+cab_pieds = union([box(0.09,0.09,2.4, at=(cx+i*0.46,cy+j*0.46,S+1.2)) | bevel(all,0.01) for i in [-1,1] for j in [-1,1]]) | mat("jaune")
+cab_gris = union([box(0.92,0.06,0.06, at=(cx,cy-0.48,S+0.82)), box(0.06,0.92,0.06, at=(cx-0.48,cy,S+0.82)), box(0.06,0.92,0.06, at=(cx+0.48,cy,S+0.82)), box(0.05,0.05,1.45, at=(cx,cy-0.49,S+1.55)), box(0.05,0.05,1.45, at=(cx-0.49,cy-0.0,S+1.55)), box(0.05,0.05,1.45, at=(cx+0.49,cy,S+1.55)), box(0.9,0.04,0.04, at=(cx,cy-0.49,S+1.55)), box(0.04,0.9,0.04, at=(cx-0.49,cy,S+1.55)), box(0.04,0.9,0.04, at=(cx+0.49,cy,S+1.55))]) | mat("gris")
+cab_bandeau = union([box(0.92,0.06,0.16, at=(cx,cy-0.48,S+2.2)), box(0.06,0.92,0.16, at=(cx-0.48,cy,S+2.2)), box(0.06,0.92,0.16, at=(cx+0.48,cy,S+2.2))]) | mat("jaune")
+cab_pan = union([box(0.86,0.03,0.78, at=(cx,cy-0.48,S+0.42)) | bevel(all,0.005), box(0.03,0.86,0.78, at=(cx-0.48,cy,S+0.42)) | bevel(all,0.005), box(0.03,0.86,0.78, at=(cx+0.48,cy,S+0.42)) | bevel(all,0.005), box(0.88,0.03,2.2, at=(cx,cy+0.48,S+1.15)) | bevel(all,0.005)]) | mat("gris_c")
+cab_toit = box(1.14,1.14,0.28, at=(cx,cy,S+2.44)) | bevel(all,0.02) | mat("jaune")
+cab_ens = box(1.0,0.002,0.22, at=(cx,cy-0.572,S+2.44)) | mat("e_tel") | allow("floating")
+cab_verre = union([box(0.84,0.01,1.3, at=(cx,cy-0.475,S+1.5)), box(0.01,0.84,1.3, at=(cx-0.475,cy,S+1.5)), box(0.01,0.84,1.3, at=(cx+0.475,cy,S+1.5))]) | mat("verre") | allow("thin")
+cab_poignee = box(0.05,0.07,0.36, at=(cx+0.33,cy-0.545,S+1.0)) | mat("chrome")
+cab_lum = box(0.5,0.5,0.01, at=(cx,cy,S+2.29)) | mat("neon") | allow("floating")
+tel_boitier = box(0.38,0.17,0.52, at=(cx,cy+0.375,S+1.3)) | bevel(all,0.015) | mat("combine")
+tel_cadran = cyl(0.1, 0.02, segs=12, axis=y, at=(cx,cy+0.28,S+1.26)) | mat("chrome")
+tel_centre = cyl(0.03, 0.025, segs=8, axis=y, at=(cx,cy+0.272,S+1.26)) | mat("combine")
+tel_fente = box(0.13,0.02,0.035, at=(cx,cy+0.285,S+1.5)) | mat("chrome")
+tel_combine = union([box(0.07,0.07,0.38, at=(cx-0.25,cy+0.36,S+1.3)), box(0.11,0.1,0.09, at=(cx-0.25,cy+0.36,S+1.5)), box(0.11,0.1,0.09, at=(cx-0.25,cy+0.36,S+1.1))]) | mat("combine")
+tel_etagere = box(0.8,0.28,0.03, at=(cx,cy+0.32,S+0.9)) | mat("gris")
+annuaire = box(0.44,0.3,0.1, at=(cx,cy+0.32,S+0.965)) | bevel(all,0.005) | mat("annu")
+cab_sol = box(0.86,0.86,0.01, at=(cx,cy,S+0.005)) | mat("gris") | allow("floating")
+
+# ---------- boite aux lettres ----------
+bx = 0.95
+by = 0.8
+_p = union([box(0.06,0.06,0.4, at=(-0.17,0,0.2)) | mat("noir"), box(0.06,0.06,0.4, at=(0.17,0,0.2)) | mat("noir")])
+_c = union([box(0.5,0.4,0.62, at=(0,0,0.71)) | bevel(all,0.02), cyl(0.245, 0.4, segs=12, axis=y, at=(0,0,1.02))]) | mat("jaune")
+_f = box(0.32,0.02,0.045, at=(0,-0.205,0.97)) | mat("combine") | allow("floating")
+_e = box(0.34,0.002,0.11, at=(0,-0.204,0.8)) | mat("e_bal") | allow("floating")
+_t = box(0.16,0.02,0.1, at=(0,-0.205,0.58)) | mat("gris") | allow("floating")
+_bal = union([_p,_c,_f,_e,_t]) | scale(1.3,1.3,1.3) | move(bx,by,S)
+bal = _bal
+
+# ---------- banc ----------
+kx = 2.05
+ky = 0.85
+banc_lattes = union([box(1.5,0.11,0.04, at=(kx,ky-0.14+0.14*i,S+0.46)) | bevel(all,0.005) for i in [0,1,2]] + [box(1.5,0.03,0.1, at=(kx,ky+0.24,S+0.6+0.13*i)) | bevel(all,0.005) for i in [0,1,2]]) | mat("bois")
+banc_pieds = union([box(0.05,0.45,0.46, at=(kx-0.65,ky,S+0.23)), box(0.05,0.45,0.46, at=(kx+0.65,ky,S+0.23)), box(0.05,0.05,0.5, at=(kx-0.65,ky+0.24,S+0.65)), box(0.05,0.05,0.5, at=(kx+0.65,ky+0.24,S+0.65))]) | mat("vert")
+
+# ---------- poubelle ----------
+px = 3.1
+py = 0.8
+poub = revolve([(0,0),(0.2,0),(0.25,0.02),(0.26,0.82),(0.28,0.86),(0.28,0.9),(0.2,0.9),(0.18,0.84),(0,0.84)], segs=12) | move(px,py,S) | mat("vert")
+poub_b = union([cyl(0.268, 0.05, segs=12, at=(px,py,S+0.25)), cyl(0.268, 0.05, segs=12, at=(px,py,S+0.6))]) | mat("noir") | allow("floating")
+poub_i = cyl(0.17, 0.01, segs=12, at=(px,py,S+0.835)) | mat("combine") | allow("floating")
+
+# ---------- abribus ----------
+ax = 4.2
+ay = 0.65
+ab_poteaux = union([box(0.08,0.08,2.3, at=(ax-0.7,ay-0.4,S+1.15)), box(0.08,0.08,2.3, at=(ax+0.7,ay-0.4,S+1.15)), box(0.08,0.08,2.3, at=(ax-0.7,ay+0.4,S+1.15)), box(0.08,0.08,2.3, at=(ax+0.7,ay+0.4,S+1.15))]) | mat("vert")
+ab_toit = box(1.7,0.9,0.08, at=(ax,ay+0.05,S+2.34)) | bevel(all,0.01) | mat("vert")
+ab_ens = box(1.4,0.002,0.17, at=(ax,ay-0.402,S+2.34)) | mat("e_bus") | allow("floating")
+ab_verre = union([box(1.4,0.01,1.9, at=(ax,ay+0.4,S+1.2)), box(0.01,0.8,1.9, at=(ax+0.7,ay,S+1.2))]) | mat("verre") | allow("thin")
+ab_rails = union([box(1.46,0.06,0.06, at=(ax,ay+0.4,S+0.25)), box(0.06,0.86,0.06, at=(ax+0.7,ay,S+0.25)), box(1.46,0.06,0.06, at=(ax,ay+0.4,S+2.2)), box(0.06,0.86,0.06, at=(ax+0.7,ay,S+2.2))]) | mat("vert")
+ab_aff = box(0.75,0.04,1.0, at=(ax-0.1,ay+0.36,S+1.3)) | mat("gris")
+ab_plan = box(0.65,0.002,0.9, at=(ax-0.1,ay+0.338,S+1.3)) | mat("plan") | allow("floating")
+ab_horaire = box(0.01,0.5,0.4, at=(ax+0.706,ay,S+1.3)) | mat("horaire") | allow("floating")
+ab_banc = union([box(1.1,0.34,0.05, at=(ax-0.05,ay+0.17,S+0.45)) | bevel(all,0.005), box(0.05,0.3,0.45, at=(ax-0.5,ay+0.17,S+0.225)), box(0.05,0.3,0.45, at=(ax+0.4,ay+0.17,S+0.225))]) | mat("bois") | allow("shells")
+pot_pole = cyl(0.035, 2.6, segs=8, at=(3.55,-0.3,S+1.3)) | mat("gris")
+pot_disque = cyl(0.27, 0.03, segs=14, axis=y, at=(3.55,-0.33,S+2.5)) | mat("e_busr")
+
+# ---------- potelets ----------
+pt1 = union([cyl(0.07, 0.7, segs=8, at=(2.9,-0.35,S+0.35)) | mat("fonte_c"), cyl(0.072, 0.1, segs=8, at=(2.9,-0.35,S+0.5)) | mat("marque")])
+pt2 = union([cyl(0.07, 0.7, segs=8, at=(0.2,-0.35,S+0.35)) | mat("fonte_c"), cyl(0.072, 0.1, segs=8, at=(0.2,-0.35,S+0.5)) | mat("marque")])
+
+# ---------- panneau de rue ----------
+sx = -1.75
+sy = -0.3
+pr_pole = cyl(0.035, 2.7, segs=8, at=(sx,sy,S+1.35)) | mat("gris")
+pr_p1 = box(1.0,0.03,0.28, at=(sx,sy-0.05,S+2.55)) | mat("e_rue1") | allow("floating")
+pr_p2 = box(0.03,1.0,0.28, at=(sx+0.04,sy,S+2.2)) | mat("e_rue2") | allow("floating")
+
+# ---------- reverbere ----------
+lx = -1.85
+ly = -2.3
+rev_base = cyl(0.1, 0.5, segs=8, at=(lx,ly,S+0.25)) | mat("vert")
+rev_mat = cyl(0.05, 3.1, segs=8, at=(lx,ly,S+2.0)) | mat("vert")
+rev_bras = tube([(lx,ly,S+3.5),(lx+0.2,ly,S+3.6),(lx+0.9,ly,S+3.6)], r=0.03, bend=0.1) | mat("vert")
+rev_lant = union([box(0.34,0.34,0.07, at=(lx+1.0,ly,S+3.64)) | mat("vert"), box(0.26,0.26,0.2, at=(lx+1.0,ly,S+3.5)) | mat("lampe")])
+
+# ---------- ombres de contact et lumieres ----------
+def omb(x, y, w, d) = box(w, d, 0.002, at=(x, y, S+0.003)) | mat("ombre") | allow("floating")
+o_cab = omb(cx, cy-0.02, 1.9, 1.9)
+o_bal = omb(bx, by, 1.0, 0.9)
+o_banc = omb(kx, ky, 2.3, 0.85)
+o_pou = box(0.9,0.9,0.002, at=(px,py,S+0.003)) | mat("ombre_r") | allow("floating")
+o_abr = omb(ax, ay, 2.4, 1.6)
+o_pr = omb(sx,sy,0.35,0.35)
+o_lamp = omb(lx,ly,0.6,0.6)
+o_porte = omb(-1.8,1.0,1.8,0.8)
+o_egout = box(0.9,0.9,0.002, at=(ex,ey,0.008)) | mat("ombre_r") | allow("floating")
+o_pt1 = box(0.4,0.4,0.002, at=(2.9,-0.35,S+0.003)) | mat("ombre_r") | allow("floating")
+o_pt2 = box(0.4,0.4,0.002, at=(0.2,-0.35,S+0.003)) | mat("ombre_r") | allow("floating")
+o_bus = box(0.4,0.4,0.002, at=(3.55,-0.3,S+0.003)) | mat("ombre_r") | allow("floating")
+o_ab_b = omb(ax-0.05, ay+0.17, 1.3, 0.5)
+o_vit = box(0.9,1.8,0.002, at=(-1.95,-2.5,S+0.003)) | mat("ombre") | allow("floating")
+l_lamp = box(1.8,1.8,0.002, at=(lx+1.0,ly,0.006)) | mat("lum") | allow("floating")
+l_cab = box(1.3,0.9,0.002, at=(cx,cy-0.95,S+0.003)) | mat("lum") | allow("floating")
+l_abr = box(1.4,0.8,0.002, at=(ax,ay-0.1,S+0.003)) | mat("lum") | allow("floating")
+# taches au sol
+t1 = box(1.6,1.0,0.002, at=(0.6,-0.1,S+0.003)) | mat("salete") | allow("floating")
+t2 = box(1.3,0.8,0.002, at=(3.3,0.0,S+0.003)) | mat("salete") | allow("floating")
+t4 = box(0.9,0.9,0.002, at=(-1.8,-3.0,S+0.003)) | mat("salete") | allow("floating")

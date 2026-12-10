@@ -1,0 +1,123 @@
+// Kiosque à journaux octogonal sur trottoir (scène ~6 x 5 m)
+// kiosque centré en (0,0.6), apothème 1.3 ; face avant vers -Y
+
+// ---------- matières
+mat("pave", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0), tint="#b9b2a6")
+mat("bordure", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#cfc8ba")
+mat("bitume", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0))
+mat("vert_k", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+mat("creme_k", tex="../../kit/bois_peint.ftex", tint="#e3c48f")
+mat("bord_k", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("dome_k", tex="../../kit/metal_peint.ftex", tint="#3d6b4a")
+mat("socle_k", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#8f8a80")
+mat("vit_k", tex="../../kit/vitre.ftex")
+mat("ombre", tex="../../kit/ombre.ftex")
+mat("ombre_r", tex="../../kit/ombre.ftex", rond=1)
+mat("salete", tex="salete.ftex")
+mat("enseigne_k", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="PRESSE", ar=3.2)
+
+// ---------- sol
+trottoir = box(6, 5, 0.15, z0=-0.15) | mat("pave")
+bordure = box(6, 0.25, 0.15, at=(0,-2.375,0), z0=0) | bevel(top_rim, 0.01) | mat("bordure")
+caniveau = box(6, 0.5, 0.1, at=(0,-2.75,0), z0=-0.15) | mat("bitume")
+tache1 = box(1.6, 1.1, 0.002, at=(0.6,-1.6,0), z0=0.001) | mat("salete", haut=0, force=0.5) | allow("floating")
+tache2 = box(1.2, 0.9, 0.002, at=(-0.9,1.9,0), z0=0.001) | mat("salete", haut=0, force=0.4) | allow("floating")
+
+// ---------- kiosque
+def fb(ang, w, h, t, u, r, z) = box(w, t, h, at=(u, -r, z)) | rot(0,0,ang) | move(0,0.6,0)
+
+socle = cyl(1.58, 0.15, segs=8) | rot(0,0,22.5) | move(0,0.6,0) | mat("socle_k") | allow("intersect")
+corps = cyl(1.407, 2.3, segs=8, z0=0.15) | rot(0,0,22.5) | move(0,0.6,0) | mat("vert_k") | allow("intersect")
+corniche = cyl(1.47, 0.16, segs=8, z0=2.45) | rot(0,0,22.5) | move(0,0.6,0) | mat("creme_k") | allow("intersect")
+dome = revolve([(0,2.61),(1.64,2.61),(1.58,2.74),(1.15,3.12),(0.6,3.46),(0.16,3.7),(0,3.7)], segs=8) | flat() | rot(0,0,22.5) | move(0,0.6,0) | mat("dome_k") | allow("intersect")
+pointe = cone(0.09, 0.02, 0.32, segs=8, z0=3.7) | move(0,0.6,0) | mat("creme_k") | allow("intersect")
+boule = sphere(0.07, segs=8, rings=5, at=(0,0.6,3.72)) | flat() | mat("bord_k") | allow("intersect")
+// nervures du dôme et lisere
+// pans : bandeau crème de bas de pan (soubassement) et salissure
+soubass = union([fb(a, 1.05, 0.5, 0.03, 0, 1.3, 0.4) | bevel(all, 0.004) for a in range(0, 360, 45)]) | mat("bord_k") | allow("floating") | allow("intersect")
+salis = union([fb(a, 1.05, 0.5, 0.004, 0, 1.335, 0.4) for a in range(0, 360, 45)]) | mat("salete", haut=0) | allow("floating") | allow("intersect")
+// montants d'angle (8)
+montants = union([box(0.08, 0.08, 2.3, at=(1.407*cos(rad(22.5+a)), 1.407*sin(rad(22.5+a)), 1.3)) | move(0,0.6,0) for a in range(0, 360, 45)]) | mat("creme_k") | allow("floating") | allow("intersect")
+
+// ---------- fenetre de vente (3 pans avant)
+cadres = union([fb(a, 0.98, 1.06, 0.05, 0, 1.325, 1.45) | bevel(all, 0.006) for a in [-45, 0, 45]]) | mat("creme_k") | allow("intersect")
+vitres = union([fb(a, 0.82, 0.9, 0.004, 0, 1.353, 1.45) for a in [-45, 0, 45]]) | mat("vit_k") | allow("floating")
+comptoir = union([fb(a, 1.12, 0.35, 0.06, 0, 1.45, 0.98) | bevel(all, 0.008) for a in [-45, 0, 45]]) | mat("bord_k") | allow("intersect")
+pieds_cpt = union([fb(a, 1.0, 0.3, 0.05, 0, 1.43, 0.78) for a in [-45, 0, 45]]) | mat("creme_k") | allow("intersect") | allow("floating")
+
+// journaux / magazines suspendus dans la vitrine (3 pans x 3 colonnes x 2 rangées)
+mat("une", tex="../../kit/affiche.ftex", size=128, fond=["#e8dcc0","#e3c48f","#d98c7a","#9fc3b0","#f1d27a","#e8d9b0"], encre=["#1e1c1a","#8a1d22","#0d6b78","#6e1a1f","#1e1c1a","#2f5a3a"], accent=["#8a1d22","#0d6b78","#c9a227"], motif=[0,1,2,3,1,0,2], nom=["LE MATIN","LA VOIX","SPORT","TELE 7","CINE","LE SOIR","JEUX"])
+vit_papiers = union([fb(a, 0.24, 0.36, 0.006, u, 1.362, z) for a in [-45, 0, 45] for z in [1.66, 1.22] for u in [-0.27, 0, 0.27]]) | mat("une") | allow("floating")
+// ficelles de suspension (fils fins, haut des deux rangées)
+fils = union([fb(a, 0.8, 0.012, 0.012, 0, 1.372, z) for a in [-45, 0, 45] for z in [1.86, 1.43]]) | mat("bord_k") | allow("floating")
+
+// pans latéraux : présentoirs de journaux et revues suspendus à des tringles
+fond_lat = union([fb(a, 0.95, 1.5, 0.03, 0, 1.33, 1.35) | bevel(all, 0.005) for a in [-90, 90, -135, 135, 180]]) | mat("bord_k") | allow("floating") | allow("intersect")
+mat("revue", tex="../../kit/affiche.ftex", size=128, fond=["#d79a4b","#e8dcc0","#9fc3b0","#d98c7a","#e3c48f","#c9a227","#f1d27a"], encre=["#8a1d22","#1e1c1a","#0d6b78","#6e1a1f","#2f5a3a","#1e1c1a"], accent=["#0d6b78","#8a1d22"], motif=[1,0,3,2,0,1,3,2], nom=["MODE","AUTO","RADIO","CUISINE","LE PARISIEN","VOYAGE","FEMME","BD"])
+lat_papiers = union([fb(a, 0.26, 0.36, 0.008, u, 1.365, z) for a in [-90, 90, -135, 135, 180] for z in [1.82, 1.38, 0.94] for u in [-0.27, 0, 0.27]]) | mat("revue") | allow("floating")
+tringles = union([fb(a, 0.9, 0.018, 0.018, 0, 1.345, z) for a in [-90, 90, -135, 135, 180] for z in [1.98, 1.54, 1.10]]) | mat("creme_k") | allow("floating")
+
+// piles de journaux et magazines sur le comptoir
+def pile(a, u, r, n, i) = union([box(0.3, 0.22, 0.022, at=(u + 0.01*((j + i) % 3 - 1), -r, 1.04 + 0.011 + 0.022*j)) | rot(0,0,a + 4*((j + i) % 3 - 1)) | move(0,0.6,0) for j in range(n)])
+mat("tas", tex="../../kit/affiche.ftex", size=128, fond=["#e8dcc0","#d98c7a","#9fc3b0","#f1d27a","#e3c48f"], encre=["#1e1c1a","#8a1d22","#0d6b78"], accent=["#8a1d22"], motif=[1,3,0,2], nom=["JOURNAL","HEBDO","REVUE","LE MATIN","TELE"])
+piles = union([pile(-45, -0.25, 1.52, 5, 0), pile(-45, 0.28, 1.5, 3, 1), pile(0, -0.32, 1.55, 6, 2), pile(0, 0.3, 1.53, 4, 0), pile(45, -0.2, 1.52, 4, 1), pile(45, 0.3, 1.5, 5, 2)]) | mat("tas") | allow("floating") | allow("intersect")
+
+// enseigne PRESSE sur l'avant du toit
+enseigne = box(2.0, 0.07, 0.62, at=(0,-1.0,2.93)) | bevel(all, 0.01) | mat("enseigne_k") | move(0,0,0) | allow("intersect")
+supports_ens = union([box(0.07, 0.3, 0.3, at=(x,-0.88,2.78)) | bevel(all, 0.005) for x in [-0.75, 0.75]]) | mat("bord_k") | allow("intersect")
+cadre_ens = union([box(2.12, 0.05, 0.05, at=(0,-1.0,3.26)), box(2.12, 0.05, 0.05, at=(0,-1.0,2.62)), box(0.05, 0.05, 0.69, at=(-1.04,-1.0,2.94)), box(0.05, 0.05, 0.69, at=(1.04,-1.0,2.94))]) | mat("creme_k") | allow("intersect") | allow("floating")
+
+// ---------- présentoir de cartes postales (à droite devant)
+mat("fer_p", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+mat("carte_p", tex="../../kit/affiche.ftex", size=128, fond=["#9fc3b0","#d98c7a","#e3c48f","#0d6b78","#f1d27a","#e8dcc0"], encre=["#2f5a3a","#8a1d22","#0d6b78","#6e1a1f"], accent=["#c9a227"], motif=[3,0,2,1,3,0], nom=[""])
+_sx = 1.75
+_sy = -1.2
+pole = union([cyl(0.025, 1.85, segs=8, at=(_sx,_sy,0), z0=0), cyl(0.2, 0.05, segs=12, at=(_sx,_sy,0), z0=0), cyl(0.06, 0.08, segs=8, at=(_sx,_sy,0), z0=1.85)]) | mat("fer_p")
+disques = union([cyl(0.15, 0.03, segs=12, at=(_sx,_sy,0), z0=z) for z in [0.95, 1.3, 1.65]]) | mat("fer_p") | allow("intersect")
+cartes = union([box(0.19, 0.012, 0.26, at=(_sx + 0.27*cos(rad(k*40 + 20*t)), _sy + 0.27*sin(rad(k*40 + 20*t)), 1.1 + 0.35*t), rot=(0,0,k*40 + 20*t + 90)) for t in range(3) for k in range(9)]) | mat("carte_p") | allow("floating") | allow("intersect")
+ombre_pres = box(1.0, 1.0, 0.002, at=(_sx,_sy,0), z0=0.001) | mat("ombre_r") | allow("floating")
+
+// ---------- colonne d'affiches (à gauche devant)
+mat("colonne_m", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("aff_col", tex="../../kit/affiche.ftex", size=256, fond=["#e8d9b0","#d98c7a","#9fc3b0","#f1d27a","#e3c48f","#d79a4b","#e8dcc0","#9fc3b0"], encre=["#8a1d22","#0d6b78","#6e1a1f","#2f5a3a","#1e1c1a"], accent=["#0d6b78","#8a1d22","#c9a227"], motif=[0,1,2,3,1,3,0,2], nom=["BAL","CIRQUE","FOIRE","CINEMA","LOTO","FETE","THEATRE","CONCERT"])
+_cx = -2.2
+_cy = -1.35
+col_pied = cyl(0.55, 0.22, segs=12, at=(_cx,_cy,0), z0=0) | mat("colonne_m") | allow("intersect")
+col_fut = cyl(0.5, 2.1, segs=12, at=(_cx,_cy,0), z0=0.22) | mat("colonne_m") | allow("intersect")
+col_chap = revolve([(0,2.32),(0.58,2.32),(0.58,2.4),(0.4,2.62),(0.1,2.88),(0,2.9)], segs=12) | flat() | move(_cx,_cy,0) | mat("colonne_m") | allow("intersect")
+col_boule = sphere(0.08, segs=8, rings=5, at=(_cx,_cy,2.95)) | flat() | mat("bord_k") | allow("intersect")
+col_aff = union([box(0.25, 0.012, 0.8, at=(0.484*cos(rad(15 + 30*k)), 0.484*sin(rad(15 + 30*k)), 0.62 + 0.88*r), rot=(0,0,15 + 30*k - 90)) | move(_cx,_cy,0) for r in range(2) for k in range(12)]) | mat("aff_col") | allow("floating") | allow("intersect")
+col_salete = union([box(0.25, 0.004, 0.4, at=(0.49*cos(rad(15 + 30*k)), 0.49*sin(rad(15 + 30*k)), 0.47), rot=(0,0,15 + 30*k - 90)) | move(_cx,_cy,0) for k in range(12)]) | mat("salete", haut=0) | allow("floating") | allow("intersect")
+ombre_col = box(1.5, 1.5, 0.002, at=(_cx,_cy,0), z0=0.001) | mat("ombre_r") | allow("floating")
+
+// ---------- banc (à droite, contre le kiosque)
+mat("bois_b", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+mat("fer_b", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+_bois = union([box(1.6, 0.12, 0.045, at=(0,y,0.46)) | bevel(all, 0.008) for y in [-0.15, 0, 0.15]] + [box(1.6, 0.1, 0.05, at=(0,0.2,z)) | bevel(all, 0.008) for z in [0.66, 0.78, 0.9]]) | mat("bois_b")
+_fer = union([box(0.07, 0.55, 0.05, at=(x,0.02,0.21)) for x in [-0.68, 0.68]] + [box(0.06, 0.06, 0.45, at=(x,y,0.225)) for x in [-0.68, 0.68] for y in [-0.18, 0.22]] + [box(0.06, 0.06, 0.5, at=(x,0.2,0.7)) for x in [-0.68, 0.68]]) | mat("fer_b") | allow("intersect")
+banc = union([_bois, _fer]) | rot(0,0,90) | move(2.45,0.8,0) | allow("intersect")
+ombre_banc = box(0.95, 2.0, 0.002, at=(2.4,0.8,0), z0=0.001) | mat("ombre") | allow("floating")
+
+// ---------- bouche d'égout
+mat("fonte", tex="../../kit/metal_peint.ftex", tint="#3a3836")
+mat("grille_f", color="#161412")
+egout = cyl(0.33, 0.014, segs=16, at=(-0.55,-1.85,0), z0=0) | mat("fonte")
+egout_grille = union([box(0.5, 0.035, 0.004, at=(-0.55,-1.85+0.07*k,0.014)) for k in range(-3, 4)]) | mat("grille_f") | allow("floating")
+egout_bord = pipe(0.36, 0.31, 0.01, at=(-0.55,-1.85,0), z0=0) | mat("grille_f") | allow("floating")
+
+// ---------- vélo (appuyé contre le flanc gauche)
+mat("cadre_v", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+mat("noir_v", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+def roue(cy) = tube([(0,cy+0.33*cos(i*pi/6),0.33+0.33*sin(i*pi/6)) for i in range(13)], r=0.018, closed=true)
+_roues = union([roue(-0.55), roue(0.55)])
+_moyeux = union([tube([(0,-0.55,0.33),(0,-0.55,0.331)], r=0.03), tube([(0,0.55,0.33),(0,0.55,0.331)], r=0.03)])
+_rayons = union([tube([(0,cy,0.33),(0,cy+0.32*cos(a*pi/4),0.33+0.32*sin(a*pi/4))], r=0.004) for cy in [-0.55,0.55] for a in range(8)])
+_cadre = union([tube([(0,0,0.3),(0,-0.1,0.85)], r=0.02), tube([(0,-0.1,0.8),(0,0.42,0.82)], r=0.02), tube([(0,0,0.3),(0,0.42,0.82)], r=0.022), tube([(0,0,0.3),(0,-0.55,0.33)], r=0.015), tube([(0,-0.1,0.8),(0,-0.55,0.33)], r=0.015), tube([(0,0.42,0.82),(0,0.55,0.33)], r=0.018), tube([(0,0.42,0.82),(0,0.4,0.98)], r=0.02), tube([(-0.25,0.4,1.0),(0.25,0.4,1.0)], r=0.014)])
+_selle = box(0.12,0.26,0.05, at=(0,-0.14,0.9)) | bevel(all,0.01)
+_pedales = union([tube([(0,0,0.3),(0.12,0,0.2)], r=0.01), box(0.1,0.1,0.02, at=(0.17,0,0.2))])
+velo_noir = union([_roues, _moyeux, _rayons, _selle, _pedales]) | mat("noir_v") | allow("shells") | rot(0,-9,0) | move(-1.45,-1.3,0)
+velo_cadre = _cadre | mat("cadre_v") | allow("shells") | rot(0,-9,0) | move(-1.45,-1.3,0)
+ombre_velo = box(0.7, 1.6, 0.002, at=(-1.5,-1.3,0), z0=0.001) | mat("ombre") | allow("floating")
+
+// ---------- ombre du kiosque
+ombre_k = box(4.3, 4.3, 0.002, at=(0,0.6,0), z0=0.001) | mat("ombre_r") | allow("floating")

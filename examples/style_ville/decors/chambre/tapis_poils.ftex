@@ -1,0 +1,15 @@
+size 512 tile
+# tapis a poils longs (shag) : touffes, anneaux 70s, usure
+param c1 = #0d6b78
+param c2 = #c9a227
+param c3 = #8a1d22
+v = voronoi(uv*vec(70, 70), jitter=1)
+t = 1 - smoothstep(0.0, 0.75, v.f1)
+r = length(uv - vec(0.5, 0.5))
+ring = stripes(r*3, width=0.45, soft=0.06)
+pt = 1 - smoothstep(0.12, 0.16, r)
+col = mix(mix(c1, c2, ring), c3, pt)
+wear = smoothstep(0.5, 0.8, fbm(uv*vec(3, 3)))
+base = col*(0.55 + 0.6*t)*(1 + 0.15*wear)
+height = t
+rough = 1

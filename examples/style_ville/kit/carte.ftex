@@ -1,0 +1,16 @@
+size 512
+# carte murale (France type école) : mer bleue, pays crème avec contour, villes, titre ; nom = titre
+param mer = #8fb8c9
+param terre = #ead9a6
+param encre = #3a2a1a
+param nom = "FRANCE"
+c = uv - vec(0.5, 0.47)
+d = poly(c, vec(-0.02,-0.36), vec(0.08,-0.3), vec(0.2,-0.27), vec(0.3,-0.2), vec(0.26,-0.06), vec(0.3,0.06), vec(0.26,0.2), vec(0.3,0.3), vec(0.12,0.31), vec(0.02,0.26), vec(-0.1,0.3), vec(-0.2,0.28), vec(-0.18,0.12), vec(-0.24,-0.02), vec(-0.36,-0.08), vec(-0.32,-0.14), vec(-0.16,-0.14), vec(-0.12,-0.26))
+pays = fill(d)
+bord = stroke(d, 0.006)
+v = max(max(fill(circle(c - vec(-0.01,-0.15), 0.014)), fill(circle(c - vec(0.2,0.12), 0.012))), max(fill(circle(c - vec(-0.15,0.18), 0.012)), fill(circle(c - vec(0.15,0.27), 0.012))))
+fl = stroke(bez(c, vec(0.1,-0.24), vec(-0.05,-0.05), vec(-0.24,-0.01)), 0.004)
+t = text(nom, at=vec(0.5, 0.94), fit=vec(0.5, 0.07), weight=0.15)
+cadre = stroke(rect(uv - vec(0.5, 0.5), vec(0.95, 0.95)), 0.01)
+base = mix(mix(mix(mer*(0.95 + 0.08*fbm(uv*vec(8,8))), terre*(0.95 + 0.08*fbm(uv*vec(10,10))), pays), mer*0.7, fl*pays), encre, min(1, bord + v + t + cadre))
+rough = 0.85

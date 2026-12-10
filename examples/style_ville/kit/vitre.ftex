@@ -1,0 +1,3 @@
+size 512
+base = rgb(0.12, 0.16, 0.18)*(0.8 + 0.5*smoothstep(0.3, 0.9, uv.x + uv.y*0.4))
+rough = 0.08

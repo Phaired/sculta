@@ -1,0 +1,7 @@
+size 256 tile
+param tint = #8a8f90
+n = fbm(uv*vec(40, 40))
+s = stripes((uv.x + uv.y)*30, width=0.3, soft=0.1)
+base = mix(tint*0.55, tint*1.5, n*0.6 + s*0.4)
+rough = 0.4
+metal = 0.7

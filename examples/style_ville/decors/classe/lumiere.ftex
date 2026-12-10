@@ -1,0 +1,8 @@
+size 256
+# flaque de lumière claire (décal posé à plat sous un néon) ; force 0..1
+param force = 0.3
+p = abs(uv - vec(0.5, 0.5))*2
+d = clamp(length(p), 0, 1)
+alpha = force*(1 - d)*(1 - d)
+base = rgb(1.0, 0.95, 0.8)
+rough = 1

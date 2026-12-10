@@ -1,0 +1,15 @@
+// Vélo de ville (~1,7 m, roues de 66 cm), construit centré en (0,0,0), roues dans l'axe y.
+// Pour le poser : `velo = velo_all | rot(0, -9, 0) | rot(0, 0, ANGLE) | move(x, y, 0.0)` (penché de 9° contre un mur), puis del("velo_all").
+// Les tubes qui se croisent doivent se recouvrir (pas se toucher en un point) : sinon erreur « non manifold ».
+mat("cadre_v", tex="metal_peint.ftex", tint="#0d6b78")
+mat("noir_v", tex="metal_peint.ftex", tint="#1e1c1a")
+def roue(cy) = tube([(0,cy+0.33*cos(i*pi/6),0.33+0.33*sin(i*pi/6)) for i in range(13)], r=0.018, closed=true)
+_roues = union([roue(-0.55), roue(0.55)])
+_moyeux = union([tube([(0,-0.55,0.33),(0,-0.55,0.331)], r=0.03), tube([(0,0.55,0.33),(0,0.55,0.331)], r=0.03)])
+_rayons = union([tube([(0,cy,0.33),(0,cy+0.32*cos(a*pi/4),0.33+0.32*sin(a*pi/4))], r=0.004) for cy in [-0.55,0.55] for a in range(8)])
+_cadre = union([tube([(0,0,0.3),(0,-0.1,0.85)], r=0.02), tube([(0,-0.1,0.8),(0,0.42,0.82)], r=0.02), tube([(0,0,0.3),(0,0.42,0.82)], r=0.022), tube([(0,0,0.3),(0,-0.55,0.33)], r=0.015), tube([(0,-0.1,0.8),(0,-0.55,0.33)], r=0.015), tube([(0,0.42,0.82),(0,0.55,0.33)], r=0.018), tube([(0,0.42,0.82),(0,0.4,0.98)], r=0.02), tube([(-0.25,0.4,1.0),(0.25,0.4,1.0)], r=0.014)])
+_selle = box(0.12,0.26,0.05, at=(0,-0.14,0.9)) | bevel(all,0.01)
+_pedales = union([tube([(0,0,0.3),(0.12,0,0.2)], r=0.01), box(0.1,0.1,0.02, at=(0.17,0,0.2))])
+velo_noir = union([_roues, _moyeux, _rayons, _selle, _pedales]) | mat("noir_v") | allow("shells")
+velo_cadre = _cadre | mat("cadre_v") | allow("shells")
+ombre_velo = box(0.7, 1.6, 0.002, at=(0.05,0,0), z0=0.001) | mat("ombre", tex="ombre.ftex") | allow("floating")

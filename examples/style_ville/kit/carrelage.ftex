@@ -1,0 +1,12 @@
+size 512 tile
+# carrelage en damier avec joints (1 tuile = 0,6 m : 2x2 carreaux de 30 cm)
+param c1 = #d8cfc0
+param c2 = #b4a48e
+param joint = #8c8479
+param usure = 0.6
+t = tiles(uv*2, w=1, h=1, mortar=0.05, bevel=0.03)
+k = mod(t.cell.x + t.cell.y, 2)
+us = usure*smoothstep(0.55, 0.8, fbm(uv*vec(3, 3)))
+base = (mix(joint, mix(c1, c2, k)*(0.95 + 0.08*t.id), t.mask))*(1 - 0.15*us)
+rough = mix(0.9, 0.35, t.mask)
+height = 0.3 + 0.5*t.mask

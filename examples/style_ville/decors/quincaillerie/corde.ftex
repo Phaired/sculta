@@ -1,0 +1,5 @@
+size 256 tile
+param tint = #c9a46a
+o = 0.5 + 0.5*sin((uv.y*24 + uv.x*10)*6.2832)
+base = tint*(0.6 + 0.5*o)*(0.9 + 0.2*fbm(uv*vec(20, 20)))
+rough = 0.9

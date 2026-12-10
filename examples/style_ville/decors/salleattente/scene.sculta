@@ -1,0 +1,131 @@
+# Salle d'attente 7 x 5 m : fond +y, mur gauche -x
+def dec(w, h) = box(w, 0.002, h)
+def ombre(cx, cy, w, d) = box(w, d, 0.002, at=(cx, cy, 0), z0=0.002)
+
+# ---------- sol et murs ----------
+sol = box(7.12, 5.12, 0.1, at=(-0.06, 0.06, 0), z0=-0.1) | mat("carreaux", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0))
+mur_fond = box(7.12, 0.12, 2.6, at=(-0.06, 2.56, 0), z0=0) | mat("papier", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e3c48f", motif="#c9a46a")
+mur_gauche = box(0.12, 5.12, 2.6, at=(-3.56, 0.06, 0), z0=0) | mat("papier")
+
+# soubassement faience + cimaise + plinthe
+fai_fond = box(7.0, 0.02, 1.0, at=(0, 2.49, 0), z0=0) | mat("faience_m", tex="../../kit/faience.ftex", tile=0.6, origin=(0,0,0), tint="#9fc3b0")
+fai_gauche = box(0.02, 5.0, 1.0, at=(-3.49, 0, 0), z0=0) | mat("faience_m")
+cim_fond = box(7.0, 0.05, 0.05, at=(0, 2.475, 0), z0=1.0) | mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+cim_gauche = box(0.05, 5.0, 0.05, at=(-3.475, 0, 0), z0=1.0) | mat("cimaise")
+plin_fond = box(7.0, 0.03, 0.1, at=(0, 2.465, 0), z0=0) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#4a2c1c")
+plin_gauche = box(0.03, 5.0, 0.1, at=(-3.465, 0, 0), z0=0) | mat("plinthe")
+
+# salissure en bas des murs
+salete_fond = dec(7.0, 0.55) | move(0, 2.477, 0.275) | mat("salete_m", tex="../../kit/salete.ftex") | allow("floating")
+salete_gauche = dec(5.0, 0.55) | rot(0,0,90) | move(-3.477, 0, 0.275) | mat("salete_m") | allow("floating")
+
+# ---------- rangees de sieges coquille orange sur poutre ----------
+def seatrow(n) = union([union([box(0.44, 0.42, 0.04, at=((i-(n-1)/2)*0.5, -0.02, 0), z0=0.44) | bevel(all, 0.012), box(0.44, 0.04, 0.42, at=((i-(n-1)/2)*0.5, 0.19, 0), z0=0.44) | bevel(all, 0.012)]) for i in range(n)])
+def beamrow(n) = union([box(n*0.5+0.06, 0.08, 0.08, z0=0.36) | bevel(all, 0.008), box(0.08, 0.08, 0.4, at=(-(n*0.25-0.05), 0, 0), z0=0), box(0.08, 0.08, 0.4, at=(n*0.25-0.05, 0, 0), z0=0), box(0.08, 0.44, 0.03, at=(-(n*0.25-0.05), 0, 0), z0=0), box(0.08, 0.44, 0.03, at=(n*0.25-0.05, 0, 0), z0=0)])
+
+sieges_a = seatrow(5) | move(-0.4, 2.0, 0) | mat("orange", tex="../../kit/bois_peint.ftex", tint="#d9622b")
+poutre_a = beamrow(5) | move(-0.4, 2.0, 0) | mat("acier", tex="../../kit/metal_peint.ftex", tint="#6a6f72")
+sieges_b = seatrow(3) | rot(0,0,90) | move(-3.0, -0.6, 0) | mat("orange")
+poutre_b = beamrow(3) | rot(0,0,90) | move(-3.0, -0.6, 0) | mat("acier")
+
+# ---------- distributeur lumineux ----------
+dist = box(0.85, 0.8, 1.8, at=(3.0, 2.1, 0), z0=0) | bevel(all, 0.015) | mat("dist_m", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+dist_cadre = box(0.72, 0.03, 1.12, at=(3.0, 1.685, 0), z0=0.49) | mat("dist_noir", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+dist_vitre = box(0.64, 0.02, 1.04, at=(3.0, 1.66, 0), z0=0.53) | mat("dist_lum", color="#301000", emissive=(1, 0.88, 0.62), emissive_strength=1.5)
+dist_ens = box(0.72, 0.02, 0.17, at=(3.0, 1.69, 0), z0=1.62) | mat("dist_ens", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="BOISSONS", ar=4.2) | allow("floating")
+dist_trappe = box(0.5, 0.03, 0.2, at=(3.0, 1.685, 0), z0=0.14) | mat("dist_noir")
+dist_mono = box(0.2, 0.03, 0.16, at=(3.0, 1.685, 0), z0=0.33) | mat("dist_noir")
+dist_fente = box(0.03, 0.02, 0.09, at=(3.0, 1.665, 0), z0=0.365) | mat("dist_fente", color="#c9a227")
+_etag = [0.62, 0.86, 1.10, 1.34]
+etagere = union([box(0.6, 0.06, 0.012, at=(3.0, 1.62, 0), z0=z - 0.012) for z in _etag]) | mat("dist_etag", color="#b9b2a6", metallic=1, roughness=0.3)
+def rang(z) = union([cyl(0.03, 0.11, segs=8, at=(3.0 + (c-2)*0.115, 1.625, 0), z0=z) for c in range(5)])
+cans1 = rang(0.62) | mat("can_a", color="#c9a227")
+cans2 = rang(0.86) | mat("can_b", color="#b5532f")
+cans3 = rang(1.10) | mat("can_c", color="#2f9aa8")
+cans4 = rang(1.34) | mat("can_d", color="#e8dcc0")
+
+# ---------- panneau des horaires ----------
+def cadre(cx, cz, w, h, t=0.05) = union([box(w+2*t, 0.04, t, at=(cx, 2.48, 0), z0=cz+h/2), box(w+2*t, 0.04, t, at=(cx, 2.48, 0), z0=cz-h/2-t), box(t, 0.04, h, at=(cx-(w/2+t/2), 2.48, 0), z0=cz-h/2), box(t, 0.04, h, at=(cx+(w/2+t/2), 2.48, 0), z0=cz-h/2)])
+hor_cadre = cadre(0.1, 1.7, 1.6, 0.9) | mat("cadre_noir", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+hor_ardoise = box(1.6, 0.01, 0.9, at=(0.1, 2.495, 0), z0=1.25) | mat("horaires", tex="../../kit/ardoise.ftex", fond="#0d4a5a", craie="#f1e8c8", nom="DEPARTS", lignes=1, l1="LYON 8H15", l2="DIJON 9H40", l3="MACON 11H05", ar=1.78)
+
+# ---------- horloge ----------
+hor_anneau = cyl(0.34, 0.03, segs=24, axis=y, at=(-1.9, 2.485, 2.1)) | mat("anneau", tex="../../kit/metal_peint.ftex", tint="#1e1c1a") | allow("floating")
+horloge = cyl(0.3, 0.04, segs=24, axis=y, at=(-1.9, 2.45, 2.1)) | mat("horloge_m", tex="../../kit/horloge.ftex", h=10, mn=10) | allow("floating")
+
+# ---------- tableau de liege ----------
+lie_cadre = cadre(1.75, 1.6, 1.0, 0.7) | mat("cadre_bois", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+liege = box(1.0, 0.02, 0.7, at=(1.75, 2.49, 0), z0=1.25) | mat("liege", tex="size 512 tile; base = rgb(0.72,0.5,0.3)*(0.7+0.6*fbm(pos*vec(30,30)))", tile=0.4)
+note1 = dec(0.22, 0.3) | move(1.45, 2.477, 1.65) | mat("note1", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#6e1a1f", accent="#0d6b78", motif=1, nom="") | allow("floating")
+note2 = dec(0.2, 0.26) | move(1.75, 2.477, 1.5) | mat("note2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#8a1d22", motif=2, nom="") | allow("floating")
+note3 = dec(0.24, 0.32) | move(2.05, 2.477, 1.65) | mat("note3", tex="../../kit/affiche.ftex", fond="#e8dcc0", encre="#8a1d22", accent="#2f5a3a", motif=0, nom="LOTO") | allow("floating")
+note4 = dec(0.16, 0.2) | move(1.55, 2.477, 1.4) | mat("note4", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#e8dcc0", motif=3, nom="") | allow("floating")
+punaises = union([cyl(0.012, 0.012, segs=6, axis=y, at=p) for p in [(1.45, 2.468, 1.78), (1.75, 2.468, 1.6), (2.05, 2.468, 1.79), (1.55, 2.468, 1.49)]]) | mat("punaise", color="#c0392b")
+
+# ---------- affiches ----------
+aff1 = dec(0.6, 0.85) | move(-2.95, 2.497, 1.75) | mat("aff1", tex="../../kit/affiche.ftex", fond="#e8d9b0", encre="#8a1d22", accent="#0d6b78", motif=0, nom="VOYAGE") | allow("floating")
+aff2 = dec(0.55, 0.8) | move(-1.2, 2.497, 1.8) | mat("aff2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#c9a227", motif=2, nom="CIRQUE") | allow("floating")
+aff3 = dec(0.6, 0.85) | rot(0,0,90) | move(-3.497, 1.5, 1.7) | mat("aff3", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#2f5a3a", accent="#f1d27a", motif=1, nom="BAL") | allow("floating")
+aff4 = dec(0.6, 0.85) | rot(0,0,90) | move(-3.497, 0.4, 1.7) | mat("aff4", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#6e1a1f", accent="#0d6b78", motif=3, nom="FETE") | allow("floating")
+
+# ---------- plantes en bac ----------
+def pot(x, y) = revolve([(0,0),(0.2,0),(0.26,0.4),(0.29,0.44),(0.25,0.44),(0.24,0.4),(0,0.4)], segs=12) | move(x, y, 0)
+def terre(x, y) = cyl(0.23, 0.02, segs=12, at=(x, y, 0), z0=0.39)
+def tronc(x, y) = cyl(0.035, 0.6, segs=8, at=(x, y, 0), z0=0.4)
+_feuille = extrude2d([(0,0),(0.09,0.2),(0.0,0.62),(-0.09,0.2)], 0, 0.014)
+def gerbe(x, y, z, tilt, n, off) = union([_feuille | rot(tilt + (i % 2)*14, 0, off + i*360/n) | move(x, y, z) for i in range(n)])
+def feuilles(x, y) = union([gerbe(x, y, 0.42, 62, 7, 0), gerbe(x, y, 0.8, 48, 6, 25), gerbe(x, y, 1.05, 30, 5, 10)])
+bac1 = pot(-3.0, 1.95) | mat("bac_m", tex="../../kit/bois_peint.ftex", tint="#b5532f")
+terre1 = terre(-3.0, 1.95) | mat("terre", color="#3a2a1e")
+tronc1 = tronc(-3.0, 1.95) | mat("tronc", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+feu1 = feuilles(-3.0, 1.95) | mat("feu_a", tex="../../kit/feuillage.ftex", tint="#4f7f3a")
+bac2 = pot(3.1, 0.3) | mat("bac_m")
+terre2 = terre(3.1, 0.3) | mat("terre") | allow("floating")
+tronc2 = tronc(3.1, 0.3) | mat("tronc") | allow("floating")
+feu2 = feuilles(3.1, 0.3) | mat("feu_b", tex="../../kit/feuillage.ftex", tint="#6a9a4a") | allow("floating")
+
+# ---------- poubelle ----------
+poubelle = revolve([(0,0),(0.16,0),(0.2,0.03),(0.22,0.52),(0.2,0.55),(0,0.55)], segs=12, smooth=true) | move(1.9, 2.2, 0) | mat("poub", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+poub_bord = cyl(0.19, 0.01, segs=12, at=(1.9, 2.2, 0.552)) | mat("poub_int", color="#1e1c1a")
+
+# ---------- table basse + magazines (gros) ----------
+tapis = box(2.6, 1.3, 0.012, at=(-0.4, 0.9, 0), z0=0) | bevel(all, 0.003) | mat("tapis_m", tex="../../kit/tissu.ftex", tint="#8a1d22", carreau=1, c2="#e3c48f")
+table_p = box(0.9, 0.55, 0.04, at=(-0.4, 0.9, 0), z0=0.38) | bevel(all, 0.008) | mat("table_m", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+table_l = union([box(0.07, 0.07, 0.38, at=(-0.4 + sx*0.38, 0.9 + sy*0.21, 0), z0=0.012) for sx in [-1, 1] for sy in [-1, 1]]) | mat("table_pieds", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+mag1 = box(0.3, 0.4, 0.012, at=(-0.62, 0.93, 0), z0=0.42) | mat("mag1", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#8a1d22", accent="#0d6b78", motif=2, nom="") | allow("floating")
+mag2 = box(0.3, 0.4, 0.012, at=(-0.55, 0.88, 0), z0=0.432) | mat("mag2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#c9a227", motif=1, nom="") | allow("floating")
+mag3 = box(0.28, 0.38, 0.012, at=(-0.2, 0.9, 0), z0=0.42) | mat("mag3", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#1e1c1a", accent="#f1d27a", motif=3, nom="") | allow("floating")
+tasse = revolve([(0,0),(0.05,0),(0.07,0.1),(0.06,0.1),(0.045,0.01),(0,0.01)], segs=10) | move(-0.02, 1.02, 0.42) | mat("tasse", color="#e8dcc0")
+ptrail = box(0.1, 0.04, 0.012, at=(-0.35, 1.05, 0), z0=0.42) | mat("mag1") | allow("floating")
+
+# ---------- troisieme rangee (face aux autres) ----------
+sieges_c = seatrow(4) | rot(0,0,180) | move(-0.4, -0.95, 0) | mat("orange")
+poutre_c = beamrow(4) | rot(0,0,180) | move(-0.4, -0.95, 0) | mat("acier")
+
+# ---------- ombres de contact, usure et lumiere ----------
+o1 = ombre(-0.4, 2.0, 3.6, 0.95) | mat("ombre", tex="../../kit/ombre.ftex", force=0.8) | allow("floating")
+o2 = ombre(-3.0, -0.6, 0.95, 2.4) | mat("ombre", force=0.85) | allow("floating")
+o3 = ombre(-3.0, 1.95, 0.8, 0.8) | mat("ombre_r1", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+o4 = ombre(3.1, 0.3, 0.8, 0.8) | mat("ombre_r1") | allow("floating")
+o5 = ombre(1.9, 2.2, 0.6, 0.6) | mat("ombre_r", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+o6 = box(1.4, 0.9, 0.002, at=(-0.4, 0.9, 0), z0=0.0145) | mat("ombre") | allow("floating")
+o7 = ombre(2.95, 1.95, 1.1, 1.1) | mat("ombre") | allow("floating")
+o8 = ombre(-0.4, -0.95, 2.4, 0.9) | mat("ombre", force=0.85) | allow("floating")
+lum = box(1.3, 1.4, 0.002, at=(2.85, 1.0, 0), z0=0.006) | mat("lum_sol", tex="../../kit/lumiere.ftex", force=0.3, teinte="#fff2cc") | allow("floating")
+# taches d'usure dans les passages
+u1 = box(1.4, 0.9, 0.002, at=(1.2, 0.2, 0), z0=0.003) | mat("usure1", tex="../../kit/ombre.ftex", force=0.35) | allow("floating")
+u2 = box(1.0, 0.7, 0.002, at=(-2.0, -1.8, 0), z0=0.004) | mat("usure2", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+u3 = box(0.9, 1.2, 0.002, at=(1.5, -1.3, 0), z0=0.005) | mat("usure3", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+u4 = box(1.2, 0.6, 0.002, at=(-1.4, 0.0, 0), z0=0.0035) | mat("usure4", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+# lumiere : deux appliques et halo mural
+app1 = box(0.16, 0.08, 0.2, at=(-0.55, 2.45, 0), z0=2.0) | bevel(all, 0.01) | mat("applique", color="#301000", emissive=(1,0.95,0.8), emissive_strength=2)
+app2 = box(0.16, 0.08, 0.2, at=(2.6, 2.45, 0), z0=2.0) | bevel(all, 0.01) | mat("applique")
+halo2 = box(1.0, 0.002, 1.1, at=(2.6, 2.497, 0), z0=1.45) | mat("halo2", tex="../../kit/lumiere.ftex", force=0.25, teinte="#fff2cc") | allow("floating")
+
+# ---------- bagages groupes (1.5x) ----------
+def valise(x, y, w, d, h, t) = box(w, d, h, at=(x, y, 0), z0=0.012) | bevel(all, 0.02)
+val1 = valise(2.0, -1.45, 0.75, 0.3, 0.55, 0) | mat("val1", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+val2 = valise(2.55, -1.5, 0.6, 0.28, 0.42, 0) | mat("val2", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+val3 = valise(2.35, -1.1, 0.45, 0.3, 0.32, 0) | mat("val3", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+poign = union([box(0.2, 0.03, 0.03, at=(2.0, -1.62, 0), z0=0.55), box(0.18, 0.03, 0.03, at=(2.55, -1.65, 0), z0=0.42)]) | mat("poign", color="#1e1c1a")
+ov1 = ombre(2.3, -1.4, 1.6, 0.9) | mat("ombre") | allow("floating")

@@ -1,0 +1,254 @@
+# Fête foraine de village - passe de finition
+mat("terre", tex="../../kit/sable.ftex", tint="#9c7a52", tile=2)
+mat("terre_d", tex="../../kit/sable.ftex", tint="#7a5b3a", tile=2)
+mat("terre_l", tex="../../kit/sable.ftex", tint="#b99a6a", tile=2)
+mat("herbe", tex="../../kit/gazon.ftex", tint="#7fa75a", tile=2)
+mat("pave", tex="../../kit/paves_rue.ftex", tint="#a39888", tile=1)
+mat("bord", tex="../../kit/beton.ftex", tint="#b9b2a6", tile=2)
+mat("ombre_m", tex="../../kit/ombre.ftex")
+mat("ombre_r", tex="../../kit/ombre.ftex", rond=1)
+mat("salete_m", tex="salete.ftex", force=0.5)
+mat("bois_v", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+mat("bois_r", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+mat("bois_c", tex="../../kit/bois_peint.ftex", tint="#f1d27a")
+mat("bois_b", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("bois_w", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+mat("bois_k", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+mat("bois_h", tex="../../kit/bois_peint.ftex", vary=1, tint="#e8dcc0", t2="#8a1d22", t3="#0d6b78")
+mat("metal_g", tex="../../kit/metal_peint.ftex", tint="#6b6b66")
+mat("metal_v", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("metal_r", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+mat("metal_c", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+mat("stripe_r", tex="../../kit/store.ftex", c1="#8a1d22", c2="#f1ece0", tile=1, along="x")
+mat("stripe_b", tex="../../kit/store.ftex", c1="#0d6b78", c2="#f1ece0", tile=1, along="x")
+mat("stripe_p", tex="../../kit/store.ftex", c1="#d98c7a", c2="#f1ece0", tile=1, along="x")
+mat("plancher", tex="../../kit/parquet.ftex", tint="#a8643a", tile=1)
+mat("ampoule", color="#301000", emissive=(1,0.9,0.6), emissive_strength=2.5)
+mat("lueur", color="#ffd890", alpha=0.22, roughness=1)
+mat("cible_r", color="#8a1d22", roughness=0.6)
+mat("cible_b", color="#f1ece0", roughness=0.6)
+mat("fil", color="#1e1c1a")
+mat("rose", color="#e8a0b4", roughness=0.9)
+mat("rose2", color="#f1c0cc", roughness=0.9)
+mat("bleuc", color="#a8c8e8", roughness=0.9)
+mat("baton", color="#e8dcc0")
+mat("pl_1", color="#c9a227", roughness=0.9)
+mat("pl_2", color="#0d6b78", roughness=0.9)
+mat("pl_3", color="#d98c7a", roughness=0.9)
+mat("pl_4", color="#7fa75a", roughness=0.9)
+mat("pl_5", color="#8a1d22", roughness=0.9)
+mat("pl_6", color="#e8dcc0", roughness=0.9)
+mat("bo_1", color="#d98c7a", roughness=0.15)
+mat("bo_2", color="#c9a227", roughness=0.15)
+mat("bo_3", color="#7fa75a", roughness=0.15)
+mat("bo_4", color="#0d6b78", roughness=0.15)
+mat("e_tir", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="TIR", ar=3.2)
+mat("e_conf", tex="../../kit/enseigne.ftex", fond="#d98c7a", encre="#6e1a1f", nom="CONFISERIE", ar=3.4)
+mat("e_entree", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="FÊTE FORAINE", ar=4)
+mat("e_manege", tex="../../kit/enseigne.ftex", fond="#2f5a3a", encre="#f1d27a", nom="MANÈGE", ar=3)
+mat("e_prix", tex="../../kit/ardoise.ftex", nom="5 TIRS 2F", ar=1.5)
+mat("e_barbe", tex="../../kit/ardoise.ftex", nom="BARBE À PAPA", ar=1.5)
+
+# ---- sol (emprise resserrée) ----
+sol = box(11.4,9.4,0.1, at=(0,-0.2,0), z0=-0.1) | mat("terre")
+h1 = box(11.4,0.8,0.14, at=(0,-4.5,0), z0=-0.1) | mat("herbe")
+h2 = box(0.8,7.6,0.14, at=(-5.3,0.1,0), z0=-0.1) | mat("herbe")
+h3 = box(0.8,7.6,0.14, at=(5.3,0.1,0), z0=-0.1) | mat("herbe")
+h4 = box(1.4,0.7,0.14, at=(-3.7,-3.55,0), z0=-0.1) | rot(0,0,0) | mat("herbe")
+h5 = box(1.6,0.6,0.14, at=(3.3,-3.6,0), z0=-0.1) | mat("herbe")
+# bordure de pierre autour du manège et allée pavée
+m_ring = cyl(2.9,0.035,segs=16, at=(0.3,1.5,0), z0=0) | mat("pave")
+m_curb = pipe(3.0,2.9,0.09, at=(0.3,1.5,0), z0=0) | mat("bord")
+allee = box(1.6,4.0,0.03) | rot(0,0,-40) | move(-1.45,-2.9,0) | mat("pave")
+# plaques de terre claire / sombre
+_pl = cyl(1.0,0.012,segs=10)
+tp1 = _pl | scale(2.2,1.1,1) | rot(0,0,15) | move(2.6,-2.0,0.001) | mat("terre_d") | allow("floating")
+tp2 = _pl | scale(1.6,1.0,1) | rot(0,0,-30) | move(-3.9,-0.2,0.001) | mat("terre_l") | allow("floating")
+tp3 = _pl | scale(1.8,0.9,1) | rot(0,0,5) | move(0.5,-3.8,0.001) | mat("terre_d") | allow("floating")
+tp4 = _pl | scale(1.3,1.0,1) | rot(0,0,40) | move(-1.5,3.3,0.001) | mat("terre_l") | allow("floating")
+tp5 = _pl | scale(1.4,1.0,1) | rot(0,0,-10) | move(1.7,3.3,0.001) | mat("terre_d") | allow("floating")
+t1 = box(3.5,2.0,0.002, at=(2.9,-0.6,0), z0=0.016) | mat("salete_m") | allow("floating")
+t2 = box(2.5,1.8,0.002, at=(-3.5,-1.3,0), z0=0.016) | mat("salete_m") | allow("floating")
+# pools de lumière devant les stands et sous le manège
+lu1 = cyl(1.6,0.002,segs=12, z0=0.019) | scale(0.95,0.7,1) | move(3.7,1.9,0) | mat("lueur") | allow("floating")
+lu2 = cyl(1.6,0.002,segs=12, z0=0.019) | scale(0.95,0.7,1) | move(-3.7,1.9,0) | mat("lueur") | allow("floating")
+
+# ---- manège (centre 0.3,1.5) ----
+mx = 0.3
+my = 1.5
+m_plat = cyl(2.1,0.25,segs=12, at=(mx,my,0)) | mat("plancher")
+m_bord = pipe(2.2,2.1,0.12, at=(mx,my,0), z0=0.25) | mat("bois_r")
+m_drum = cyl(0.6,2.2,segs=12, at=(mx,my,0), z0=0.25) | mat("bois_b")
+m_band1 = pipe(0.66,0.58,0.12, at=(mx,my,0), z0=0.6) | mat("metal_c")
+m_band2 = pipe(0.66,0.58,0.12, at=(mx,my,0), z0=2.2) | mat("metal_c")
+m_toit = cone(2.6,0.15,0.95,segs=12, at=(mx,my,0), z0=2.55) | mat("stripe_r")
+m_jupe = pipe(2.6,2.5,0.2, at=(mx,my,0), z0=2.38) | mat("bois_c")
+m_pointe = sphere(0.16,segs=8,rings=5, at=(mx,my,3.55)) | mat("metal_c")
+m_amp = union([sphere(0.09,segs=6,rings=4, at=(mx+2.55*cos(i*pi/8), my+2.55*sin(i*pi/8), 2.3)) | mat("ampoule") for i in range(16)])
+m_amp2 = union([sphere(0.08,segs=6,rings=4, at=(mx+1.2*cos(i*pi/6+0.26), my+1.2*sin(i*pi/6+0.26), 2.97)) | mat("ampoule") for i in range(12)])
+m_barres = union([cyl(0.035,2.15,segs=6, at=(mx+1.5*cos(i*2*pi/5), my+1.5*sin(i*2*pi/5), 0), z0=0.35) | mat("metal_c") for i in range(5)])
+
+def cheval(m1="bois_w", m2="bois_r") = union([
+  box(0.8,0.3,0.34, at=(0,0,0.97)) | bevel(all,0.06,segs=2) | mat(m1),
+  box(0.22,0.2,0.6, at=(0.5,0,1.35), rot=(0,28,0)) | bevel(all,0.03) | mat(m1),
+  box(0.42,0.18,0.2, at=(0.8,0,1.62), rot=(0,25,0)) | bevel(all,0.03) | mat(m1),
+  box(0.07,0.06,0.13, at=(0.66,0.06,1.8)) | mat(m1),
+  box(0.07,0.06,0.13, at=(0.66,-0.06,1.8)) | mat(m1),
+  box(0.04,0.03,0.04, at=(0.78,0.095,1.67)) | mat("fil"),
+  box(0.04,0.03,0.04, at=(0.78,-0.095,1.67)) | mat("fil"),
+  box(0.07,0.09,0.66, at=(0.42,0,1.38), rot=(0,28,0)) | mat(m2),
+  box(0.2,0.2,0.05, at=(0.9,0,1.5), rot=(0,25,0)) | mat("metal_c"),
+  tube([(-0.4,0,1.1),(-0.56,0,0.95),(-0.58,0,0.65)], r=0.045) | mat(m2),
+  box(0.1,0.1,0.5, at=(0.38,0.1,0.64), rot=(0,-25,0)) | bevel(all,0.02) | mat(m1),
+  box(0.1,0.1,0.5, at=(0.38,-0.1,0.64), rot=(0,-25,0)) | bevel(all,0.02) | mat(m1),
+  box(0.1,0.1,0.5, at=(-0.34,0.1,0.64), rot=(0,22,0)) | bevel(all,0.02) | mat(m1),
+  box(0.1,0.1,0.5, at=(-0.34,-0.1,0.64), rot=(0,22,0)) | bevel(all,0.02) | mat(m1),
+  box(0.36,0.36,0.07, at=(0,0,1.16)) | bevel(all,0.02) | mat("metal_r"),
+  box(0.07,0.16,0.14, at=(0.15,0,1.23)) | mat("metal_c")
+]) | allow("shells")
+_c0 = cheval("bois_w","bois_r") | scale(1.15,1.15,1.15) | rot(0,0,90+0*72) | move(mx+1.5*cos(0*2*pi/5), my+1.5*sin(0*2*pi/5), 0.0)
+_c1 = cheval("bois_r","bois_c") | scale(1.15,1.15,1.15) | rot(0,0,90+72) | move(mx+1.5*cos(2*pi/5), my+1.5*sin(2*pi/5), 0.2)
+_c2 = cheval("bois_b","bois_w") | scale(1.15,1.15,1.15) | rot(0,0,90+144) | move(mx+1.5*cos(4*pi/5), my+1.5*sin(4*pi/5), 0.0)
+_c3 = cheval("bois_k","bois_c") | scale(1.15,1.15,1.15) | rot(0,0,90+216) | move(mx+1.5*cos(6*pi/5), my+1.5*sin(6*pi/5), 0.2)
+_c4 = cheval("bois_c","bois_b") | scale(1.15,1.15,1.15) | rot(0,0,90+288) | move(mx+1.5*cos(8*pi/5), my+1.5*sin(8*pi/5), 0.0)
+m_ch = union([_c0,_c1,_c2,_c3,_c4]) | allow("floating") | allow("shells")
+m_ombre = box(5.4,5.4,0.002, at=(mx,my,0), z0=0.037) | mat("ombre_r") | allow("floating")
+m_panneau = box(1.7,0.07,0.52, at=(mx,my-2.66,0), z0=2.43) | mat("e_manege") | allow("floating")
+
+# ---- stand de tir (centre 3.9,3.6) ----
+tx = 3.9
+ty = 3.6
+tir_c = box(3.0,0.6,1.0, at=(tx,ty-0.85,0), z0=0) | bevel(all,0.02) | mat("bois_r")
+tir_cd = box(3.2,0.75,0.06, at=(tx,ty-0.85,0), z0=1.0) | bevel(all,0.01) | mat("bois_c")
+tir_f = box(3.2,0.12,2.8, at=(tx,ty+0.55,0), z0=0) | mat("bois_b")
+tir_g = box(0.1,1.5,0.95, at=(tx-1.55,ty,0), z0=0) | mat("bois_b")
+tir_pg = box(0.12,0.12,3.09, at=(tx-1.55,ty-0.85,0), z0=0) | mat("bois_k")
+tir_d = box(0.1,1.5,0.95, at=(tx+1.55,ty,0), z0=0) | mat("bois_b")
+tir_pd = box(0.12,0.12,3.09, at=(tx+1.55,ty-0.85,0), z0=0) | mat("bois_k")
+tir_t = box(3.9,1.8,0.07) | rot(-12,0,0) | move(tx,ty-0.1,2.95) | mat("stripe_b")
+tir_val = box(3.9,0.05,0.22, at=(tx,ty-0.95,0), z0=2.9) | mat("bois_r") | allow("floating")
+tir_amp = union([sphere(0.07,segs=6,rings=4, at=(tx-1.8+k*0.6, ty-0.99, 2.84)) | mat("ampoule") for k in range(7)])
+tir_l1 = box(0.1,0.1,0.3, at=(tx-0.9,ty-0.45,0), z0=2.98) | mat("bois_k") | allow("floating")
+tir_l2 = box(0.1,0.1,0.3, at=(tx+0.9,ty-0.45,0), z0=2.98) | mat("bois_k") | allow("floating")
+tir_e = box(2.4,0.08,0.75, at=(tx,ty-0.45,0), z0=3.2) | mat("e_tir") | allow("floating")
+tir_prix = box(0.9,0.04,0.6, at=(tx+0.95,ty-1.17,0), z0=0.2) | mat("e_prix") | allow("floating")
+# gradins et peluches
+tir_s1 = box(3.0,0.35,1.25, at=(tx,ty-0.03,0), z0=0) | mat("bois_c")
+tir_s2 = box(3.0,0.34,1.7, at=(tx,ty+0.32,0), z0=0) | mat("bois_h")
+def peluche(x=0,y=0,z=0,m="pl_1") = union([
+  box(0.3,0.24,0.3, at=(x,y,0), z0=z) | bevel(all,0.05) | mat(m),
+  box(0.27,0.22,0.22, at=(x,y,0), z0=z+0.28) | bevel(all,0.05) | mat(m),
+  box(0.09,0.07,0.09, at=(x-0.1,y,0), z0=z+0.48) | mat(m),
+  box(0.09,0.07,0.09, at=(x+0.1,y,0), z0=z+0.48) | mat(m),
+  box(0.12,0.05,0.09, at=(x,y-0.12,0), z0=z+0.31) | mat("rose2"),
+  box(0.04,0.03,0.04, at=(x-0.06,y-0.12,0), z0=z+0.4) | mat("fil"),
+  box(0.04,0.03,0.04, at=(x+0.06,y-0.12,0), z0=z+0.4) | mat("fil"),
+  box(0.1,0.1,0.2, at=(x-0.19,y,0), z0=z+0.08) | bevel(all,0.03) | mat(m),
+  box(0.1,0.1,0.2, at=(x+0.19,y,0), z0=z+0.08) | bevel(all,0.03) | mat(m)
+])
+_pm = ["pl_1","pl_2","pl_3","pl_4","pl_5","pl_6"]
+tir_pa = union([peluche(tx-1.2+i*0.6, ty-0.03, 1.25, _pm[i % 6]) for i in range(5)])
+tir_pb = union([peluche(tx-1.2+i*0.6, ty+0.32, 1.7, _pm[(i+3) % 6]) for i in range(5)])
+_cible = union([
+  cyl(0.2,0.04,segs=16, axis=y) | mat("cible_r"),
+  cyl(0.14,0.05,segs=16, axis=y) | mat("cible_b"),
+  cyl(0.07,0.06,segs=16, axis=y) | mat("cible_r")
+])
+tir_ci = union([_cible | move(tx-1.0+i*1.0, ty+0.47, 2.45) for i in range(3)])
+tir_fusil = box(0.7,0.05,0.07, at=(tx-0.7,ty-0.95,0), z0=1.07) | mat("bois_k") | allow("floating")
+tir_om = box(3.9,2.4,0.002, at=(tx,ty-0.3,0), z0=0.019) | mat("ombre_m") | allow("floating")
+
+# ---- baraque barbe à papa (centre -3.9,3.6) ----
+cx = -3.9
+cy = 3.6
+c_c = box(3.0,0.6,1.0, at=(cx,cy-0.85,0), z0=0) | bevel(all,0.02) | mat("bois_c")
+c_cd = box(3.2,0.75,0.06, at=(cx,cy-0.85,0), z0=1.0) | bevel(all,0.01) | mat("bois_r")
+c_f = box(3.2,0.12,2.8, at=(cx,cy+0.55,0), z0=0) | mat("bois_v")
+c_g = box(0.1,1.5,0.95, at=(cx-1.55,cy,0), z0=0) | mat("bois_v")
+c_pg = box(0.12,0.12,3.09, at=(cx-1.55,cy-0.85,0), z0=0) | mat("bois_k")
+c_d = box(0.1,1.5,0.95, at=(cx+1.55,cy,0), z0=0) | mat("bois_v")
+c_pd = box(0.12,0.12,3.09, at=(cx+1.55,cy-0.85,0), z0=0) | mat("bois_k")
+c_t = box(3.9,1.8,0.07) | rot(-12,0,0) | move(cx,cy-0.1,2.95) | mat("stripe_p")
+c_val = box(3.9,0.05,0.22, at=(cx,cy-0.95,0), z0=2.9) | mat("bois_r") | allow("floating")
+c_amp = union([sphere(0.07,segs=6,rings=4, at=(cx-1.8+k*0.6, cy-0.99, 2.84)) | mat("ampoule") for k in range(7)])
+c_l1 = box(0.1,0.1,0.3, at=(cx-0.9,cy-0.45,0), z0=2.98) | mat("bois_k") | allow("floating")
+c_l2 = box(0.1,0.1,0.3, at=(cx+0.9,cy-0.45,0), z0=2.98) | mat("bois_k") | allow("floating")
+c_e = box(2.6,0.08,0.77, at=(cx,cy-0.45,0), z0=3.2) | mat("e_conf") | allow("floating")
+c_ard = box(0.9,0.04,0.6, at=(cx-0.95,cy-1.17,0), z0=0.2) | mat("e_barbe") | allow("floating")
+# étagères et bocaux au fond
+c_sh1 = box(3.0,0.3,0.05, at=(cx,cy+0.38,0), z0=1.55) | mat("bois_k")
+c_sh2 = box(3.0,0.3,0.05, at=(cx,cy+0.38,0), z0=2.05) | mat("bois_k")
+def bocal(x=0,y=0,z=0,m="bo_1") = union([
+  revolve([(0,0),(0.13,0),(0.15,0.05),(0.15,0.3),(0.1,0.36),(0,0.36)], segs=12, smooth=true, at=(x,y,z)) | mat(m),
+  cyl(0.11,0.05,segs=10, at=(x,y,0), z0=z+0.36) | mat("baton")
+])
+c_bo1 = union([bocal(cx-1.2+i*0.5, cy+0.38, 1.6, ["bo_1","bo_2","bo_3","bo_4","bo_2"][i % 5]) for i in range(5)])
+c_bo2 = union([bocal(cx-1.0+i*0.5, cy+0.38, 2.1, ["bo_4","bo_3","bo_1","bo_2"][i % 4]) for i in range(4)])
+_barbe = union([
+  cyl(0.02,0.5,segs=6, at=(0,0,0), z0=0) | mat("baton"),
+  sphere(0.22,segs=8,rings=5, at=(0,0,0.62)) | mat("rose"),
+  sphere(0.14,segs=8,rings=5, at=(0.1,0,0.82)) | mat("rose2")
+])
+_barbe2 = union([
+  cyl(0.02,0.5,segs=6, at=(0,0,0), z0=0) | mat("baton"),
+  sphere(0.22,segs=8,rings=5, at=(0,0,0.62)) | mat("bleuc"),
+  sphere(0.14,segs=8,rings=5, at=(0.1,0,0.82)) | mat("rose2")
+])
+c_bar = union([(_barbe if i % 2 == 0 else _barbe2) | move(cx-1.35+i*0.45, cy-0.8, 1.06) for i in range(5)])
+c_cuve = revolve([(0,0),(0.5,0),(0.55,0.15),(0.45,0.3),(0,0.3)], segs=16, smooth=true) | move(cx+1.0,cy-0.7,1.06) | mat("metal_g")
+c_cuve2 = sphere(0.3,segs=8,rings=5, at=(cx+1.0,cy-0.7,1.5)) | mat("rose2")
+c_om = box(3.9,2.4,0.002, at=(cx,cy-0.3,0), z0=0.019) | mat("ombre_m") | allow("floating")
+
+# ---- poteaux et guirlandes ----
+def poteau(x=0,y=0,h=3.2) = cyl(0.06,h,segs=8, at=(x,y,0), z0=0) | mat("metal_v")
+p1 = poteau(-5.4,-4.2)
+p2 = poteau(5.4,-4.2)
+p3 = poteau(-5.4,0.2)
+p4 = poteau(5.4,0.2)
+def gl(ax=0,ay=0,az=3.1,bx=0,by=0,bz=3.1,n=8) = union([tube([(ax+(bx-ax)*t/4, ay+(by-ay)*t/4, az+(bz-az)*t/4-0.45*(t/4)*(1-t/4)*4) for t in range(5)], r=0.012, smooth=true) | mat("fil")] + [sphere(0.1,segs=6,rings=4, at=(ax+(bx-ax)*k/n, ay+(by-ay)*k/n, az+(bz-az)*k/n-0.45*(k/n)*(1-k/n)*4)) | mat("ampoule") for k in range(1,n)])
+g3 = gl(-5.4,-4.2,3.1,-5.4,0.2,3.1,8)
+g4 = gl(5.4,-4.2,3.1,5.4,0.2,3.1,8)
+g6 = gl(-5.4,0.2,3.1,0.3,1.5,3.5,9)
+g7 = gl(5.4,0.2,3.1,0.3,1.5,3.5,9)
+po_o = union([box(0.6,0.6,0.002, at=(x,y,0), z0=0.019) | mat("ombre_r") | allow("floating") for x in [-5.4,5.4] for y in [-4.2,0.2]])
+
+# ---- panneau d'entrée (bas, côté gauche) ----
+ex = -2.7
+en_g = box(0.14,0.14,2.3, at=(ex-1.4,-4.55,0), z0=0) | mat("bois_r")
+en_d = box(0.14,0.14,2.3, at=(ex+1.4,-4.55,0), z0=0) | mat("bois_r")
+en_c = box(3.2,0.1,0.85, at=(ex,-4.55,0), z0=1.55) | mat("bois_c")
+en_p = box(3.0,0.1,0.75, at=(ex,-4.62,0), z0=1.6) | mat("e_entree") | allow("floating")
+en_om = box(3.4,0.7,0.002, at=(ex,-4.55,0), z0=0.019) | mat("ombre_m") | allow("floating")
+
+# ---- bancs ----
+def banc(x=0,y=0,a=0) = union([
+  box(1.5,0.2,0.05, at=(0,-0.1,0), z0=0.45) | bevel(all,0.01) | mat("bois_v"),
+  box(1.5,0.2,0.05, at=(0,0.1,0), z0=0.45) | bevel(all,0.01) | mat("bois_v"),
+  box(1.5,0.05,0.12, at=(0,0.22,0), z0=0.62) | bevel(all,0.01) | mat("bois_v"),
+  box(1.5,0.05,0.12, at=(0,0.22,0), z0=0.8) | bevel(all,0.01) | mat("bois_v"),
+  box(0.08,0.45,0.45, at=(-0.65,0,0), z0=0) | mat("metal_g"),
+  box(0.08,0.45,0.45, at=(0.65,0,0), z0=0) | mat("metal_g"),
+  box(0.08,0.06,0.4, at=(-0.65,0.2,0), z0=0.45) | mat("metal_g"),
+  box(0.08,0.06,0.4, at=(0.65,0.2,0), z0=0.45) | mat("metal_g")
+]) | scale(1.2,1.2,1.2) | rot(0,0,a) | move(x,y,0)
+b1 = banc(-3.3,-2.0,-8)
+b2 = banc(3.4,-1.8,8)
+b1o = box(2.6,1.1,0.002, at=(-3.3,-2.0,0), z0=0.019) | mat("ombre_m") | allow("floating")
+b2o = box(2.6,1.1,0.002, at=(3.4,-1.8,0), z0=0.019) | mat("ombre_m") | allow("floating")
+
+# ---- poubelles ----
+def pou(x=0,y=0) = union([
+  revolve([(0,0),(0.28,0),(0.34,0.95),(0,0.95)], segs=12, smooth=true) | mat("metal_v"),
+  cone(0.38,0.1,0.14,segs=12, z0=0.95) | mat("metal_g"),
+  cyl(0.04,0.1,segs=6, z0=1.09) | mat("metal_g")
+]) | scale(1.2,1.2,1.2) | move(x,y,0)
+po1 = pou(-4.6,-2.6)
+po2 = pou(4.7,-0.9)
+po1o = box(1.0,1.0,0.002, at=(-4.6,-2.6,0), z0=0.019) | mat("ombre_r") | allow("floating")
+po2o = box(1.0,1.0,0.002, at=(4.7,-0.9,0), z0=0.019) | mat("ombre_r") | allow("floating")
+
+# ---- cagettes (petit groupe) ----
+cg1 = box(0.6,0.45,0.4, at=(-5.0,1.9,0), z0=0) | bevel(all,0.01) | mat("bois_k")
+cg2 = box(0.6,0.45,0.4, at=(-4.35,1.75,0), z0=0) | bevel(all,0.01) | mat("bois_h")
+cg3 = box(0.6,0.45,0.4, at=(-4.8,1.85,0), z0=0.4) | rot(0,0,0) | bevel(all,0.01) | mat("bois_c")
+cgo = box(1.8,1.2,0.002, at=(-4.7,1.85,0), z0=0.019) | mat("ombre_m") | allow("floating")

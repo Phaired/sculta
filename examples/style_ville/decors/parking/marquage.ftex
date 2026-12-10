@@ -1,0 +1,9 @@
+size 256
+# numéro peint au sol (décal à fond transparent)
+param nom = "1"
+param col = #e8e2cc
+param ar = 1.4
+t = text(nom, at=vec(0.5, 0.5), fit=vec(0.9, 0.9), aspect=ar, weight=0.22)
+base = col
+alpha = t*0.92
+rough = 0.9

@@ -1,0 +1,15 @@
+size 512 tile
+# herbe variee (1 tuile = 3 m) : grandes plaques, bandes de tonte, trefles clairs, touffes sombres, brins
+param tint = #76a252
+a = fbm(uv*vec(5, 5), oct=3)
+b = fbm(uv*vec(22, 22), oct=4)
+s = 0.5 + 0.5*sin(uv.y*6.2832*6 + 1.5*a)
+c = smoothstep(0.55, 0.72, fbm(uv*vec(9, 9) + vec(3, 7), oct=3))
+d = smoothstep(0.58, 0.75, fbm(uv*vec(12, 12) + vec(11, 2), oct=3))
+br = fbm(uv*vec(90, 14), oct=2)
+tone = (0.7 + 0.6*a)*(0.94 + 0.1*s)*(0.9 + 0.2*b)*(0.92 + 0.16*br)
+dry = mix(vec(1, 1, 1), vec(1.28, 1.12, 0.62), c)
+dark = 1 - 0.28*d
+base = tint*tone*dry*dark
+rough = 0.95
+height = 0.3 + 0.5*b

@@ -1,0 +1,131 @@
+# Lavoir de village, ~10 x 8 m. Z haut, camera depuis -y.
+by = 0.9
+
+# ---------- sol ----------
+herbe = box(10.2, 7.7, 0.2, at=(0, -0.25, 0), z0=-0.2) | mat("gazon", tex="../../kit/gazon.ftex", tile=2, tint="#7fa75a")
+gp_clair = union([box(2.4, 1.5, 0.006, at=(-3.0, -3.2, 0.003)), box(1.9, 1.2, 0.006, at=(3.4, -1.2, 0.003)), box(1.7, 1.1, 0.006, at=(-4.0, 2.3, 0.003)), box(1.6, 1.0, 0.006, at=(1.2, -3.5, 0.003))]) | mat("gazon_clair", tex="../../kit/gazon.ftex", tile=1.3, tint="#a2c874") | allow("floating") | allow("shells")
+gp_sombre = union([box(1.8, 1.2, 0.006, at=(-1.0, -3.0, 0.003)), box(1.5, 1.4, 0.006, at=(4.3, -3.1, 0.003)), box(1.4, 1.0, 0.006, at=(-4.3, -0.6, 0.003)), box(1.3, 0.9, 0.006, at=(4.4, 2.6, 0.003))]) | mat("gazon_sombre", tex="../../kit/gazon.ftex", tile=1.3, tint="#5d8740") | allow("floating") | allow("shells")
+lum_h1 = box(2.6, 1.7, 0.003, at=(-3.2, -3.1, 0.009)) | mat("lumiere", tex="../../kit/lumiere.ftex", force=0.3) | allow("floating")
+lum_h2 = box(2.0, 1.3, 0.003, at=(3.6, -1.3, 0.009)) | mat("lumiere") | allow("floating")
+def brin(x, y) = union([cone(0.045, 0.0, 0.26, segs=4, at=(x + 0.07 * cos(i * 2.4), y + 0.07 * sin(i * 2.4), 0.13 + 0.03 * (i % 2))) for i in range(4)])
+herbes = union([brin(p[0], p[1]) for p in [(-4.4, -3.3), (-2.0, -3.8), (0.2, -3.6), (2.8, -3.9), (4.5, -2.7), (-4.8, -2.2), (4.9, -0.3), (-4.9, 0.8), (-3.9, 3.0), (4.2, 3.3), (2.2, -1.9), (-0.6, -2.0), (3.8, -3.2), (-1.0, -3.3)]]) | flat() | mat("brins", tex="../../kit/feuillage.ftex", tint="#78a84a") | allow("shells")
+sol_lav = box(8.0, 4.6, 0.05, at=(0, 1.2, 0), z0=0) | mat("dalles", tex="../../kit/paves.ftex", tile=2, tint="#b9b2a6")
+chemin = box(1.8, 3.1, 0.04, at=(0, -2.65, 0), z0=0) | mat("pave_rue", tex="../../kit/paves_rue.ftex", tile=1, tint="#9a9286")
+chemin2 = box(3.7, 0.9, 0.04, at=(-2.75, -2.3, 0), z0=0) | mat("pave_rue")
+bord = union([box(0.12, 3.1, 0.07, at=(-0.96, -2.65, 0)) | bevel(all, 0.01), box(0.12, 3.1, 0.07, at=(0.96, -2.65, 0)) | bevel(all, 0.01)]) | mat("bordure", tex="../../kit/pierre.ftex", tile=1, tint="#cfc3a8", joint="#8f8572")
+
+# ---------- mur du fond + fontaine ----------
+mur = box(7.4, 0.3, 3.75, at=(0, 3.0, 0), z0=0.05) | bevel(all, 0.01) | mat("pierre_mur", tex="../../kit/pierre.ftex", tile=1, tint="#b8a88a", joint="#8f8572")
+chaperon = box(7.6, 0.4, 0.06, at=(0, 3.0, 3.78)) | allow("floating") | mat("pierre_clair", tex="../../kit/pierre.ftex", tile=1, tint="#cfc3a8", joint="#8f8572")
+pilier = box(1.0, 0.5, 1.5, at=(0, 2.6, 0), z0=0.05) | bevel(all, 0.02) | mat("pierre_mur")
+pilier_haut = box(1.2, 0.7, 0.1, at=(0, 2.55, 1.55)) | bevel(all, 0.015) | mat("pierre_clair") | allow("floating")
+bec = cyl(0.07, 0.85, segs=8, axis=y, at=(0, 1.925, 1.12)) | mat("bronze", tex="../../kit/metal_peint.ftex", tint="#b0842e") | allow("intersect")
+rosace = cyl(0.2, 0.05, segs=10, axis=y, at=(0, 2.325, 1.12)) | mat("bronze") | allow("floating") | allow("intersect")
+niche = box(0.8, 0.02, 0.6, at=(0, 2.345, 1.12)) | mat("niche_sombre", tex="../../kit/pierre.ftex", tile=0.5, tint="#5d5648", joint="#3d382f") | allow("floating")
+jet = tube([(0, 1.58, 1.1), (0, 1.48, 1.07), (0, 1.4, 0.95), (0, 1.36, 0.7), (0, 1.35, 0.45), (0, 1.35, 0.3)], r=0.05, smooth=true) | mat("eau_filet", tex="../../kit/eau.ftex", tile=0.5, tint="#a8e4f2") | allow("intersect") | allow("floating")
+bec_lum = box(0.3, 0.2, 0.004, at=(0, 1.35, 0.349)) | mat("ecume", tex="../../kit/ecume.ftex", tile=1) | allow("floating")
+panneau = box(2.0, 0.02, 0.5, at=(-2.1, 2.842, 1.1)) | mat("enseigne_lavoir", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", nom="LAVOIR COMMUNAL", ar=4) | allow("floating")
+plaque = box(0.44, 0.02, 0.22, at=(0.22, 2.342, 0.72)) | mat("plaque_date", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="1887", ar=2.0) | allow("floating")
+
+# ---------- bassin ----------
+_bas = box(5.2, 2.2, 0.45, at=(0, by, 0), z0=0.05) | cut(box(4.6, 1.6, 0.6), at=(0, by, 0.4)) | bevel(vertical, 0.02)
+bassin = _bas | mat("pierre_bassin", tex="../../kit/pierre.ftex", tile=1, tint="#a89c82", joint="#7d7462")
+margelle = box(5.5, 2.5, 0.07, at=(0, by, 0), z0=0.5) | cut(box(4.5, 1.5, 0.3), at=(0, by, 0.5)) | bevel(top_rim, 0.01) | mat("pierre_clair")
+eau = box(4.58, 1.58, 0.05, at=(0, by, 0.29)) | mat("eau", tex="../../kit/eau.ftex", tile=1.5, tint="#2a8fb4")
+ecume = union([box(4.0, 0.1, 0.004, at=(0, by - 0.72, 0.345)), box(4.0, 0.1, 0.004, at=(0, by + 0.72, 0.345)), box(0.1, 1.3, 0.004, at=(-2.2, by, 0.345)), box(0.1, 1.3, 0.004, at=(2.2, by, 0.345))]) | mat("ecume", tex="../../kit/ecume.ftex", tile=1) | allow("floating")
+remous = box(0.9, 0.9, 0.004, at=(0, 1.35, 0.346)) | mat("ecume") | allow("floating")
+
+# pierres a frotter (inclinees), gris-bleu avec rebord clair : distinctes du bassin ocre
+_pf = box(1.6, 0.9, 0.1, at=(0, 0, 0)) | rot(25, 0, 0)
+pf1 = _pf | move(-1.5, 0.39 + by, 0.27 + 0.0) | mat("pierre_frotte", tex="../../kit/pierre.ftex", tile=0.6, tint="#6f7886", joint="#4a515c") | allow("intersect")
+pf2 = _pf | move(1.5, 0.39 + by, 0.27) | mat("pierre_frotte") | allow("intersect")
+_lv = box(1.7, 0.07, 0.05, at=(0, 0, 0)) | rot(25, 0, 0)
+lv1 = _lv | move(-1.5, 0.39 + by + 0.40, 0.27 + 0.2) | mat("pierre_clair") | allow("floating") | allow("intersect")
+lv2 = _lv | move(1.5, 0.39 + by + 0.40, 0.27 + 0.2) | mat("pierre_clair") | allow("floating") | allow("intersect")
+
+# linge pose sur les pierres a frotter
+_sn = sin(rad(25)) * 0.07
+_cs = cos(rad(25)) * 0.07
+lg1 = box(0.7, 0.45, 0.04, at=(0, 0, 0)) | rot(25, 0, 0) | move(-1.45, 0.39 + by - _sn, 0.27 + _cs) | mat("linge_a", tex="../../kit/tissu.ftex", tile=0.5, tint="#e8dcc0", carreau=0) | allow("floating")
+lg2 = box(0.6, 0.4, 0.04, at=(0, 0, 0)) | rot(25, 0, 12) | move(1.55, 0.39 + by - _sn, 0.27 + _cs) | mat("linge_b", tex="../../kit/tissu.ftex", tile=0.5, tint="#7aa6b8", carreau=1, c2="#e8dcc0") | allow("floating")
+
+# ---------- toit ----------
+# toit monopente : bord avant haut a y=0.4, pente vers le mur du fond (rien devant la fontaine en vue plongeante)
+poteaux = union([box(0.16, 0.16, 3.05, at=(p[0], 0.55, 0), z0=0.05) | bevel(all, 0.012) for p in [(-3.5, 0), (3.5, 0)]] + [box(0.16, 0.16, 3.55, at=(p[0], 2.2, 0), z0=0.05) | bevel(all, 0.012) for p in [(-3.5, 0), (3.5, 0)]]) | mat("bois_poteau", tex="../../kit/bois_peint.ftex", tint="#6b4a2b")
+socles = union([box(0.32, 0.32, 0.25, at=(p[0], p[1], 0), z0=0.03) | bevel(all, 0.015) for p in [(-3.5, 0.55), (3.5, 0.55), (-3.5, 2.2), (3.5, 2.2)]]) | mat("pierre_clair")
+sabliere = union([box(8.0, 0.16, 0.16, at=(0, 0.55, 3.07)), tube([(-3.5, 0.55, 3.07), (-3.5, 2.2, 3.55)], r=0.08), tube([(3.5, 0.55, 3.07), (3.5, 2.2, 3.55)], r=0.08)]) | mat("bois_poteau") | allow("floating") | allow("shells")
+_toit = box(8.2, 3.23, 0.1, at=(0, 0, 0)) | rot(16, 0, 0) | move(0, 1.95, 3.62)
+toit = _toit | mat("tuiles", tex="../../kit/tuiles.ftex", tile=1, tint="#b5532f") | allow("floating")
+gout = tube([(-4.1, 0.34, 3.17), (4.1, 0.34, 3.17)], r=0.05) | mat("gouttiere", tex="../../kit/metal_peint.ftex", tint="#7d8a8f") | allow("floating")
+rive = union([box(0.08, 3.23, 0.07, at=(-4.12, 0, 0)) | rot(16, 0, 0) | move(0, 1.95, 3.7), box(0.08, 3.23, 0.07, at=(4.12, 0, 0)) | rot(16, 0, 0) | move(0, 1.95, 3.7)]) | mat("tuiles_faite", tex="../../kit/tuiles.ftex", tile=0.6, tint="#8a3f22") | allow("floating") | allow("shells")
+
+# ---------- battoirs, baquets ----------
+def battoir(x, y, a) = union([box(0.19, 0.42, 0.05, at=(0, 0.25, 0)) | bevel(all, 0.01), box(0.065, 0.48, 0.065, at=(0, -0.15, 0)) | bevel(all, 0.01)]) | rot(0, 0, a) | move(x, y, 0.6)
+bat1 = battoir(-0.55, -0.12, 12) | mat("bois_bat", tex="../../kit/bois_peint.ftex", tint="#c07a44") | allow("floating")
+bat2 = battoir(-0.05, -0.05, -10) | mat("bois_bat") | allow("floating")
+bat3 = battoir(0.55, -0.1, 175) | mat("bois_bat") | allow("floating")
+bat4 = battoir(2.5, by - 0.2, 80) | mat("bois_bat") | allow("floating")
+savon1 = union([box(0.2, 0.12, 0.08, at=(1.2, -0.08, 0.64)) | bevel(all, 0.012), box(0.2, 0.12, 0.08, at=(1.45, -0.02, 0.64)) | bevel(all, 0.012)]) | mat("savon_a", color="#efe6c8") | allow("floating")
+savon2 = box(0.22, 0.13, 0.09, at=(1.32, -0.1, 0.72)) | bevel(all, 0.012) | mat("savon_b", color="#7da36a") | allow("floating")
+def seau(x, y) = cone(0.19, 0.25, 0.34, segs=10, z0=0.05) | shell(0.02) | move(x, y, 0)
+seaux = union([seau(2.0, -0.7), seau(2.45, -0.85), seau(2.85, -0.65)]) | mat("zinc", tex="../../kit/metal_peint.ftex", tint="#a9b4b8") | allow("shells")
+o_seaux = union([box(0.7, 0.7, 0.002, at=(2.0, -0.7, 0.054)), box(0.7, 0.7, 0.002, at=(2.9, -0.65, 0.054))]) | mat("ombre_r2", tex="../../kit/ombre.ftex", rond=1) | allow("floating") | allow("shells")
+o_seau2 = box(0.7, 0.7, 0.002, at=(2.45, -0.85, 0.053)) | mat("ombre_r2") | allow("floating")
+
+def baq(x, y, s) = cone(0.30 * s, 0.40 * s, 0.42 * s, segs=12, z0=0.05) | shell(0.035) | move(x, y, 0)
+baq1 = union([baq(-2.9, -1.7, 1.0), baq(1.2, -1.9, 0.85)]) | mat("baquet_a", tex="../../kit/bois_peint.ftex", tint="#7a4a28") | allow("shells")
+baq2 = union([baq(-2.2, -1.55, 1.15), baq(3.1, -0.3, 0.9)]) | mat("baquet_b", tex="../../kit/bois_peint.ftex", tint="#a8643a") | allow("shells")
+def cerc(x, y, s, z) = pipe(0.30 * s + 0.1 * s * (z / 0.42) + 0.012, 0.30 * s + 0.1 * s * (z / 0.42) - 0.02, 0.03, segs=12) | move(x, y, 0.05 + z)
+cercles = union([cerc(p[0], p[1], p[2], p[3]) for p in [(-2.9, -1.7, 1.0, 0.1), (-2.9, -1.7, 1.0, 0.3), (1.2, -1.9, 0.85, 0.1), (1.2, -1.9, 0.85, 0.3), (-2.2, -1.55, 1.15, 0.1), (-2.2, -1.55, 1.15, 0.3), (3.1, -0.3, 0.9, 0.1), (3.1, -0.3, 0.9, 0.3)]]) | mat("cerclage", tex="../../kit/metal_peint.ftex", tint="#5a5a58") | allow("shells") | allow("intersect")
+linge_baq1 = union([cyl(0.25, 0.1, segs=8, at=(-2.9, -1.7, 0.3)), cyl(0.22, 0.1, segs=8, at=(1.2, -1.9, 0.27))]) | mat("linge_baq_a", tex="../../kit/tissu.ftex", tile=0.5, tint="#f1ead8") | allow("floating") | allow("shells")
+linge_baq2 = union([cyl(0.28, 0.1, segs=8, at=(-2.2, -1.55, 0.33)), cyl(0.24, 0.1, segs=8, at=(3.1, -0.3, 0.28))]) | mat("linge_baq_b", tex="../../kit/tissu.ftex", tile=0.5, tint="#9fc3b0") | allow("floating") | allow("shells")
+caisse = box(0.8, 0.5, 0.32, at=(-3.1, 0.2, 0), z0=0.05) | bevel(all, 0.012) | mat("caisse_bois", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+
+# ---------- banc ----------
+banc_bois = union([box(1.7, 0.42, 0.06, at=(3.4, -2.6, 0.42)) | bevel(all, 0.01), box(1.7, 0.06, 0.34, at=(3.4, -2.39, 0.66)) | bevel(all, 0.01)]) | mat("banc_bois", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+banc_pieds = union([box(0.12, 0.4, 0.42, at=(p, -2.6, 0.0), z0=0) | bevel(all, 0.01) for p in [2.7, 4.1]]) | mat("banc_pieds", tex="../../kit/pierre.ftex", tile=1, tint="#b4a48e", joint="#8f8572")
+
+# ---------- linge sur la corde ----------
+def zr(y) = 2.05 - 0.18 * (1 - ((y + 1.3) / 1.7) * ((y + 1.3) / 1.7))
+poteaux_c = union([box(0.14, 0.14, 2.2, at=(-4.6, -3.0, 0), z0=0), box(0.14, 0.14, 2.2, at=(-4.6, 0.4, 0), z0=0)]) | mat("poteau_corde", tex="../../kit/bois_peint.ftex", tint="#6b4a2b")
+corde = tube([(-4.6, -3.0 + 0.34 * i, zr(-3.0 + 0.34 * i)) for i in range(11)], r=0.016) | mat("corde", color="#d8c9a0") | allow("floating")
+def toile(y, w, h, a) = box(0.03, w, h) | rot(0, 0, a) | move(-4.6, y, zr(y) - h / 2 - 0.03)
+dr1 = toile(-2.5, 0.85, 1.05, -40) | mat("drap1", tex="../../kit/tissu.ftex", tile=0.5, tint="#f4efe0", carreau=0) | allow("floating") | allow("thin")
+dr2 = toile(-1.55, 0.75, 0.95, -25) | mat("drap2", tex="../../kit/tissu.ftex", tile=0.5, tint="#b8262c", carreau=1, c2="#f4efe0") | allow("floating") | allow("thin")
+chem = union([box(0.03, 0.5, 0.75, at=(0, 0, -0.45)), box(0.03, 1.0, 0.24, at=(0, 0, -0.15))]) | rot(0, 0, -40) | move(-4.6, -0.65, zr(-0.65) - 0.03) | mat("chemise", tex="../../kit/tissu.ftex", tile=0.5, tint="#1f8a9c") | allow("floating") | allow("thin")
+dr3 = toile(0.1, 0.7, 1.1, -45) | mat("drap3", tex="../../kit/tissu.ftex", tile=0.5, tint="#e6a06a", carreau=1, c2="#f4efe0") | allow("floating") | allow("thin")
+pinces = union([box(0.06, 0.05, 0.12, at=(-4.6, p, zr(p) - 0.02)) for p in [-2.7, -2.3, -1.75, -1.35, -0.9, -0.4, -0.1, 0.3]]) | mat("pince", color="#c9a227") | allow("floating") | allow("shells")
+ombre_linge = union([box(1.0, 0.6, 0.002, at=(-4.35, p, 0.004)) for p in [-2.5, 0.1]]) | mat("ombre_l", tex="../../kit/ombre.ftex", force=0.7) | allow("floating") | allow("shells")
+
+# ---------- fleurs ----------
+def pat(x, y, k) = union([sphere(0.1 + 0.02 * ((k + i) % 3), segs=6, rings=4) | move(x + 0.24 * cos(i * 2.1 + k), y + 0.24 * sin(i * 2.1 + k), 0.2 + 0.05 * (i % 2)) for i in range(5)])
+def mon(x, y) = sphere(0.34, segs=7, rings=4) | scale(1, 1, 0.5) | move(x, y, 0.03)
+L1 = [(-1.4, -3.7, 1), (3.6, -3.5, 2), (-4.9, 1.8, 3), (1.7, -1.5, 8)]
+L2 = [(-4.9, -1.4, 4), (1.4, -3.7, 5), (4.6, 1.2, 6), (-3.7, -3.6, 9)]
+L3 = [(4.7, -1.8, 7), (-1.5, -2.9, 10), (4.4, -3.6, 11), (-4.8, 3.6, 12)]
+L4 = [(1.5, -3.0, 13), (-4.7, -3.7, 14), (4.8, 3.4, 15), (-3.2, -3.0, 16)]
+touffes = union([mon(p[0], p[1]) for p in L1 + L2 + L3 + L4]) | flat() | mat("touffe", tex="../../kit/feuillage.ftex", tint="#5f8f3e") | allow("shells")
+def tete(x, y, h) = extrude2d([((0.17 - 0.08 * (i % 2)) * cos(i * pi / 5), (0.17 - 0.08 * (i % 2)) * sin(i * pi / 5)) for i in range(10)], 0, 0.04) | move(x, y, h)
+def tetes(L) = union([tete(p[0], p[1], 0.42) for p in L] + [tete(p[0] + 0.24, p[1] + 0.1, 0.34) for p in L] + [tete(p[0] - 0.2, p[1] + 0.16, 0.38) for p in L])
+fl_jaune = tetes(L1) | flat() | mat("fl_jaune", color="#e8c43a") | allow("shells")
+fl_rose = tetes(L2) | flat() | mat("fl_rose", color="#d96f8c") | allow("shells")
+fl_rouge = tetes(L3) | flat() | mat("fl_rouge", color="#b8262c") | allow("shells")
+fl_blanc = tetes(L4) | flat() | mat("fl_blanc", color="#f1ead8") | allow("shells")
+def tiges(L) = union([cyl(0.018, 0.42, segs=5, at=(p[0], p[1], 0.21)) for p in L] + [cyl(0.018, 0.34, segs=5, at=(p[0] + 0.24, p[1] + 0.1, 0.17)) for p in L] + [cyl(0.018, 0.38, segs=5, at=(p[0] - 0.2, p[1] + 0.16, 0.19)) for p in L])
+tiges_all = union([tiges(L1), tiges(L2), tiges(L3), tiges(L4)]) | mat("tige", color="#4f7a34") | allow("shells")
+def coeurs(L) = union([cyl(0.045, 0.03, segs=6, at=(p[0], p[1], 0.445)) for p in L] + [cyl(0.045, 0.03, segs=6, at=(p[0] + 0.24, p[1] + 0.1, 0.365)) for p in L] + [cyl(0.045, 0.03, segs=6, at=(p[0] - 0.2, p[1] + 0.16, 0.405)) for p in L])
+coeurs_all = union([coeurs(L1), coeurs(L2), coeurs(L3), coeurs(L4)]) | mat("coeur", color="#c9791f") | allow("shells") | allow("floating")
+
+# ---------- ombres de contact et salissure ----------
+o_bassin = box(6.8, 3.4, 0.002, at=(0, by, 0.054)) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+o_banc = box(2.4, 1.0, 0.002, at=(3.4, -2.6, 0.012)) | mat("ombre") | allow("floating")
+o_caisse = box(1.3, 0.9, 0.002, at=(-3.1, 0.2, 0.054)) | mat("ombre") | allow("floating")
+o_b1 = box(1.1, 1.1, 0.002, at=(-2.9, -1.7, 0.054)) | mat("ombre_r1", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+o_b2 = box(1.3, 1.3, 0.002, at=(-2.2, -1.55, 0.054)) | mat("ombre_r1") | allow("floating")
+o_b3 = box(1.0, 1.0, 0.002, at=(1.2, -1.9, 0.054)) | mat("ombre_r1") | allow("floating")
+o_b4 = box(1.0, 1.0, 0.002, at=(3.1, -0.3, 0.054)) | mat("ombre_r1") | allow("floating")
+o_poteaux = union([box(0.7, 0.7, 0.002, at=(p[0], p[1], 0.054)) for p in [(-3.5, 0.55), (3.5, 0.55)]]) | mat("ombre_p", tex="../../kit/ombre.ftex", force=0.6) | allow("floating") | allow("shells")
+sal_bassin = box(5.2, 0.004, 0.4, at=(0, by - 1.103, 0.25)) | mat("salete", tex="../../kit/salete.ftex", force=0.7) | allow("floating")
+sal_mur = box(7.4, 0.004, 0.8, at=(0, 2.846, 0.45)) | mat("salete") | allow("floating")
+sal_pilier = box(0.9, 0.004, 0.6, at=(0, 2.344, 0.9)) | mat("salete_h", tex="../../kit/salete.ftex", force=0.5, haut=1) | allow("floating")
+sal_chemin = box(1.6, 1.4, 0.002, at=(0.1, -3.0, 0.042)) | mat("salete_sol", tex="../../kit/salete.ftex", force=0.4) | allow("floating")

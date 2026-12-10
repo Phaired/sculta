@@ -1,0 +1,133 @@
+# Salon années 70, coupe 5 x 4 m. Mur du fond y=4 (fenêtre + porte), muret x=0 (0,9 m, côté gauche). Sol z=0.
+
+# --- structure ---
+sol = box(5.0,4.0,0.1, at=(2.5,2.0,-0.05)) | mat("parquet", tex="../../kit/parquet.ftex", tile=1, origin=(0,0,0), tint="#a8643a")
+mur_fond = box(5.2,0.1,2.6, at=(2.4,4.05,0), z0=0) | cut(box(1.3,0.4,1.3), at=(3.4,4.05,0.85)) | cut(box(0.9,0.4,2.11), at=(0.7,4.05,1.045)) | mat("papier", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0), fond="#ecd9a8", motif="#c0623a", usure=0.9)
+mur_gauche = box(0.1,4.1,0.9, at=(-0.05,2.0,0), z0=0) | mat("papier")
+chapeau_g = box(0.14,4.14,0.03, at=(-0.05,2.0,0), z0=0.9) | bevel(top_rim,0.005) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+
+# lambris vert d'eau + cimaise
+lambris_f = box(5.0,0.02,0.72, at=(2.5,3.99,0), z0=0) | cut(box(1.0,0.1,0.8), at=(0.7,3.99,0.35)) | mat("lambris", tex="../../kit/bois_peint.ftex", tint="#9fc3b0")
+lambris_g = box(0.02,3.97,0.72, at=(0.01,2.015,0), z0=0) | mat("lambris")
+cimaise_f = box(5.0,0.035,0.04, at=(2.5,3.9825,0), z0=0.72) | cut(box(1.0,0.1,0.1), at=(0.7,3.98,0.75)) | bevel(top_rim,0.005) | mat("plinthe")
+cimaise_g = box(0.035,3.97,0.04, at=(0.0175,2.015,0), z0=0.72) | bevel(top_rim,0.005) | mat("plinthe")
+
+# plinthes (3 cm devant le lambris)
+plinthe_f = box(5.0,0.03,0.1, at=(2.5,3.97,0), z0=0) | cut(box(1.0,0.1,0.2), at=(0.7,3.97,0.05)) | bevel(top_rim,0.005) | mat("plinthe")
+plinthe_g = box(0.03,3.97,0.1, at=(0.015,2.015,0), z0=0) | bevel(top_rim,0.005) | mat("plinthe")
+# corniche
+frise_f = box(5.0,0.04,0.06, at=(2.5,3.98,0), z0=2.44) | mat("plinthe")
+
+# salissure / usure du mur (décals)
+salete_f = box(5.0,0.002,0.25, at=(2.5,3.989,0), z0=0.0) | mat("salete", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+salete_g = box(0.002,3.95,0.25, at=(0.0025,2.0,0), z0=0.0) | mat("salete") | allow("floating")
+salete_angle = box(0.3,0.002,0.8, at=(0.15,3.992,0), z0=0.76) | mat("salete") | allow("floating")
+salete_haut_f = box(5.0,0.002,0.4, at=(2.5,3.992,0), z0=2.04) | mat("salete_h2", tex="../../kit/salete.ftex", force=0.4, haut=1) | allow("floating")
+lum_mur_lamp = box(1.0,0.002,1.0, at=(4.7,3.997,0), z0=1.2) | mat("lum", tex="../../kit/lumiere.ftex", force=0.35) | allow("floating")
+
+# --- porte (mur du fond, à gauche) ---
+porte = box(0.82,0.05,2.06, at=(0.7,4.02,0), z0=0) | mat("porte", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+panneau_h = box(0.56,0.012,0.8, at=(0.7,3.99,0), z0=1.12) | bevel(all,0.003) | mat("porte_p", tex="../../kit/bois_peint.ftex", tint="#8a2a30")
+panneau_b = box(0.56,0.012,0.8, at=(0.7,3.99,0), z0=0.2) | bevel(all,0.003) | mat("porte_p")
+poignee_porte = box(0.12,0.05,0.03, at=(1.0,3.96,0), z0=1.0) | mat("poignee_p", color="#b08a3a", metallic=0.6)
+rosace_porte = cyl(0.03,0.02,segs=8, axis=y, at=(1.02,3.985,1.01)) | mat("poignee_p")
+arch_h = box(1.08,0.03,0.08, at=(0.7,3.985,0), z0=2.1) | mat("plinthe")
+arch_a = box(0.07,0.03,2.1, at=(0.215,3.985,0), z0=0) | mat("plinthe")
+arch_b = box(0.07,0.03,2.1, at=(1.185,3.985,0), z0=0) | mat("plinthe")
+seuil = box(0.92,0.14,0.012, at=(0.7,3.93,0), z0=0) | mat("seuil", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+salete_porte = box(0.8,0.002,0.3, at=(0.7,3.979,0), z0=0.0) | mat("salete") | allow("floating")
+tapis_porte = box(0.8,0.6,0.012, at=(0.7,3.55,0), z0=0.0) | bevel(top_rim,0.003) | mat("paillasson", tex="../../kit/tissu.ftex", tile=0.5, tint="#6b3a24", carreau=0.5, c2="#c9a227")
+
+# --- fenêtre ---
+cadre_h = box(1.4,0.1,0.08, at=(3.4,3.97,0), z0=2.08) | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#f1ead4")
+cadre_b = box(1.4,0.1,0.06, at=(3.4,3.97,0), z0=0.80) | mat("cadre")
+cadre_l = box(0.08,0.1,1.34, at=(2.76,3.97,0), z0=0.80) | mat("cadre")
+cadre_r = box(0.08,0.1,1.34, at=(4.04,3.97,0), z0=0.80) | mat("cadre")
+croisee_v = box(0.04,0.06,1.3, at=(3.4,3.98,0), z0=0.82) | mat("cadre")
+croisee_h = box(1.24,0.06,0.04, at=(3.4,3.98,0), z0=1.45) | mat("cadre")
+vitre = box(1.28,0.02,1.28, at=(3.4,4.03,0), z0=0.82) | mat("verre", tex="../../kit/vitre.ftex") | allow("floating")
+appui = box(1.56,0.14,0.04, at=(3.4,3.93,0), z0=0.76) | bevel(all,0.008) | mat("appui", tex="../../kit/bois_peint.ftex", tint="#f1ead4")
+salete_appui = box(1.3,0.002,0.4, at=(3.4,3.997,0), z0=0.36) | mat("salete_h", tex="../../kit/salete.ftex", force=0.5, haut=1) | allow("floating")
+tringle = cyl(0.012,2.4,segs=8, axis=x, at=(3.4,3.88,2.3)) | mat("laiton", color="#b08a3a", metallic=0.5)
+rideau_g = box(0.5,0.1,2.15, at=(2.45,3.9,0), z0=0.2) | bevel(vertical,0.02) | mat("rideau", tex="../../kit/tissu.ftex", tile=0.5, tint="#c9a227", carreau=0.4, c2="#e8dcc0")
+rideau_d = box(0.5,0.1,2.15, at=(4.35,3.9,0), z0=0.2) | bevel(vertical,0.02) | mat("rideau")
+# lumière de la fenêtre sur le tapis
+lum_fen = box(1.5,1.0,0.002, at=(3.4,2.75,0), z0=0.017) | mat("lum") | allow("floating")
+
+# --- canapé ---
+canape_corps = union([box(2.0,0.9,0.28, at=(3.4,3.45,0), z0=0.14), box(2.0,0.22,0.5, at=(3.4,3.84,0), z0=0.42), box(0.22,0.9,0.28, at=(2.39,3.45,0), z0=0.42), box(0.22,0.9,0.28, at=(4.41,3.45,0), z0=0.42)]) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("canape", tex="../../kit/tissu.ftex", tile=0.5, tint="#0d6b78", carreau=0.0)
+coussin_a = box(0.88,0.62,0.14, at=(3.0,3.4,0), z0=0.42) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("coussin_assise", tex="../../kit/tissu.ftex", tile=0.5, tint="#14808f")
+coussin_b = box(0.88,0.62,0.14, at=(3.8,3.4,0), z0=0.42) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("coussin_assise")
+coussin_c = box(0.4,0.12,0.38, at=(2.85,3.66,0), z0=0.56) | bevel(all,0.03,segs=2) | mat("coussin_moutarde", tex="../../kit/tissu.ftex", tile=0.5, tint="#c9a227", carreau=0.8, c2="#8a1d22")
+coussin_d = box(0.4,0.12,0.38, at=(4.1,3.66,0), z0=0.56) | bevel(all,0.03,segs=2) | mat("coussin_rouge", tex="../../kit/tissu.ftex", tile=0.5, tint="#8a1d22", carreau=0.0)
+pieds_canape = [cyl(0.03,0.14,segs=8, at=(2.35+i*1.1,3.1+j*0.7,0), z0=0) for i in range(2) for j in range(2)] | mat("pied_c", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+ombre_canape = box(2.7,1.4,0.002, at=(3.4,3.5,0), z0=0.001) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+
+# --- fauteuil vert (face à la télé) ---
+fauteuil_corps = union([box(0.8,0.8,0.22, at=(4.3,1.3,0), z0=0.15), box(0.2,0.8,0.55, at=(4.66,1.3,0), z0=0.15), box(0.8,0.16,0.3, at=(4.3,0.96,0), z0=0.37), box(0.8,0.16,0.3, at=(4.3,1.64,0), z0=0.37)]) | bevel(all,0.012,segs=2) | mat("fauteuil", tex="../../kit/tissu.ftex", tile=0.5, tint="#2f5a3a", carreau=0.0)
+fauteuil_coussin = box(0.55,0.6,0.1, at=(4.25,1.3,0), z0=0.37) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("fauteuil_c", tex="../../kit/tissu.ftex", tile=0.5, tint="#3f7a4a", carreau=0.3, c2="#e3c48f")
+fauteuil_pieds = [cyl(0.03,0.15,segs=8, at=(4.0+i*0.6,0.98+j*0.64,0), z0=0) for i in range(2) for j in range(2)] | mat("pied_c")
+ombre_fauteuil = box(1.2,1.2,0.002, at=(4.4,1.3,0), z0=0.001) | mat("ombre") | allow("floating")
+
+# --- tapis, table basse (resserrés) ---
+tapis = box(2.6,1.8,0.015, at=(2.8,1.95,0), z0=0.0) | bevel(top_rim,0.004) | mat("tapis", tex="../../kit/tissu.ftex", tile=0.5, tint="#8a1d22", carreau=1, c2="#e3c48f")
+ombre_tapis = box(2.75,1.95,0.002, at=(2.8,1.95,0), z0=0.001) | mat("ombre") | allow("floating")
+table_plateau = box(1.1,0.6,0.04, at=(2.8,1.95,0), z0=0.37) | bevel(all,0.01) | mat("table", tex="../../kit/bois_peint.ftex", tint="#8a5a30")
+table_pieds = [box(0.05,0.05,0.37, at=(2.8+i*0.48,1.95+j*0.24,0), z0=0.015) for i in range(-1,2,2) for j in range(-1,2,2)] | mat("table")
+ombre_table = box(1.5,0.9,0.002, at=(2.8,1.95,0), z0=0.019) | mat("ombre") | allow("floating")
+# petits accessoires groupés, grossis (x1.5)
+cendrier = revolve([(0,0),(0.1,0),(0.12,0.03),(0.12,0.04),(0.08,0.04),(0.0,0.025)], segs=16, smooth=true) | move(3.12,1.9,0.41) | mat("cendrier", color="#2f5a3a")
+tasse = revolve([(0,0),(0.05,0),(0.065,0.1),(0.055,0.1),(0.0,0.02)], segs=14, smooth=true) | move(2.55,2.05,0.41) | mat("tasse_m", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+soucoupe = cyl(0.1,0.012,segs=14, at=(2.55,2.05,0), z0=0.408) | mat("tasse_m")
+revue = box(0.36,0.27,0.014) | rot(0,0,15) | move(2.85,1.85,0.416) | mat("revue", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#0d6b78") | allow("floating")
+revue2 = box(0.36,0.27,0.014) | rot(0,0,-8) | move(2.88,1.87,0.43) | mat("revue2", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#2f5a3a", motif=2) | allow("floating")
+bol = revolve([(0,0),(0.07,0),(0.14,0.09),(0.13,0.1),(0.0,0.03)], segs=14, smooth=true) | move(2.4,1.8,0.41) | mat("bol", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+fruit_a = sphere(0.045,segs=8,rings=5, at=(2.38,1.8,0.52)) | flat() | mat("fruit_a", color="#c0502a")
+fruit_b = sphere(0.045,segs=8,rings=5, at=(2.43,1.78,0.51)) | flat() | mat("fruit_b", color="#c9a227")
+
+# --- buffet (contre le muret gauche) ---
+buffet_corps = box(0.45,1.6,0.78, at=(0.26,1.3,0), z0=0.12) | bevel(all,0.01) | mat("buffet", tex="../../kit/bois_peint.ftex", tint="#7a4a2a")
+buffet_portes = [box(0.01,0.5,0.55, at=(0.49,0.8+i*0.5,0), z0=0.24) for i in range(3)] | mat("buffet_p", tex="../../kit/bois_peint.ftex", tint="#9a6a3a")
+poignees = [box(0.02,0.03,0.1, at=(0.5,0.8+i*0.5+0.18,0), z0=0.5) for i in range(3)] | mat("poignee", color="#b08a3a", metallic=0.6)
+buffet_pieds = [cyl(0.03,0.12,segs=8, at=(0.1+i*0.32,0.6+j*1.4,0), z0=0) for i in range(2) for j in range(2)] | mat("buffet")
+ombre_buffet = box(0.95,2.3,0.002, at=(0.3,1.3,0), z0=0.001) | mat("ombre") | allow("floating")
+# dessus du buffet : vase + fleurs, lampe, statuette, pile de livres
+vase = revolve([(0,0),(0.06,0),(0.1,0.08),(0.11,0.15),(0.06,0.26),(0.055,0.32),(0.07,0.34),(0.0,0.32)], segs=14, smooth=true) | move(0.26,0.72,0.9) | mat("vase", tex="../../kit/metal_peint.ftex", tint="#6e1a1f")
+tiges = [tube([(0.26,0.72+0.02*i,1.2),(0.26,0.72+0.1*i,1.5+0.03*(i%2))], r=0.008) for i in range(-1,2)] | mat("tige", tex="../../kit/feuillage.ftex", tint="#5f8f3e")
+fleurs = union([sphere(0.05,segs=8,rings=5, at=(0.26,0.72+0.1*i,1.52+0.03*(i%2))) | flat() for i in range(-1,2)]) | mat("fleurs", color="#d98c7a")
+lampe_buffet = revolve([(0,0),(0.08,0),(0.1,0.1),(0.04,0.22),(0.025,0.3),(0,0.3)], segs=12, smooth=true) | move(0.26,1.2,0.9) | mat("pied_lampe", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+abat_jour = cone(0.17,0.1,0.2, segs=10, at=(0.26,1.2,0), z0=1.2) | mat("abatjour", color="#301000", emissive=(1.0,0.75,0.35), emissive_strength=0.5, double_sided=true)
+statuette = revolve([(0,0),(0.06,0),(0.05,0.04),(0.03,0.12),(0.05,0.2),(0.0,0.24)], segs=10, smooth=true) | move(0.26,1.6,0.9) | mat("bibelot", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+livres_buf = box(0.22,0.3,0.12, at=(0.26,1.92,0), z0=0.9) | bevel(all,0.01) | mat("livres_b", tex="../../kit/livres.ftex")
+ombre_dessus = box(0.5,0.5,0.002, at=(0.26,0.72,0), z0=0.901) | mat("ombre") | allow("floating")
+
+# --- cadre + affiche sur le mur du fond ---
+cadre_buf = box(0.8,0.03,0.56, at=(1.72,3.985,0), z0=1.6) | mat("cadre_bois", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+tableau = box(0.7,0.004,0.46, at=(1.72,3.968,0), z0=1.65) | mat("tableau", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#2f5a3a") | allow("floating")
+lum_mur_pl = box(0.9,0.002,0.7, at=(1.72,3.997,0), z0=1.0) | mat("lum") | allow("floating")
+
+# --- télé à tube sur meuble bas (mur gauche) ---
+meuble_tv = box(0.45,1.1,0.45, at=(0.25,3.0,0), z0=0.15) | bevel(all,0.01) | mat("meuble_tv", tex="../../kit/bois_peint.ftex", tint="#8a5a30")
+meuble_tv_pieds = [cyl(0.03,0.15,segs=8, at=(0.08+i*0.34,2.5+j*0.96,0), z0=0) for i in range(2) for j in range(2)] | mat("meuble_tv")
+tv_corps = box(0.46,0.72,0.52, at=(0.27,3.0,0), z0=0.6) | bevel(all,0.035,segs=2) | mat("tv", tex="../../kit/metal_peint.ftex", tint="#6b3a24")
+tv_ecran = box(0.01,0.5,0.38, at=(0.505,2.95,0), z0=0.67) | mat("ecran", tex="../../kit/vitre.ftex") | allow("floating")
+tv_boutons = [cyl(0.022,0.02,segs=8, axis=x, at=(0.51,3.29,0.95-0.12*i)) for i in range(2)] | mat("bouton", color="#e8dcc0")
+tv_antenne = union([tube([(0.27,3.0,1.12),(0.27,2.75,1.5)], r=0.008), tube([(0.27,3.0,1.12),(0.27,3.25,1.5)], r=0.008), cyl(0.05,0.04,segs=8, at=(0.27,3.0,1.1))]) | mat("antenne", color="#1e1c1a", metallic=0.6)
+ombre_tv = box(0.85,1.5,0.002, at=(0.35,3.0,0), z0=0.001) | mat("ombre") | allow("floating")
+
+# --- lampadaire ---
+lamp_socle = cyl(0.16,0.03,segs=12, at=(4.7,3.4,0), z0=0) | mat("lampadaire", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+lamp_mat = cyl(0.015,1.5,segs=8, at=(4.7,3.4,0), z0=0.03) | mat("lampadaire")
+lamp_abat = cone(0.24,0.14,0.3, segs=10, at=(4.7,3.4,0), z0=1.5) | mat("abat_lampadaire", color="#301000", emissive=(1.0,0.75,0.35), emissive_strength=0.6, double_sided=true)
+ombre_lamp = box(0.55,0.55,0.002, at=(4.7,3.4,0), z0=0.001) | mat("ombre") | allow("floating")
+
+# --- plante en pot (grossie) ---
+pot = revolve([(0,0),(0.12,0),(0.18,0.34),(0.2,0.36),(0.0,0.36)], segs=12, smooth=true) | move(1.72,3.6,0) | mat("pot", tex="../../kit/bois_peint.ftex", tint="#b5532f")
+_lobes = union([sphere(0.2,segs=8,rings=5, at=(1.72,3.6,0.7)) | flat(), sphere(0.15,segs=8,rings=5, at=(1.59,3.6,0.95)) | flat(), sphere(0.15,segs=8,rings=5, at=(1.84,3.56,0.9)) | flat(), sphere(0.13,segs=8,rings=5, at=(1.72,3.68,1.15)) | flat()])
+plante = _lobes | mat("plante", tex="../../kit/feuillage.ftex", tint="#5f8f3e")
+plante_tronc = cyl(0.025,0.5,segs=8, at=(1.72,3.6,0), z0=0.36) | mat("pot")
+ombre_plante = box(0.7,0.7,0.002, at=(1.72,3.6,0), z0=0.001) | mat("ombre") | allow("floating")
+
+# --- pouf ---
+pouf = cyl(0.25,0.3,segs=10, at=(1.4,0.9,0), z0=0.015) | bevel(all,0.03,segs=2) | mat("pouf", tex="../../kit/tissu.ftex", tile=0.5, tint="#c9a227", carreau=0.6, c2="#6e1a1f")
+ombre_pouf = box(0.8,0.8,0.002, at=(1.4,0.9,0), z0=0.001) | mat("ombre") | allow("floating")

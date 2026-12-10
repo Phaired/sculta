@@ -1,0 +1,15 @@
+size 256
+# cadran d'horloge (sur cyl court ou disque) : chiffres en traits, deux aiguilles
+param fond = #f1ece0
+param encre = #1e1c1a
+param h = 10
+param mn = 10
+c = uv - vec(0.5, 0.5)
+ticks = sum(i, 0..11, stroke(seg(c, vec(0.36*cos(i*0.5236), 0.36*sin(i*0.5236)), vec(0.42*cos(i*0.5236), 0.42*sin(i*0.5236))), 0.012))
+ah = 1.5708 - h*0.5236
+am = 1.5708 - mn*0.1047
+ha = stroke(seg(c, vec(0, 0), vec(0.22*cos(ah), -0.22*sin(ah))), 0.02)
+ma = stroke(seg(c, vec(0, 0), vec(0.34*cos(am), -0.34*sin(am))), 0.014)
+rim = stroke(circle(c, 0.46), 0.03)
+base = mix(fond, encre, min(1, ticks + ha + ma + rim))
+rough = 0.4

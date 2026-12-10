@@ -1,0 +1,12 @@
+size 256
+# ombre de contact (décal posé au sol sous un objet) : décal = 1,6 × l'emprise de l'objet ; noir franc jusqu'au bord de l'objet, puis fondu sur la marge
+# rond = 1 pour un objet rond (table ronde, arbre, poubelle) ; force 0..1
+param force = 0.9
+param rond = 0
+p = abs(uv - vec(0.5, 0.5))*2
+dr = length(max(p - vec(0.6, 0.6), vec(0, 0)))
+dc = max(0, length(p) - 0.6)
+d = clamp(mix(dr, dc, rond)/0.4, 0, 1)
+alpha = force*(1 - d)*(1 - d)
+base = rgb(0.02)
+rough = 1

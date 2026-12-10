@@ -1,0 +1,223 @@
+# Mercerie en coupe 6 x 5 m (x -3..3, y -2.5..2.5), murs : fond +y, gauche -x
+
+# ---------- matériaux petits ----------
+mat("bois_clair", color="#d9b87a", roughness=0.6)
+mat("jaune_ruban", color="#e8c84a", roughness=0.5)
+mat("encre", color="#1e1c1a", roughness=0.6)
+mat("acier", color="#b8bcc0", metallic=1, roughness=0.3)
+mat("poignee", color="#8a1d22", roughness=0.4)
+mat("verre_j", color="#cfe4e0", alpha=0.3, roughness=0.1)
+mat("carton", color="#d8c49a", roughness=0.9)
+mat("or", color="#c9a227", roughness=0.4)
+mat("bob0", color="#b5322f")
+mat("bob1", color="#c9a227")
+mat("bob2", color="#0d6b78")
+mat("bob3", color="#2f5a3a")
+mat("bob4", color="#e8dcc0")
+mat("bob5", color="#d98c7a")
+mat("bob6", color="#4a3a8a")
+mat("bob7", color="#e08a2a")
+
+# ---------- gros volumes ----------
+sol = box(6,4.85,0.1, at=(0,0.075,-0.1)) | mat("parquet_s", tex="../../kit/parquet.ftex", tile=1, origin=(0,0,0))
+mur_fond = box(6.2,0.1,2.6, at=(0,2.55,0), z0=0) | mat("papier_f", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e3c48f", motif="#cda56a")
+mur_gauche = box(0.1,5,2.6, at=(-3.05,0,0), z0=0) | mat("papier_g", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0))
+
+# lambris bleu canard, cimaise, plinthes
+lamb_g = box(0.02,5,1.0, at=(-2.99,0,0), z0=0) | mat("lambris", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+lamb_f = box(2.3,0.02,1.0, at=(1.85,2.49,0), z0=0) | mat("lambris")
+cim_g = box(0.05,5,0.04, at=(-2.975,0,0), z0=1.0) | mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+cim_f = box(2.3,0.05,0.04, at=(1.85,2.475,0), z0=1.0) | mat("cimaise")
+plin_g = box(0.04,5,0.1, at=(-2.96,0,0), z0=0) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+plin_f = box(2.3,0.04,0.1, at=(1.85,2.48,0), z0=0) | mat("plinthe")
+
+# tapis
+tapis = box(2.6,1.3,0.012, at=(-0.2,-0.9,0), z0=0) | bevel(top_rim,0.004) | mat("tapis", tex="../../kit/tissu.ftex", tile=0.5, tint="#7a2e2a", carreau=1, c2="#e3c48f") | allow("floating")
+
+# ---------- enseigne MERCERIE ----------
+cadre_ens = box(3.4,0.05,0.5, at=(-0.2,2.46,0), z0=2.1) | allow("floating") | bevel(all,0.01) | mat("cadre_e", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+enseigne = box(3.2,0.03,0.4, at=(-0.2,2.43,0), z0=2.15) | mat("ens", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", nom="MERCERIE", ar=8)
+
+# ---------- mur de tiroirs ----------
+caisson = union([
+  box(3.6,0.35,0.9, at=(-1.1,2.325,0), z0=0) | bevel(all,0.01),
+  box(3.6,0.35,1.25, at=(-1.1,2.325,0), z0=0.9) | bevel(all,0.01)
+]) | mat("caisson", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+portes = box(0.58,0.012,0.7, at=[(-2.55+0.6*(p), 2.144, 0) for p in range(6)], z0=0.1) | bevel(all,0.005) | mat("portes_b", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+poignees_b = box(0.02,0.02,0.1, at=[(-2.3+0.6*(p), 2.13, 0.45) for p in range(6)]) | mat("or")
+tiroirs = box(0.38,0.02,0.135, at=[(-2.7+0.4*(p%9), 2.14, 0.975+0.15*floor(p/9)) for p in range(72)]) | bevel(all,0.004) | mat("tiroir", tex="../../kit/bois_peint.ftex", tint="#a8643a", vary=1, t2="#c9a227", t3="#8a5a32")
+boutons_t = cyl(0.014,0.02,segs=8,axis=y, at=[(-2.7+0.4*(p%9), 2.12, 0.94+0.15*floor(p/9)) for p in range(72)]) | mat("or")
+etiq_t = box(0.22,0.004,0.055, at=[(-2.7+0.4*(p%9), 2.1245, 1.01+0.15*floor(p/9)) for p in range(72)]) | mat("tir_etiq", tex="../../kit/etiquettes.ftex", nom=["BOUTONS","FERMOIRS","ÉLASTIQUE","RUBANS","DENTELLE","AIGUILLES","ÉPINGLES"], encre=["#8a1d22","#2f5a3a","#0d6b78"], fond="#f1e6c8") | allow("floating")
+
+# ---------- bobines de fil : grand rack mural ----------
+def sp(k, x0, z0, y, nc, nr, dx, dz) = [(x0+dx*(p%nc), y, z0+dz*floor(p/nc)) for p in range(nc*nr) if (p%nc + 2*floor(p/nc))%8==k]
+def spa(x0, z0, y, nc, nr, dx, dz) = [(x0+dx*(p%nc), y, z0+dz*floor(p/nc)) for p in range(nc*nr)]
+
+planche_m = box(1.95,0.04,0.95, at=(1.95,2.44,0), z0=1.2) | bevel(all,0.008) | mat("planche", tex="../../kit/bois_peint.ftex", tint="#8a5a32")
+tablettes = box(1.95,0.12,0.02, at=[(1.95,2.38,1.238+0.17*j) for j in range(5)]) | mat("planche")
+
+cor0 = cyl(0.055,0.08,segs=10,axis=y, at=sp(0,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob0")
+cor1 = cyl(0.055,0.08,segs=10,axis=y, at=sp(1,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob1")
+cor2 = cyl(0.055,0.08,segs=10,axis=y, at=sp(2,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob2")
+cor3 = cyl(0.055,0.08,segs=10,axis=y, at=sp(3,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob3")
+cor4 = cyl(0.055,0.08,segs=10,axis=y, at=sp(4,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob4")
+cor5 = cyl(0.055,0.08,segs=10,axis=y, at=sp(5,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob5")
+cor6 = cyl(0.055,0.08,segs=10,axis=y, at=sp(6,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob6")
+cor7 = cyl(0.055,0.08,segs=10,axis=y, at=sp(7,1.1,1.3,2.38,12,5,0.15,0.17)) | mat("bob7")
+fl_av = cyl(0.062,0.008,segs=10,axis=y, at=spa(1.1,1.3,2.335,12,5,0.15,0.17)) | mat("bois_clair")
+fl_ar = cyl(0.062,0.008,segs=10,axis=y, at=spa(1.1,1.3,2.425,12,5,0.15,0.17)) | mat("bois_clair")
+
+# ---------- rouleaux de tissus debout ----------
+def rl(g) = [(-2.82+0.25*(p%2), -2.1+0.25*floor(p/2), 0) for p in range(14) if p%3==g]
+bac = box(0.62,1.9,0.08, at=(-2.69,-1.35,0), z0=0) | bevel(all,0.01) | mat("bac", tex="../../kit/bois_peint.ftex", tint="#8a5a32")
+tis0 = cyl(0.115,1.2,segs=12, at=rl(0), z0=0.08) | mat("tis0", tex="../../kit/tissu.ftex", tile=0.3, tint=["#7a2e2a","#0d6b78","#c9a227","#2f5a3a","#d98c7a"], carreau=[0,1,0,1,0], c2="#e8dcc0")
+tis1 = cyl(0.115,1.0,segs=12, at=rl(1), z0=0.08) | mat("tis1", tex="../../kit/tissu.ftex", tile=0.3, tint=["#d98c7a","#4a3a8a","#e8dcc0","#8a1d22","#0d6b78"], carreau=[1,0,0,1,0], c2="#7a2e2a")
+tis2 = cyl(0.115,0.85,segs=12, at=rl(2), z0=0.08) | mat("tis2", tex="../../kit/tissu.ftex", tile=0.3, tint=["#9fc3b0","#6e1a1f","#d79a4b","#1e1c1a"], carreau=[0,0,1,1], c2="#e8dcc0")
+ame0 = cyl(0.04,1.27,segs=8, at=rl(0), z0=0.08) | mat("carton")
+ame1 = cyl(0.04,1.07,segs=8, at=rl(1), z0=0.08) | mat("carton")
+ame2 = cyl(0.04,0.92,segs=8, at=rl(2), z0=0.08) | mat("carton")
+# bouts d'étoffe qui pendent devant chaque rouleau
+fold0 = box(0.13,0.012,0.38, at=[(p[0], p[1]-0.106, 0) for p in rl(0)], z0=0.9) | mat("tis0") | allow("floating")
+fold1 = box(0.13,0.012,0.34, at=[(p[0], p[1]-0.106, 0) for p in rl(1)], z0=0.74) | mat("tis1") | allow("floating")
+fold2 = box(0.13,0.012,0.3, at=[(p[0], p[1]-0.106, 0) for p in rl(2)], z0=0.63) | mat("tis2") | allow("floating")
+# étiquettes de rouleaux
+lab0 = box(0.1,0.004,0.06, at=[(p[0], p[1]-0.116, 0) for p in rl(0)], z0=0.55) | mat("lab0", tex="../../kit/etiquettes.ftex", nom=["SATIN","LIN","COTON","VELOURS","SOIE"], encre=["#8a1d22","#0d6b78","#1e1c1a"], fond="#f1e6c8") | allow("floating")
+lab1 = box(0.1,0.004,0.06, at=[(p[0], p[1]-0.116, 0) for p in rl(1)], z0=0.45) | mat("lab1", tex="../../kit/etiquettes.ftex", nom=["TWEED","DRAP","VICHY","LAINAGE","TOILE"], encre=["#2f5a3a","#8a1d22","#1e1c1a"], fond="#f1e6c8") | allow("floating")
+lab2 = box(0.1,0.004,0.06, at=[(p[0], p[1]-0.116, 0) for p in rl(2)], z0=0.4) | mat("lab2", tex="../../kit/etiquettes.ftex", nom=["COTON","FLANELLE","LIN","PERCALE"], encre=["#0d6b78","#8a1d22","#1e1c1a"], fond="#f1e6c8") | allow("floating")
+
+# ---------- comptoir ----------
+c_corps = box(2.6,0.7,0.9, at=(-0.5,0.4,0), z0=0) | bevel(all,0.01) | mat("c_corps", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+c_dessus = box(2.8,0.82,0.05, at=(-0.5,0.4,0), z0=0.9) | bevel(all,0.008) | mat("c_dessus", tex="../../kit/parquet.ftex", tile=0.8, tint="#b5773c") | allow("floating")
+c_pann = box(0.46,0.012,0.58, at=[(-1.6+0.55*p, 0.044, 0.45) for p in range(5)]) | bevel(all,0.003) | mat("c_pann", tex="../../kit/bois_peint.ftex", tint="#3f7a4f")
+c_socle = box(2.55,0.04,0.08, at=(-0.5,0.03,0), z0=0) | mat("c_socle", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+sal_c = box(2.6,0.002,0.4, at=(-0.5,0.0075,0), z0=0.0) | mat("salete", tex="../../kit/salete.ftex", force=0.6) | allow("floating")
+
+# tapis de coupe vert + mètre ruban déroulé + ciseaux (gros, groupés)
+coupe = box(1.35,0.56,0.008, at=(-1.125,0.4,0), z0=0.95) | bevel(top_rim,0.002) | mat("coupe", tex="../../kit/tissu.ftex", tile=0.1, tint="#2f5a3a", carreau=1, c2="#9fc3b0") | allow("floating")
+metre = box(0.95,0.08,0.005, at=(-1.275,0.62,0), z0=0.958) | mat("jaune_ruban") | allow("floating")
+ticks = box(0.004,0.032,0.002, at=[(-1.74+0.02*p,0.6,0) for p in range(47)], z0=0.963) | mat("encre") | allow("floating")
+ticks_l = box(0.006,0.055,0.002, at=[(-1.74+0.1*p,0.62,0) for p in range(10)], z0=0.963) | mat("encre") | allow("floating")
+rouleau_m = cyl(0.11,0.06,segs=14, at=(-0.69,0.6,0), z0=0.958) | mat("jaune_ruban") | allow("floating")
+rouleau_t = cyl(0.115,0.012,segs=14, at=(-0.69,0.6,0), z0=1.008) | mat("or") | allow("floating")
+rouleau_c = cyl(0.035,0.07,segs=8, at=(-0.69,0.6,0), z0=0.958) | mat("carton") | allow("floating")
+
+def lame(s) = extrude2d([(-0.08,s*-0.012),(0.0,s*-0.01),(0.24,s*0.012),(0.24,s*0.017),(0.0,s*0.008),(-0.08,s*0.012)], 0, 0.012)
+cis_lames = union([lame(1), lame(-1) | move(0,0,0.012)]) | scale(2,2,2) | move(-1.4,0.38,0.958) | mat("acier") | allow("floating")
+cis_anneaux = union([
+  torus(0.032,0.011,segs=14,rings=6, at=(-0.115,-0.03,0.012)),
+  torus(0.032,0.011,segs=14,rings=6, at=(-0.115,0.03,0.012))
+]) | scale(2,2,2) | move(-1.4,0.38,0.958) | mat("poignee") | allow("floating")
+
+# bocaux de boutons
+_jarre = revolve([(0,0),(0.11,0),(0.125,0.025),(0.125,0.25),(0.09,0.29),(0.09,0.31),(0,0.31)], segs=14, smooth=true)
+def bt(cx) = [(cx+0.085*sqrt((p+0.5)/16)*cos(p*2.4), 0.5+0.085*sqrt((p+0.5)/16)*sin(p*2.4), 0.985+0.05*floor(p/5)) for p in range(16)]
+jar_a = _jarre | move(0.0,0.5,0.95) | mat("verre_j")
+jar_b = _jarre | move(0.28,0.5,0.95) | mat("verre_j")
+jar_c = _jarre | move(0.56,0.5,0.95) | mat("verre_j")
+couvercles = cyl(0.095,0.04,segs=12, at=[(0.0,0.5,1.27),(0.28,0.5,1.27),(0.56,0.5,1.27)]) | mat("couv", tex="../../kit/bois_peint.ftex", tint="#c9a227", vary=1, t2="#8a1d22", t3="#0d6b78")
+bt_a = sphere(0.03,segs=8,rings=4, at=bt(0.0)) | mat("bt_a", color="#8a1d22", roughness=0.4)
+bt_b = sphere(0.03,segs=8,rings=4, at=bt(0.28)) | mat("bt_b", color="#e8dcc0", roughness=0.3)
+bt_c = sphere(0.03,segs=8,rings=4, at=bt(0.56)) | mat("bt_c", color="#0d6b78", roughness=0.4)
+etiq_b = box(0.15,0.004,0.1, at=[(0.0,0.372,1.09),(0.28,0.372,1.09),(0.56,0.372,1.09)]) | mat("bocal_etiq", tex="../../kit/etiquettes.ftex", nom=["NACRE","BOIS","CUIR"], encre=["#8a1d22","#2f5a3a","#0d6b78"]) | allow("floating")
+oj1 = box(0.38,0.38,0.002, at=(0.0,0.5,0), z0=0.953) | mat("ombre_r", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+oj2 = box(0.38,0.38,0.002, at=(0.28,0.5,0), z0=0.953) | mat("ombre_r") | allow("floating")
+oj3 = box(0.38,0.38,0.002, at=(0.56,0.5,0), z0=0.953) | mat("ombre_r") | allow("floating")
+
+# ---------- mannequin de couture ----------
+mx = 2.2
+my = -0.6
+buste = revolve([(0,0.95),(0.14,0.95),(0.19,1.02),(0.15,1.2),(0.185,1.38),(0.17,1.5),(0.09,1.58),(0.05,1.6),(0.045,1.66),(0,1.68)], segs=16, smooth=true) | scale(1.1,0.75,1) | move(mx,my,0) | mat("buste", tex="../../kit/tissu.ftex", tile=0.25, tint="#d8c8a0", carreau=0) | allow("floating")
+mannequin_pole = cyl(0.02,0.9,segs=8, at=(mx,my,0), z0=0.06) | mat("pole", tex="../../kit/metal_peint.ftex", tint="#1e1c1a") | allow("floating")
+mannequin_pied = box(0.2,0.06,0.05, at=(0,0,0), z0=0.0) | radial(3, r=0.17) | move(mx,my,0) | mat("pied_m", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+mannequin_cap = sphere(0.05,segs=8,rings=5, at=(mx,my,1.68)) | mat("bois_clair") | allow("floating")
+mannequin_ruban = union([torus(0.06,0.007,segs=14,rings=5, at=(0,0,1.58)) | scale(1.1,0.75,1), torus(0.152,0.007,segs=16,rings=5, at=(0,0,1.2)) | scale(1.1,0.75,1)]) | move(mx,my,0) | mat("jaune_ruban") | allow("floating")
+
+# ---------- machine à coudre sur sa table ----------
+sx = 1.45
+sy = 1.95
+t_dessus = box(1.1,0.6,0.04, at=(sx,sy,0), z0=0.73) | bevel(all,0.006) | mat("t_dessus", tex="../../kit/bois_peint.ftex", tint="#8a5a32")
+t_pieds = box(0.07,0.07,0.73, at=[(sx-0.5,sy-0.24,0),(sx+0.5,sy-0.24,0),(sx-0.5,sy+0.24,0),(sx+0.5,sy+0.24,0)], z0=0) | mat("t_pieds", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+t_pedale = box(0.9,0.04,0.03, at=(sx,sy-0.24,0), z0=0.2) | mat("t_pieds")
+mach = union([
+  box(0.55,0.2,0.035, at=(0,0,0), z0=0) | bevel(all,0.006),
+  box(0.12,0.16,0.33, at=(0.2,0,0), z0=0.035) | bevel(all,0.01),
+  box(0.5,0.16,0.1, at=(0,0,0), z0=0.265) | bevel(all,0.012),
+  box(0.1,0.14,0.2, at=(-0.22,0,0), z0=0.165) | bevel(all,0.008)
+]) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("machine", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+roue = cyl(0.085,0.04,segs=12,axis=x, at=(0.3,0,0.31)) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("acier")
+aiguille = cyl(0.005,0.1,segs=6, at=(-0.22,-0.02,0.11)) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("acier")
+fil_bob = cyl(0.03,0.055,segs=10, at=(0.05,0,0.43)) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("bob0")
+fil_axe = cyl(0.006,0.07,segs=6, at=(0.05,0,0.4)) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("acier")
+fil = tube([(0.05,0,0.46),(-0.1,-0.04,0.4),(-0.22,-0.05,0.35),(-0.22,-0.03,0.13)], r=0.003) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("bob0")
+tissu_c = box(0.34,0.24,0.012, at=(-0.25,-0.12,0), z0=0) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("chute", tex="../../kit/tissu.ftex", tile=0.2, tint="#d98c7a", carreau=1, c2="#e8dcc0")
+bande_or = box(0.36,0.003,0.02, at=(0,-0.0825,0.3)) | scale(1.3,1.3,1.3) | move(sx,sy,0.77) | mat("or") | allow("floating")
+
+# ---------- tabourets de comptoir ----------
+def tabouret(x, y) = union([cyl(0.17,0.05,segs=10, at=(x,y,0), z0=0.55) | bevel(all,0.008), cyl(0.03,0.5,segs=8, at=(x,y,0), z0=0.05), cyl(0.2,0.05,segs=10, at=(x,y,0), z0=0)])
+tab_a = tabouret(-1.3,-0.5) | mat("tabouret", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+tab_b = tabouret(-0.3,-0.5) | mat("tabouret2", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+om8 = box(0.6,0.6,0.002, at=[(-1.3,-0.5,0),(-0.3,-0.5,0)], z0=0.001) | mat("ombre_r") | allow("floating")
+
+# ---------- pelotes de laine en panier (gros, avec fils enroulés) ----------
+bx = -1.7
+by = -1.9
+panier = revolve([(0,0),(0.3,0),(0.4,0.34),(0.36,0.34),(0.28,0.05),(0,0.05)], segs=12) | move(bx,by,0) | mat("panier", tex="../../kit/tissu.ftex", tile=0.1, tint="#b5773c", carreau=1, c2="#6b3a24")
+panier_bord = torus(0.38,0.018,segs=12,rings=4, at=(bx,by,0.34)) | mat("bois_clair") | allow("floating")
+anse = arc_tube(center=(bx,by,0.34), rx=0.38, rz=0.4, start=0, end=180, r=0.016) | mat("bois_clair") | allow("floating")
+def pelote(x,y,z) = union([sphere(0.13,segs=10,rings=6, at=(x,y,z)), torus(0.134,0.013,segs=14,rings=4, at=(x,y,z), rot=(70,0,25)), torus(0.134,0.013,segs=14,rings=4, at=(x,y,z), rot=(110,20,80))])
+pelotes = union([
+  pelote(bx+0.17,by,0.38), pelote(bx-0.09,by+0.15,0.38), pelote(bx-0.09,by-0.15,0.38), pelote(bx+0.02,by,0.42),
+  pelote(bx+0.04,by-0.08,0.54), pelote(bx-0.09,by+0.07,0.52), pelote(-1.0,-1.85,0.13), pelote(-0.78,-2.0,0.13)
+]) | mat("laine", tex="../../kit/tissu.ftex", tile=0.12, tint=["#b5322f","#c9a227","#0d6b78","#e8dcc0","#d98c7a","#2f5a3a","#4a3a8a","#e08a2a"], carreau=0)
+laine_fil = tube([(bx+0.28,by-0.1,0.4),(bx+0.45,by-0.3,0.2),(bx+0.55,by-0.35,0.014),(-1.2,-2.0,0.014),(-1.0,-1.98,0.1)], r=0.012, smooth=true) | mat("laine_fil", color="#b5322f", roughness=0.9) | allow("floating")
+aiguilles = union([cyl(0.01,0.6,segs=6, at=(bx+0.05,by-0.05,0.6), rot=(0,35,10)), cyl(0.01,0.6,segs=6, at=(bx+0.07,by-0.02,0.6), rot=(0,20,-15))]) | mat("bois_clair") | allow("floating")
+bouts_aig = sphere(0.025,segs=6,rings=4, at=[(bx+0.22,by-0.01,0.84),(bx+0.19,by+0.04,0.86)]) | mat("poignee") | allow("floating")
+
+# ---------- caisse de tissus pliés ----------
+cx = 1.6
+cy = -1.2
+caisse = union([
+  box(0.6,0.05,0.3, at=(cx,cy-0.2,0), z0=0) | bevel(all,0.008),
+  box(0.6,0.05,0.3, at=(cx,cy+0.2,0), z0=0) | bevel(all,0.008),
+  box(0.05,0.4,0.3, at=(cx-0.275,cy,0), z0=0) | bevel(all,0.008),
+  box(0.05,0.4,0.3, at=(cx+0.275,cy,0), z0=0) | bevel(all,0.008),
+  box(0.5,0.35,0.03, at=(cx,cy,0), z0=0.03)
+]) | mat("caisse", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+plis = union([
+  box(0.5,0.36,0.07, at=(cx,cy,0.285)) | bevel(all,0.01),
+  box(0.48,0.34,0.07, at=(cx+0.01,cy,0.355)) | bevel(all,0.01),
+  box(0.46,0.34,0.07, at=(cx-0.01,cy,0.425)) | bevel(all,0.01),
+  box(0.44,0.32,0.07, at=(cx,cy,0.495)) | bevel(all,0.01)
+]) | mat("plis", tex="../../kit/tissu.ftex", tile=0.2, tint=["#0d6b78","#d98c7a","#c9a227","#7a2e2a"], carreau=[1,0,1,0], c2="#e8dcc0")
+
+# ---------- décors muraux ----------
+aff = box(0.004,0.7,0.9, at=(-2.995,-1.0,1.85)) | mat("affiche1", tex="../../kit/affiche.ftex", nom="COUTURE", motif=2, fond="#e3c48f", encre="#6e1a1f", accent="#0d6b78") | allow("floating")
+aff2 = box(0.004,0.5,0.7, at=(-2.995,0.0,1.85)) | mat("affiche2", tex="../../kit/affiche.ftex", nom="LAINE", motif=1, fond="#9fc3b0", encre="#1e1c1a") | allow("floating")
+aff3 = box(0.004,0.45,0.6, at=(-2.995,1.2,1.9)) | mat("affiche3", tex="../../kit/affiche.ftex", nom="MODE", motif=3, fond="#d98c7a", encre="#1e1c1a", accent="#f1d27a") | allow("floating")
+
+# ---------- salissure, usure, lumière, ombres de contact ----------
+sal_g = box(0.002,5,0.5, at=(-2.947,0,0.25)) | mat("salete") | allow("floating")
+sal_f = box(2.3,0.002,0.4, at=(1.85,2.477,0.2)) | mat("salete") | allow("floating")
+# murs : bandes hautes, taches qui coulent, ombres sous les rebords
+wg_top = box(0.002,5,0.35, at=(-2.990,0,2.425)) | mat("salete_h", tex="../../kit/salete.ftex", force=0.5, haut=1) | allow("floating")
+wf_top = box(2.3,0.002,0.35, at=(1.85,2.497,2.425)) | mat("salete_h") | allow("floating")
+wg_t1 = box(0.002,0.7,0.8, at=(-2.990,0.75,1.5)) | mat("tache", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+wg_t2 = box(0.002,0.8,0.9, at=(-2.997,-2.0,1.6)) | mat("tache") | allow("floating")
+wg_t3 = box(0.002,0.6,1.0, at=(-2.997,1.85,1.5)) | mat("tache") | allow("floating")
+wf_ombre = box(2.1,0.002,0.35, at=(1.95,2.497,1.1)) | mat("ombre", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+wg_coin = box(0.002,0.5,0.9, at=(-2.997,2.2,2.1)) | mat("ombre") | allow("floating")
+wf_pied = box(0.8,0.002,0.3, at=(2.6,2.497,0.15)) | mat("salete") | allow("floating")
+# lumière sur le mur et le sol (venue du côté ouvert)
+lum_g = box(0.002,1.6,1.3, at=(-2.990,-1.3,1.7)) | mat("lumiere", tex="../../kit/lumiere.ftex", force=0.3) | allow("floating")
+# usure du parquet (taches douces)
+usure1 = box(2.4,0.9,0.002, at=(-0.4,-0.7,0), z0=0.0012) | mat("tache") | allow("floating")
+usure2 = box(1.4,0.9,0.002, at=(1.2,0.3,0), z0=0.0012) | mat("tache") | allow("floating")
+om1 = box(4.2,1.1,0.002, at=(-0.5,0.4,0), z0=0.001) | mat("ombre") | allow("floating")
+om2 = box(0.9,2.7,0.002, at=(-2.69,-1.35,0), z0=0.001) | mat("ombre") | allow("floating")
+om3 = box(0.9,0.9,0.002, at=(2.2,-0.6,0), z0=0.001) | mat("ombre_r") | allow("floating")
+om4 = box(1.8,1.0,0.002, at=(1.45,1.95,0), z0=0.001) | mat("ombre") | allow("floating")
+om6 = box(1.2,1.2,0.002, at=(-1.7,-1.9,0), z0=0.001) | mat("ombre_r") | allow("floating")
+om7 = box(5.8,0.5,0.002, at=(-1.1,2.3,0), z0=0.001) | mat("ombre") | allow("floating")
+om9 = box(0.95,0.8,0.002, at=(1.6,-1.2,0), z0=0.001) | mat("ombre") | allow("floating")
+om10 = box(0.4,0.4,0.002, at=(-1.0,-1.85,0), z0=0.001) | mat("ombre_r") | allow("floating")
+om11 = box(0.4,0.4,0.002, at=(-0.78,-2.0,0), z0=0.001) | mat("ombre_r") | allow("floating")

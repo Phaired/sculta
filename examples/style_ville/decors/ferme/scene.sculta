@@ -1,0 +1,377 @@
+// Cour de ferme 13 x 10 m, vue principale depuis -Y
+def bx(sx,sy,sz,x,y,z) = box(sx,sy,sz, at=(x,y,0), z0=z) | bevel(all,0.01)
+def fl(sx,sy,sz,x,y,z) = box(sx,sy,sz, at=(x,y,0), z0=z)
+
+// ---- matériaux
+mat("terre", tex="size 512 tile; n = fbm(uv*vec(40,40)); m = fbm(uv*vec(6,6)); c = smoothstep(0.64,0.72,fbm(uv*vec(22,22))); fl = smoothstep(0.55,0.7,fbm(uv*vec(3,3)+vec(5,1))); base = mix(rgb(0.56,0.42,0.27), rgb(0.42,0.3,0.19), m)*(0.82+0.34*n); base = mix(base, rgb(0.66,0.6,0.5), c*0.55); base = mix(base, rgb(0.33,0.24,0.15), fl*0.35); rough = 0.95", tile=2)
+mat("herbe", tex="../../kit/gazon.ftex", tint="#7fa75a", tile=2)
+mat("pierre_m", tex="../../kit/pierre.ftex", tint="#c2b08e", tile=1)
+mat("pierre_g", tex="../../kit/pierre.ftex", tint="#aa9a7c", tile=1)
+mat("pierre_p", tex="../../kit/pierre.ftex", tint="#9c9482", tile=0.8)
+mat("tuile_m", tex="../../kit/tuiles.ftex", tint="#b5532f", tile=1)
+mat("tuile_g", tex="../../kit/tuiles.ftex", tint="#9b4a2c", tile=1)
+mat("brique_c", tex="../../kit/brique.ftex", tint="#8a4a30", tile=1)
+mat("bois_porte", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+mat("bois_volet", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+mat("bois_borde", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("bois_chariot", tex="../../kit/bois_peint.ftex", tint="#9a6a38")
+mat("bois_clot", tex="../../kit/bois_peint.ftex", tint="#8a7a62")
+mat("bois_niche", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("bois_clair", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+mat("tracteur", tex="../../kit/metal_peint.ftex", tint="#a3261c")
+mat("tracteur_j", tex="../../kit/metal_peint.ftex", tint="#d8c38a")
+mat("fer_peint", tex="../../kit/metal_peint.ftex", tint="#3a3a3a")
+mat("roue", tex="../../kit/pneu.ftex")
+mat("vitre_f", tex="../../kit/vitre.ftex")
+mat("foin", tex="size 256 tile; s = fbm(uv*vec(3,70)); t = fbm(uv*vec(20,20)); base = mix(rgb(0.72,0.56,0.2), rgb(0.93,0.8,0.4), s)*(0.85+0.25*t); rough = 0.95", tile=0.5)
+mat("fumier", tex="size 256 tile; s = fbm(uv*vec(14,14)); f = smoothstep(0.6,0.75,fbm(uv*vec(40,6))); base = mix(rgb(0.22,0.14,0.08)*(0.7+0.6*s), rgb(0.8,0.65,0.3), f*0.35); rough = 1", tile=0.8)
+mat("ombre", tex="../../kit/ombre.ftex")
+mat("ombre_r", tex="../../kit/ombre.ftex", rond=1, force=0.7)
+mat("salete_b", tex="../../kit/salete.ftex")
+mat("salete_h", tex="../../kit/salete.ftex", haut=1)
+mat("eau", color="#2a4a55", roughness=0.08)
+mat("noir", color="#1e1c1a")
+mat("rouge_p", color="#b02a2a")
+mat("bec", color="#d8a030")
+mat("poule_b", color="#e8e0cc")
+mat("poule_r", color="#9a5a2c")
+mat("poule_n", color="#4a3020")
+mat("chien", color="#d19a58")
+mat("chien_f", color="#6a4524")
+mat("corde", color="#8a7448")
+mat("phare", color="#301000", emissive=(1,0.9,0.5), emissive_strength=1)
+mat("acier", color="#8a8a86", metallic=0.6, roughness=0.4)
+mat("seau_m", color="#7a8088", metallic=0.5, roughness=0.5)
+mat("crochet", color="#3a3a3a")
+
+mat("paves_c", tex="../../kit/paves_rue.ftex", tint="#a8a090", tile=1)
+mat("ornière", tex="../../kit/ombre.ftex", force=0.4)
+mat("lum", tex="../../kit/lumiere.ftex", force=0.4)
+mat("chien_p", color="#ece4d2")
+mat("alu", color="#b8bcbc", metallic=0.7, roughness=0.35)
+mat("jaune_p", color="#c9a227")
+mat("caout", color="#2a2826")
+mat("lampe", color="#301000", emissive=(1,0.9,0.5), emissive_strength=1)
+mat("poule_c", color="#c23a2a")
+// ---- sol : terre battue + herbe (resserré)
+sol = box(13,7.2,0.1, at=(0,-1.1,-0.05)) | mat("terre")
+herbe1 = box(3.4,0.6,0.03, at=(-4.8,-4.4,0.015)) | mat("herbe")
+herbe2 = box(3.2,0.6,0.03, at=(4.9,-4.4,0.015)) | mat("herbe")
+herbe3 = box(0.7,5.6,0.03, at=(-6.15,-1.7,0.015)) | mat("herbe")
+herbe4 = box(0.7,5.4,0.03, at=(6.15,-1.6,0.015)) | mat("herbe")
+herbe5 = box(1.9,1.9,0.03, at=(-5.4,-0.5,0.015)) | mat("herbe")
+herbe6 = box(13,0.3,0.03, at=(0,2.35,0.015)) | mat("herbe")
+tache1 = box(2.6,1.8,0.004, at=(0.6,-0.1,0.001)) | mat("ombre_r")
+tache2 = box(3.0,1.6,0.004, at=(-2.4,-2.9,0.001)) | mat("ombre_r")
+orn1 = box(8,0.32,0.004, at=(-0.6,-0.85,0.003)) | mat("ornière") | allow("floating")
+orn2 = box(8,0.32,0.004, at=(-0.6,-2.4,0.0005)) | mat("ornière") | allow("floating")
+flaque = cyl(0.9,0.006, segs=16, at=(3.2,-3.6,0.004)) | scale(1,0.55,1) | move(0,-0.4,0) | mat("eau")
+flaque2 = cyl(0.5,0.006, segs=12, at=(-1.0,-3.3,0.004)) | scale(1,0.6,1) | mat("eau")
+# aire pavée devant la maison et la grange
+aire = box(13,1.2,0.03, at=(0,1.6,0.015)) | bevel(top_rim,0.005) | mat("paves_c")
+lum1 = box(2.4,2.4,0.003, at=(-5.2,1.3,0.036)) | mat("lum") | allow("floating")
+lum2 = box(3.4,2.6,0.003, at=(2.65,1.2,0.036)) | mat("lum") | allow("floating")
+lum3 = box(4.0,3.0,0.003, at=(0.3,-0.2,0.004)) | mat("lum") | allow("floating")
+cail = union([bx(0.16,0.11,0.06, p[0],p[1],0) | mat("pierre_p") for p in [(-0.8,0.2),(1.4,-0.1),(-1.9,-0.5),(2.9,-0.4),(0.2,-2.7),(-3.4,-2.5),(1.9,-2.9),(-0.1,-0.3),(4.0,-3.9),(-2.2,-4.0),(0.9,-4.2),(-5.5,0.4),(5.5,-0.6),(2.6,-3.6)]])
+paille_s = union([bx(0.3,0.04,0.02, p[0],p[1],0) | mat("foin") | rot(0,0,p[2]) for p in [(0.2,-1.0,20),(-1.3,0.1,-40),(2.4,0.9,70),(3.2,-0.3,5),(-3.0,-0.7,-15),(0.6,-3.2,50)]])
+
+// ---- corps de ferme (maison) et grange en pierre
+maison = box(6.5,2.8,3.4, at=(-2.75,3.6,1.7)) | mat("pierre_m")
+grange = box(5.5,2.8,4.2, at=(3.25,3.6,2.1)) | mat("pierre_g")
+soub_m = box(6.5,0.06,0.5, at=(-2.75,2.17,0.25)) | mat("pierre_p") | allow("floating")
+soub_g = box(5.5,0.06,0.5, at=(3.25,2.17,0.25)) | mat("pierre_p") | allow("floating")
+def toit(cx,L,h,m) = union([
+  box(L,2.0,0.1, rot=(32,0,0), at=(cx,2.75,h+0.48)) | mat(m),
+  box(L,2.0,0.1, rot=(-32,0,0), at=(cx,4.45,h+0.48)) | mat(m),
+  box(L,0.22,0.12, at=(cx,3.6,h+1.04)) | mat(m)
+])
+toit_m = toit(-2.75,7.1,3.4,"tuile_m")
+toit_g = toit(3.25,6.1,4.2,"tuile_g")
+def pignon(x,h,m) = extrude2d([(-1.4,0),(1.4,0),(0,0.9)], 0, 0.4) | rot(90,0,90) | move(x,3.6,h) | mat(m)
+pi_m = pignon(-6.0,3.4,"pierre_m")
+pi_g1 = pignon(0.5,4.2,"pierre_g")
+pi_g2 = pignon(5.6,4.2,"pierre_g")
+chem = box(0.65,0.65,1.3, at=(-4.4,3.95,4.45)) | mat("brique_c")
+chem_c = box(0.8,0.8,0.1, at=(-4.4,3.95,5.15)) | mat("pierre_p")
+
+// fenêtres (volets verts ouverts, appui, croisillons)
+def fen(x,z) = union([
+  box(1.06,0.06,1.36, at=(x,2.17,z)) | mat("bois_clair"),
+  box(0.9,0.02,1.2, at=(x,2.14,z)) | mat("vitre_f"),
+  box(0.04,0.03,1.2, at=(x,2.12,z)) | mat("bois_clair"),
+  box(0.9,0.03,0.04, at=(x,2.12,z)) | mat("bois_clair"),
+  box(1.3,0.16,0.07, at=(x,2.12,z-0.72)) | mat("pierre_p"),
+  box(0.42,0.05,1.38, at=(x-0.78,2.12,z)) | mat("bois_volet"),
+  box(0.42,0.05,1.38, at=(x+0.78,2.12,z)) | mat("bois_volet")
+])
+def fen_p(x,z) = union([
+  box(0.84,0.06,0.9, at=(x,2.17,z)) | mat("bois_clair"),
+  box(0.68,0.02,0.74, at=(x,2.14,z)) | mat("vitre_f"),
+  box(0.04,0.03,0.74, at=(x,2.12,z)) | mat("bois_clair"),
+  box(1.0,0.12,0.06, at=(x,2.12,z-0.48)) | mat("pierre_p")
+])
+f1 = fen(-3.2,1.45)
+f2 = fen(-1.2,1.45)
+f3 = fen_p(-3.2,2.75)
+f4 = fen_p(-1.2,2.75)
+f5 = fen_p(-5.2,2.75)
+// porte de la maison
+porte_c = box(1.2,0.07,2.3, at=(-5.2,2.16,1.15)) | mat("bois_clair")
+porte = box(0.96,0.05,2.1, at=(-5.2,2.12,1.05)) | mat("bois_borde")
+porte_v = box(0.5,0.02,0.5, at=(-5.2,2.085,1.55)) | mat("vitre_f")
+porte_p = sphere(0.035, segs=8, rings=4, at=(-4.8,2.07,1.0)) | mat("acier")
+marche = box(1.6,0.6,0.18, at=(-5.2,1.9,0.09)) | mat("pierre_p")
+
+// porte de grange : deux vantaux, cadre, croix, ferrures
+gr_cadre = box(3.3,0.08,3.1, at=(2.65,2.16,1.55)) | mat("bois_clair")
+gr_g = box(1.45,0.06,2.9, at=(1.92,2.11,1.45)) | mat("bois_porte")
+gr_d = box(1.45,0.06,2.9, at=(3.38,2.11,1.45)) | mat("bois_porte")
+gr_fente = box(0.03,0.02,2.9, at=(2.65,2.075,1.45)) | mat("noir")
+def croix(x) = union([
+  box(1.6,0.05,0.12, rot=(0,58,0), at=(x,2.07,1.45)) | mat("bois_clair"),
+  box(1.6,0.05,0.12, rot=(0,-58,0), at=(x,2.07,1.45)) | mat("bois_clair"),
+  box(1.3,0.05,0.1, at=(x,2.07,0.6)) | mat("fer_peint"),
+  box(1.3,0.05,0.1, at=(x,2.07,2.3)) | mat("fer_peint")
+])
+gr_x1 = croix(1.92)
+gr_x2 = croix(3.38)
+gr_hay = box(1.1,0.06,1.0, at=(2.65,2.14,3.55)) | mat("bois_porte")
+gr_hay2 = box(1.3,0.08,1.2, at=(2.65,2.18,3.55)) | mat("bois_clair")
+gr_hay3 = box(1.0,0.04,0.9, at=(2.65,2.12,3.55)) | mat("noir")
+gr_poulie = box(0.12,0.9,0.12, at=(2.65,1.75,4.15)) | mat("bois_porte")
+// salissure au pied des murs et sous les fenêtres
+sal1 = box(6.5,0.003,0.7, at=(-2.75,2.145,0.35)) | mat("salete_b") | allow("floating")
+sal2 = box(5.5,0.003,0.7, at=(3.25,2.145,0.35)) | mat("salete_b") | allow("floating")
+sal3 = box(1.0,0.003,0.8, at=(-3.2,2.1,0.65)) | mat("salete_h") | allow("floating")
+sal4 = box(1.0,0.003,0.8, at=(-1.2,2.1,0.65)) | mat("salete_h") | allow("floating")
+
+// ---- tracteur rouge années 60 (nez vers +x), construit centré
+def bb(sx,sy,sz,x,y,z,r=0.03) = box(sx,sy,sz, at=(x,y,0), z0=z) | bevel(all,r,segs=2)
+_trc = union([
+  bx(2.0,0.5,0.28, 0,0,0.5) | mat("fer_peint"),
+  bb(1.15,0.6,0.5, 0.78,0,0.7) | mat("tracteur"),
+  bx(1.05,0.04,0.12, 0.78,0.31,0.95) | mat("tracteur_j"),
+  bx(1.05,0.04,0.12, 0.78,-0.31,0.95) | mat("tracteur_j"),
+  bx(0.06,0.52,0.46, 1.38,0,0.76) | mat("acier"),
+  bx(0.03,0.04,0.4, 1.42,0.16,0.78) | mat("noir"),
+  bx(0.03,0.04,0.4, 1.42,-0.16,0.78) | mat("noir"),
+  bx(0.03,0.04,0.4, 1.42,0,0.78) | mat("noir"),
+  bb(0.62,0.6,0.62, -0.3,0,0.8) | mat("tracteur"),
+  bb(0.5,0.42,0.18, -0.55,0,1.42, 0.04) | mat("noir"),
+  bb(0.1,0.42,0.4, -0.78,0,1.5, 0.03) | mat("noir"),
+  bb(0.34,0.5,0.22, 0.28,0,1.15, 0.05) | mat("tracteur"),
+  cyl(0.035,0.4, segs=8, at=(0.12,0,0), z0=1.2) | mat("fer_peint"),
+  torus(0.2,0.03, segs=12, rings=6, rot=(20,0,0), at=(0.12,0,1.62)) | mat("noir"),
+  cyl(0.05,0.9, segs=8, at=(1.05,0.2,0), z0=1.25) | mat("fer_peint"),
+  cyl(0.09,0.05, segs=8, at=(1.05,0.2,0), z0=2.12) | mat("fer_peint"),
+  bx(1.0,0.28,0.06, -0.45,0.74,1.3) | mat("tracteur"),
+  bx(1.0,0.28,0.06, -0.45,-0.74,1.3) | mat("tracteur"),
+  bx(0.24,0.28,0.06, 0.12,0.74,1.22) | mat("tracteur"),
+  bx(0.24,0.28,0.06, 0.12,-0.74,1.22) | mat("tracteur"),
+  cyl(0.66,0.38, segs=16, axis=y, at=(-0.45,0.74,0.66)) | mat("roue"),
+  cyl(0.66,0.38, segs=16, axis=y, at=(-0.45,-0.74,0.66)) | mat("roue"),
+  cyl(0.34,0.42, segs=10, axis=y, at=(-0.45,0.74,0.66)) | mat("tracteur"),
+  cyl(0.34,0.42, segs=10, axis=y, at=(-0.45,-0.74,0.66)) | mat("tracteur"),
+  cyl(0.1,0.46, segs=8, axis=y, at=(-0.45,0.74,0.66)) | mat("acier"),
+  cyl(0.1,0.46, segs=8, axis=y, at=(-0.45,-0.74,0.66)) | mat("acier"),
+  cyl(0.42,0.26, segs=12, axis=y, at=(1.0,0.52,0.42)) | mat("roue"),
+  cyl(0.42,0.26, segs=12, axis=y, at=(1.0,-0.52,0.42)) | mat("roue"),
+  cyl(0.19,0.3, segs=8, axis=y, at=(1.0,0.52,0.42)) | mat("tracteur_j"),
+  cyl(0.19,0.3, segs=8, axis=y, at=(1.0,-0.52,0.42)) | mat("tracteur_j"),
+  cyl(0.05,1.0, segs=8, axis=y, at=(1.0,0,0.42)) | mat("fer_peint"),
+  cyl(0.1,0.08, segs=10, axis=x, at=(1.44,0.22,1.0)) | mat("acier"),
+  cyl(0.1,0.08, segs=10, axis=x, at=(1.44,-0.22,1.0)) | mat("acier"),
+  cyl(0.075,0.1, segs=10, axis=x, at=(1.46,0.22,1.0)) | mat("phare"),
+  cyl(0.075,0.1, segs=10, axis=x, at=(1.46,-0.22,1.0)) | mat("phare"),
+  bx(0.5,0.12,0.1, -1.1,0,0.4) | mat("fer_peint"),
+  cyl(0.05,0.12, segs=8, at=(-1.3,0,0), z0=0.36) | mat("acier"),
+  bx(0.04,0.1,0.07, -0.8,0.26,0.82) | mat("rouge_p"),
+  bx(0.04,0.1,0.07, -0.8,-0.26,0.82) | mat("rouge_p")
+]) | scale(1.2,1.2,1.2)
+tr = _trc | move(-2.9,-1.7,0)
+
+// ---- charrette
+def roue_c(x,y) = union([
+  cyl(0.46,0.06, segs=12, axis=y, at=(x,y,0.46)) | mat("fer_peint"),
+  box(0.92,0.09,0.08, at=(x,y,0.46)) | mat("bois_chariot"),
+  box(0.92,0.09,0.08, rot=(0,60,0), at=(x,y,0.46)) | mat("bois_chariot"),
+  box(0.92,0.09,0.08, rot=(0,-60,0), at=(x,y,0.46)) | mat("bois_chariot"),
+  cyl(0.09,0.14, segs=8, axis=y, at=(x,y,0.46)) | mat("bois_porte")
+])
+def charrette(x,y) = union([
+  bx(2.0,1.0,0.08, x,y,0.62) | mat("bois_chariot"),
+  bx(2.0,0.06,0.38, x,y+0.5,0.7) | mat("bois_chariot"),
+  bx(2.0,0.06,0.38, x,y-0.5,0.7) | mat("bois_chariot"),
+  bx(0.06,1.0,0.38, x+1.0,y,0.7) | mat("bois_chariot"),
+  bx(0.06,1.0,0.38, x-1.0,y,0.7) | mat("bois_chariot"),
+  cyl(0.04,1.5, segs=8, axis=y, at=(x,y,0.46)) | mat("fer_peint"),
+  roue_c(x,y+0.72),
+  roue_c(x,y-0.72),
+  box(1.9,0.07,0.07, rot=(0,-9,0), at=(x-1.9,y+0.35,0.58)) | mat("bois_porte"),
+  box(1.9,0.07,0.07, rot=(0,-9,0), at=(x-1.9,y-0.35,0.58)) | mat("bois_porte"),
+  box(0.07,0.8,0.07, at=(x-2.8,y,0.55)) | mat("bois_porte"),
+  bx(1.5,0.8,0.16, x,y,0.7) | mat("foin")
+])
+ch = charrette(2.4,-1.7)
+
+// ---- bottes de foin
+def botte(x,y,z,a) = union([
+  box(1.0,0.5,0.5, at=(0,0,0.25)) | bevel(all,0.04,segs=2) | mat("foin"),
+  box(0.04,0.52,0.52, at=(-0.25,0,0.25)) | mat("corde"),
+  box(0.04,0.52,0.52, at=(0.25,0,0.25)) | mat("corde")
+]) | rot(0,0,a) | move(x,y,z)
+b1 = botte(5.0,1.5,0,2)
+b2 = botte(5.1,0.95,0,-3)
+b3 = botte(4.9,1.25,0.5,5)
+b4 = botte(3.9,1.0,0,80)
+b5 = botte(4.0,0.95,0.5,70)
+
+// ---- abreuvoir en pierre
+_abr = box(2.2,0.8,0.65, at=(0,0,0.325)) | cut(box(1.9,0.5,0.6), at=(0,0,0.65)) | mat("pierre_p")
+abreuvoir = _abr | move(1.2,-3.6,0)
+eau_abr = box(1.9,0.5,0.02, at=(1.2,-3.6,0.5)) | mat("eau")
+pied_abr1 = box(0.3,0.9,0.1, at=(0.4,-3.6,0.05)) | mat("pierre_p")
+pied_abr2 = box(0.3,0.9,0.1, at=(2.0,-3.6,0.05)) | mat("pierre_p")
+
+// ---- puits avec seau
+puits_base = cyl(0.72,0.9, segs=10, at=(-5.4,-0.5,0), z0=0) | cut(cyl(0.5,0.5, segs=10), at=(-5.4,-0.5,0.4)) | mat("pierre_p")
+puits_eau = cyl(0.5,0.02, segs=10, at=(-5.4,-0.5,0.45)) | mat("eau")
+puits_m1 = bx(0.12,0.12,1.6, -5.4,0.1,0.9) | mat("bois_porte")
+puits_m2 = bx(0.12,0.12,1.6, -5.4,-1.12,0.9) | mat("bois_porte")
+puits_axe = cyl(0.05,1.4, segs=8, axis=y, at=(-5.4,-0.5,1.55)) | mat("bois_clair")
+puits_man = bx(0.5,0.05,0.05, -5.15,0.2,1.55) | mat("fer_peint")
+puits_toit1 = box(0.9,1.7,0.06, rot=(0,-35,0), at=(-5.7,-0.5,2.3)) | mat("tuile_m")
+puits_toit2 = box(0.9,1.7,0.06, rot=(0,35,0), at=(-5.1,-0.5,2.3)) | mat("tuile_m")
+puits_corde = cyl(0.015,0.65, segs=6, at=(-5.4,-0.5,0), z0=1.0) | mat("corde")
+seau = revolve([(0,0),(0.12,0),(0.16,0.24),(0.145,0.24),(0.11,0.02),(0,0.02)], segs=12) | move(-5.4,-0.5,0.76) | mat("seau_m")
+seau_anse = arc_tube(center=(0,0,0), rx=0.15, rz=0.15, start=0, end=180, r=0.012) | rot(0,0,90) | move(-5.4,-0.5,1.0) | mat("seau_m")
+
+// ---- niche et chien
+niche_c = box(0.9,1.0,0.7, at=(4.6,-0.8,0.35)) | bevel(all,0.01) | mat("bois_niche")
+niche_t1 = box(0.7,1.2,0.05, rot=(0,-35,0), at=(4.4,-0.8,0.88)) | mat("tuile_m")
+niche_t2 = box(0.7,1.2,0.05, rot=(0,35,0), at=(4.8,-0.8,0.88)) | mat("tuile_m")
+niche_p = extrude2d([(-0.45,0),(0.45,0),(0,0.3)], 0, 0.06) | rot(90,0,0) | move(4.6,-1.24,0.7) | mat("bois_niche")
+niche_e = box(0.4,0.01,0.46, at=(4.6,-1.31,0.23)) | mat("noir")
+niche_a = box(0.5,0.02,0.56, at=(4.6,-1.3,0.28)) | mat("bois_clair") | allow("floating")
+niche_nom = box(0.5,0.02,0.1, at=(4.6,-1.3,0.62)) | mat("bois_clair") | allow("floating")
+# chien (nez vers +x), formes bombées
+_dog = union([
+  bb(0.62,0.32,0.32, 0,0,0.3, 0.06) | mat("chien"),
+  bb(0.3,0.34,0.34, -0.28,0,0.28, 0.07) | mat("chien"),
+  bb(0.3,0.3,0.32, 0.3,0,0.32, 0.07) | mat("chien"),
+  bb(0.22,0.18,0.3, 0.44,0,0.56, 0.05) | mat("chien") | rot(0,-25,0),
+  bb(0.26,0.24,0.22, 0.58,0,0.78, 0.05) | mat("chien"),
+  bb(0.18,0.15,0.12, 0.74,0,0.72, 0.03) | mat("chien_p"),
+  bx(0.05,0.07,0.05, 0.84,0,0.77) | mat("noir"),
+  bx(0.03,0.03,0.04, 0.7,0.1,0.85) | mat("noir"),
+  bx(0.03,0.03,0.04, 0.7,-0.1,0.85) | mat("noir"),
+  bb(0.08,0.05,0.2, 0.5,0.15,0.74, 0.02) | mat("chien_f") | rot(0,0,0),
+  bb(0.08,0.05,0.2, 0.5,-0.15,0.74, 0.02) | mat("chien_f"),
+  bb(0.1,0.1,0.34, 0.33,0.1,0, 0.03) | mat("chien"),
+  bb(0.1,0.1,0.34, 0.33,-0.1,0, 0.03) | mat("chien"),
+  bb(0.1,0.1,0.34, -0.33,0.1,0, 0.03) | mat("chien"),
+  bb(0.1,0.1,0.34, -0.33,-0.1,0, 0.03) | mat("chien"),
+  bx(0.13,0.11,0.06, 0.35,0.1,0) | mat("chien_p"),
+  bx(0.13,0.11,0.06, 0.35,-0.1,0) | mat("chien_p"),
+  bx(0.13,0.11,0.06, -0.31,0.1,0) | mat("chien_p"),
+  bx(0.13,0.11,0.06, -0.31,-0.1,0) | mat("chien_p"),
+  bx(0.34,0.26,0.02, 0.0,0,0.45) | mat("chien_f"),
+  bx(0.06,0.3,0.1, 0.4,0,0.62) | mat("rouge_p"),
+  tube([(-0.44,0,0.4),(-0.56,0,0.52),(-0.6,0,0.7)], r=[0.045,0.025], smooth=true) | mat("chien_f")
+]) | scale(1.5,1.5,1.5)
+chien = _dog | rot(0,0,-35) | move(4.2,-2.3,0)
+# gamelle, os, balle (petits accessoires groupés)
+gamelle = revolve([(0,0),(0.16,0),(0.2,0.1),(0.18,0.1),(0.14,0.02),(0,0.02)], segs=12) | move(3.5,-3.1,0) | mat("alu")
+gam_eau = cyl(0.14,0.01, segs=10, at=(3.5,-3.1,0.07)) | mat("eau")
+os_ch = union([bx(0.3,0.07,0.07, 0,0,0) | mat("bois_clair"), bx(0.1,0.12,0.09, -0.15,0,0) | mat("bois_clair"), bx(0.1,0.12,0.09, 0.15,0,0) | mat("bois_clair")]) | rot(0,0,25) | move(3.0,-3.4,0)
+balle = sphere(0.1, segs=8, rings=5, at=(3.9,-3.4,0.1)) | mat("rouge_p")
+
+// ---- poules (plus grosses, croupes bombées, crête, ailes, queue en éventail)
+def poule(m1,m2) = union([
+  sphere(0.14, segs=10, rings=6) | scale(1.3,0.85,1) | move(0,0,0.3) | mat(m1),
+  sphere(0.1, segs=8, rings=5) | move(0.1,0,0.33) | mat(m1),
+  box(0.16,0.015,0.11, rot=(0,-10,0), at=(-0.01,0.115,0.31)) | mat(m2),
+  box(0.16,0.015,0.11, rot=(0,-10,0), at=(-0.01,-0.115,0.31)) | mat(m2),
+  box(0.04,0.03,0.22, rot=(0,-30,0), at=(-0.21,0,0.43)) | mat(m2),
+  box(0.04,0.03,0.2, rot=(12,-30,0), at=(-0.2,0.04,0.42)) | mat(m2),
+  box(0.04,0.03,0.2, rot=(-12,-30,0), at=(-0.2,-0.04,0.42)) | mat(m2),
+  box(0.08,0.09,0.17, at=(0.15,0,0.41)) | mat(m1),
+  sphere(0.062, segs=8, rings=5, at=(0.18,0,0.51)) | mat(m1),
+  box(0.09,0.022,0.04, at=(0.18,0,0.58)) | mat("poule_c"),
+  box(0.04,0.022,0.06, at=(0.17,0,0.6)) | mat("poule_c"),
+  box(0.02,0.03,0.05, at=(0.22,0,0.45)) | mat("poule_c"),
+  cone(0.03,0,0.09, segs=6, rot=(0,90,0), at=(0.26,0,0.5)) | mat("bec"),
+  box(0.015,0.015,0.015, at=(0.21,0.05,0.53)) | mat("noir"),
+  box(0.015,0.015,0.015, at=(0.21,-0.05,0.53)) | mat("noir"),
+  cyl(0.015,0.18, segs=6, at=(0,0.05,0), z0=0) | mat("bec"),
+  cyl(0.015,0.18, segs=6, at=(0,-0.05,0), z0=0) | mat("bec"),
+  box(0.09,0.02,0.016, at=(0.03,0.05,0.008)) | mat("bec"),
+  box(0.09,0.02,0.016, at=(0.03,-0.05,0.008)) | mat("bec")
+]) | scale(1.55,1.55,1.55)
+poule1 = poule("poule_b","poule_n") | rot(0,0,30) | move(-0.4,0.6,0.03)
+poule2 = poule("poule_r","poule_n") | rot(0,0,-70) | move(0.9,0.9,0.03)
+poule3 = poule("poule_r","poule_b") | rot(0,0,160) | move(-1.3,-0.5,0)
+poule4 = poule("poule_b","poule_r") | rot(0,0,100) | move(2.7,0.4,0)
+poule5 = poule("poule_r","poule_n") | rot(0,0,-20) | move(1.4,-4.0,0)
+poule6 = poule("poule_n","poule_r") | rot(0,0,-130) | move(0.3,-1.9,0)
+poule7 = poule("poule_b","poule_n") | rot(0,0,-90) | move(1.1,0.2,0)
+
+// ---- fumier : tas étagé dans un enclos de planches, paille, fourche
+fum_t = cyl(1.0,0.012, segs=10, at=(5.2,-3.1,0.006)) | scale(1.1,0.8,1) | mat("fumier")
+fumier1 = sphere(0.8, segs=10, rings=5) | scale(1.1,0.9,0.5) | flat() | move(5.2,-3.1,0.08) | mat("fumier")
+fumier2 = sphere(0.55, segs=8, rings=5) | scale(1,1,0.55) | flat() | move(4.55,-3.45,0.04) | mat("fumier")
+fumier3 = sphere(0.5, segs=8, rings=5) | scale(1,1,0.6) | flat() | move(5.5,-3.7,0.08) | mat("fumier")
+fumier4 = sphere(0.45, segs=8, rings=5) | scale(1,1,0.8) | flat() | move(5.1,-2.9,0.32) | mat("fumier")
+fumier5 = sphere(0.3, segs=7, rings=4) | scale(1,1,0.8) | flat() | move(5.3,-3.2,0.52) | mat("fumier")
+fum_pail = union([bx(0.45,0.05,0.03, p[0],p[1],0) | mat("foin") | rot(0,0,p[2]) | move(0,0,p[3]) for p in [(5.0,-2.8,25,0.5),(5.3,-3.3,-40,0.65),(4.7,-3.3,70,0.3),(5.6,-3.5,10,0.35),(5.2,-2.7,-20,0.4),(4.5,-3.1,50,0.25)]])
+fum_p1 = bx(2.2,0.07,0.5, 5.3,-2.15,0) | mat("bois_clot")
+fum_p2 = bx(0.07,1.5,0.5, 6.25,-3.0,0) | mat("bois_clot")
+fum_pt = union([bx(0.1,0.1,0.8, p[0],p[1],0) | mat("bois_clot") for p in [(4.2,-2.15),(6.25,-2.15),(6.25,-4.0)]])
+fourche_m = cyl(0.025,1.6, segs=6, rot=(0,15,0), at=(4.9,-2.6,0.95)) | mat("bois_porte")
+fourche_b = box(0.04,0.3,0.03, at=(4.65,-2.6,0.2)) | mat("acier")
+fourche_t = union([cyl(0.012,0.25, segs=6, at=(4.65,y,0), z0=0.02) | mat("acier") for y in [-2.72,-2.6,-2.48]])
+
+// ---- petits accessoires groupés : seaux près de l'abreuvoir, bidons à lait près de la grange
+def seau_p(x,y) = revolve([(0,0),(0.12,0),(0.17,0.26),(0.15,0.26),(0.1,0.02),(0,0.02)], segs=10) | scale(1.4,1.4,1.4) | move(x,y,0)
+sp1 = seau_p(0.0,-3.0) | mat("seau_m")
+sp2 = seau_p(-0.35,-3.25) | mat("rouge_p")
+sp3 = seau_p(2.6,-3.0) | mat("seau_m")
+def bidon(x,y) = revolve([(0,0),(0.17,0),(0.19,0.06),(0.17,0.12),(0.17,0.5),(0.12,0.56),(0.08,0.6),(0.08,0.68),(0.12,0.7),(0.12,0.72),(0,0.72)], segs=10) | scale(1.4,1.4,1.4) | move(x,y,0)
+bid1 = bidon(0.3,1.35) | mat("alu")
+bid2 = bidon(0.7,1.45) | mat("alu")
+bid3 = bidon(0.5,1.8) | mat("alu")
+bid_b = union([bx(0.1,0.02,0.2, 0.3,1.17,0.22) | mat("rouge_p"), bx(0.1,0.02,0.2, 0.7,1.27,0.22) | mat("bois_clair")])
+# gouttières et lanternes
+gout_m = box(7.1,0.1,0.09, at=(-2.75,1.9,3.3)) | mat("acier") | allow("floating")
+gout_g = box(6.1,0.1,0.09, at=(3.25,1.9,4.1)) | mat("acier") | allow("floating")
+desc = cyl(0.04,3.3, segs=8, at=(-6.1,1.9,0), z0=0) | mat("acier") | allow("floating")
+lant1 = union([box(0.14,0.12,0.2, at=(-4.35,2.14,2.4)) | mat("lampe"), box(0.18,0.16,0.04, at=(-4.35,2.14,2.54)) | mat("fer_peint")])
+lant2 = union([box(0.14,0.12,0.2, at=(0.95,2.14,3.0)) | mat("lampe"), box(0.18,0.16,0.04, at=(0.95,2.14,3.14)) | mat("fer_peint")])
+
+// ---- clôture en bois (côtés et coin, bas premier plan dégagé)
+def clot_x(xa,n,y) = union([bx(0.1,0.1,1.0, xa+i*1.2,y,0) | mat("bois_clot") for i in range(n+1)]) | add(union([bx(n*1.2+0.1,0.05,0.1, xa+n*0.6,y,0.8) | mat("bois_clot"), bx(n*1.2+0.1,0.05,0.1, xa+n*0.6,y,0.4) | mat("bois_clot")]))
+def clot_y(ya,n,x) = union([bx(0.1,0.1,1.0, x,ya+i*1.2,0) | mat("bois_clot") for i in range(n+1)]) | add(union([bx(0.05,n*1.2+0.1,0.1, x,ya+n*0.6,0.8) | mat("bois_clot"), bx(0.05,n*1.2+0.1,0.1, x,ya+n*0.6,0.4) | mat("bois_clot")]))
+cl_g = clot_y(1.0,1,-6.4)
+cl_d = clot_y(-4.6,5,6.4)
+cl_f = clot_x(-6.4,1,-4.6)
+
+// ---- ombres de contact
+def om(x,y,w,d,z=0.003) = box(w*1.6,d*1.6,0.004, at=(x,y,z)) | mat("ombre") | allow("floating")
+o_tr = om(-2.9,-1.7,2.9,2.2,0.0005)
+o_ch = om(2.2,-1.6,2.6,1.9,0.0005)
+o_ab = om(1.2,-3.6,2.2,0.8)
+o_pu = om(-5.4,-0.5,1.5,1.5)
+o_ni = om(4.6,-0.8,0.9,1.0)
+o_ch2 = om(4.2,-2.3,1.2,0.8,0.0005)
+o_fo = om(4.8,1.2,1.8,1.4)
+o_p1 = om(-0.4,0.6,0.5,0.4)
+o_p2 = om(0.9,0.9,0.5,0.4)
+o_p3 = om(-1.3,-0.5,0.5,0.4)
+o_p4 = om(2.7,0.4,0.5,0.4)
+o_p5 = om(1.4,-4.0,0.5,0.4)
+o_p6 = om(0.3,-1.9,0.5,0.4)
+o_p7 = om(1.1,0.2,0.5,0.4)
+o_bid = om(0.5,1.5,1.0,0.9)
+o_sp1 = om(0.0,-3.0,0.4,0.4)
+o_sp2 = om(-0.35,-3.25,0.4,0.4)
+o_sp3 = om(2.6,-3.0,0.4,0.4,0.0005)

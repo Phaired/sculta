@@ -1,0 +1,9 @@
+size 512 tile
+# sable (1 tuile = 2 m) : grain, ondulations, traces
+param tint = #e3c98f
+n = fbm(uv*vec(40, 40), oct=4)
+r = smoothstep(0.35, 0.5, fbm(uv*vec(4, 14), oct=3))
+p = smoothstep(0.55, 0.8, fbm(uv*vec(3, 3)))
+base = tint*(0.9 + 0.18*n)*(1 - 0.07*r)*(1 - 0.1*p)
+rough = 1
+height = 0.3 + 0.4*n

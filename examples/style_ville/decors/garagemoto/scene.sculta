@@ -1,0 +1,216 @@
+# Atelier de mobylettes CYCLES ET MOTOS - 7 x 5 m
+# sol : atelier y 0.3..2.5, trottoir y -1.05..0.3, rue y -2.5..-1.2 ; dessus de dalle z=0.05
+F = 0.05
+
+mat("peint_j", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+mat("peint_b", tex="../../kit/metal_peint.ftex", tint="#1a7f92")
+mat("peint_r", tex="../../kit/metal_peint.ftex", tint="#a8262c")
+mat("peint_o", tex="../../kit/metal_peint.ftex", tint="#d06a1e")
+mat("acier", tex="../../kit/metal_peint.ftex", tint="#8d9296")
+mat("pneu_m", tex="../../kit/pneu.ftex")
+mat("chrome", color="#c9ced2", metallic=1, roughness=0.25)
+mat("noir_m", color="#1e1c1a", roughness=0.8)
+mat("phare", color="#301800", emissive=(1,0.95,0.7), emissive_strength=2)
+mat("feu", color="#8a1d22", emissive=(0.8,0.1,0.1), emissive_strength=1)
+mat("cuir", tex="../../kit/tissu.ftex", tint="#2a2420", tile=0.4)
+mat("ombre_m", tex="../../kit/ombre.ftex")
+mat("bois_b", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+
+mat("creme_m", tex="../../kit/metal_peint.ftex", tint="#e8dcc0")
+mat("jante_m", color="#d9dcdd", metallic=1, roughness=0.3)
+
+# mobylette centrée à l'origine, avant vers +x, roues sur le sol z=F ; béquille centrale
+def moto(pm="peint_j", cm="creme_m") = union([
+  # roues
+  cyl(0.26,0.1,12,axis=y,at=(-0.55,0,F+0.28)) | bevel(all,0.012) | mat("pneu_m"),
+  cyl(0.26,0.1,12,axis=y,at=(0.55,0,F+0.26)) | bevel(all,0.012) | mat("pneu_m"),
+  cyl(0.13,0.115,10,axis=y,at=(-0.55,0,F+0.28)) | mat("jante_m"),
+  cyl(0.13,0.115,10,axis=y,at=(0.55,0,F+0.26)) | mat("jante_m"),
+  cyl(0.05,0.14,8,axis=y,at=(-0.55,0,F+0.28)) | mat("acier"),
+  cyl(0.05,0.14,8,axis=y,at=(0.55,0,F+0.26)) | mat("acier"),
+  # garde-boue
+  cyl(0.3,0.13,12,axis=y,at=(0.55,0,F+0.26)) | cut(cyl(0.27,0.3,12,axis=y,at=(0.55,0,F+0.26))) | cut(box(1,1,0.6,at=(0.55,0,F+0.26-0.28))) | cut(box(0.5,1,0.6,at=(0.25,0,F+0.26+0.28))) | mat(pm),
+  cyl(0.3,0.13,12,axis=y,at=(-0.55,0,F+0.28)) | cut(cyl(0.27,0.3,12,axis=y,at=(-0.55,0,F+0.28))) | cut(box(1,1,0.6,at=(-0.55,0,F+0.28-0.28))) | mat(pm),
+  # cadre, plancher, bouclier, garde-jambes
+  box(0.6,0.3,0.05,at=(0.0,0,F+0.22)) | bevel(all,0.015) | mat(pm),
+  box(0.55,0.26,0.1,at=(-0.52,0,F+0.18)) | bevel(all,0.02) | mat("acier"),
+  box(0.06,0.34,0.62,at=(0.4,0,F+0.6),rot=(0,12,0)) | bevel(all,0.015) | mat(pm),
+  # caisse arrière + selle + feu
+  box(0.62,0.28,0.3,at=(-0.4,0,F+0.64)) | bevel(all,0.04,segs=2) | bulge(0.03) | mat(pm),
+  box(0.7,0.3,0.1,at=(-0.3,0,F+0.82)) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("cuir"),
+  box(0.07,0.16,0.08,at=(-0.74,0,F+0.7)) | mat("feu"),
+  box(0.3,0.04,0.04,at=(-0.7,0,F+0.52)) | mat("chrome"),
+  # réservoir
+  box(0.34,0.24,0.17,at=(0.02,0,F+0.52)) | bevel(all,0.04,segs=2) | bulge(0.03) | mat(cm),
+  tube([(-0.2,0,F+0.5),(-0.14,0,F+0.28),(0.2,0,F+0.25)],r=0.035,smooth=true) | mat(pm),
+  # moteur, cylindre, pédale
+  box(0.3,0.22,0.22,at=(-0.1,0,F+0.34)) | bevel(all,0.02) | mat("acier"),
+  cyl(0.07,0.12,8,axis=x,at=(0.0,0,F+0.42)) | mat("chrome"),
+  cyl(0.035,0.46,8,axis=y,at=(-0.2,0,F+0.3)) | mat("chrome"),
+  tube([(-0.2,0.2,F+0.3),(-0.3,0.2,F+0.14)],r=0.02) | mat("chrome"),
+  box(0.12,0.08,0.03,at=(-0.3,0.23,F+0.13)) | mat("noir_m"),
+  # fourche, direction, guidon
+  tube([(0.55,-0.09,F+0.26),(0.46,-0.09,F+0.9)],r=0.022) | mat("chrome"),
+  tube([(0.55,0.09,F+0.26),(0.46,0.09,F+0.9)],r=0.022) | mat("chrome"),
+  tube([(0.43,-0.36,F+1.06),(0.47,-0.16,F+1.1),(0.47,0.16,F+1.1),(0.43,0.36,F+1.06)],r=0.017,smooth=true) | mat("chrome"),
+  cyl(0.028,0.12,8,axis=y,at=(0.43,-0.38,F+1.06)) | mat("noir_m"),
+  cyl(0.028,0.12,8,axis=y,at=(0.43,0.38,F+1.06)) | mat("noir_m"),
+  box(0.12,0.14,0.1,at=(0.44,0,F+1.12)) | bevel(all,0.02) | mat(pm),
+  tube([(0.46,0.3,F+1.1),(0.44,0.32,F+1.28)],r=0.012) | mat("chrome"),
+  cyl(0.045,0.02,8,axis=y,at=(0.44,0.32,F+1.3)) | mat("jante_m"),
+  # phare
+  cyl(0.12,0.13,10,axis=x,at=(0.58,0,F+1.0)) | mat("chrome"),
+  cyl(0.095,0.04,10,axis=x,at=(0.66,0,F+1.0)) | mat("phare"),
+  # échappement
+  cyl(0.05,0.62,8,axis=x,at=(-0.45,-0.19,F+0.3)) | mat("chrome"),
+  cone(0.055,0.075,0.08,segs=8,at=(-0.78,-0.19,F+0.3),rot=(0,90,0)) | mat("noir_m"),
+  # béquille centrale en U
+  tube([(-0.2,-0.2,F+0.045),(-0.4,-0.17,F+0.12),(-0.52,-0.1,F+0.28)],r=0.022) | mat("noir_m"),
+  tube([(-0.2,0.2,F+0.045),(-0.4,0.17,F+0.12),(-0.52,0.1,F+0.28)],r=0.022) | mat("noir_m"),
+  tube([(-0.2,-0.2,F+0.045),(-0.2,0.2,F+0.045)],r=0.026) | mat("noir_m")
+])
+
+def bidon(x=0, y=0, z=0, k=1, sc=1.4) = union([
+  cyl(0.1*sc,0.3*sc,10,at=(x,y,z+0.15*sc)) | bevel(all,0.01) | mat("bidon"+str(k)),
+  cyl(0.105*sc,0.14*sc,10,at=(x,y,z+0.15*sc)) | mat("etiq"+str(k)),
+  cyl(0.04*sc,0.04*sc,8,at=(x,y,z+0.32*sc)) | mat("noir_m")
+])
+mat("huile", color="#120e0b", roughness=0.1, metallic=0.2, alpha=0.9)
+mat("huile_h", color="#2a2520", roughness=0.3, alpha=0.45)
+def bp(cx,cy,r,k,i) = (cx+r*1.3*(1+0.28*sin(i*0.4488*3+k)+0.12*cos(i*0.4488*5+2*k))*cos(i*0.4488), cy+r*0.8*(1+0.28*sin(i*0.4488*3+k)+0.12*cos(i*0.4488*5+2*k))*sin(i*0.4488))
+def flaque(cx,cy,r,k) = extrude2d([bp(cx,cy,r,k,i) for i in range(14)], F+0.0035, F+0.0045) | mat("huile")
+def halo(cx,cy,r,k) = extrude2d([bp(cx,cy,r*1.5,k+1,i) for i in range(14)], F+0.002, F+0.003) | mat("huile_h")
+mat("bidon1", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+mat("bidon2", tex="../../kit/metal_peint.ftex", tint="#1a7f92")
+mat("bidon3", tex="../../kit/metal_peint.ftex", tint="#a8262c")
+mat("etiq1", tex="../../kit/etiquettes.ftex", nom="HUILE", fond="#f1e6c8", encre="#8a1d22", bande="#c9a227")
+mat("etiq2", tex="../../kit/etiquettes.ftex", nom="2 TPS", fond="#e8dcc0", encre="#0d6b78", bande="#c9a227")
+mat("etiq3", tex="../../kit/etiquettes.ftex", nom="MOTEUR", fond="#f1e6c8", encre="#1e1c1a", bande="#8a1d22")
+
+# ---------- sols ----------
+rue = box(7,0.9,0.3,at=(0,-1.65,-0.25)) | mat("bitume", tex="../../kit/bitume.ftex", tile=2, origin=(0,0,0))
+bordure = box(7,0.15,0.16,at=(0,-1.125,-0.03)) | mat("bord", tex="../../kit/beton.ftex", tile=2, tint="#b9b2a6")
+trottoir = box(7,1.35,0.2,at=(0,-0.375,-0.05)) | mat("trott", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0))
+dalle = box(7,2.2,0.2,at=(0,1.4,-0.05)) | mat("dalle", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0))
+seuil = box(3.0,0.12,0.02,at=(1.3,0.3,F+0.005)) | mat("seuil", tex="../../kit/beton.ftex", tile=2, tint="#6f6a64")
+
+# marquage rue
+_ligne = union([box(0.8,0.15,0.004,at=(-2.8+1.4*i,-1.65,-0.098)) for i in range(5)]) | mat("peinture_b", color="#e8dcc0")
+ligne = _ligne
+
+# ---------- murs ----------
+mur_fond = union([
+  box(3.3,0.1,3.3,at=(-1.85,2.45,F+1.65)),
+  box(0.7,0.1,3.3,at=(3.15,2.45,F+1.65)),
+  box(3.0,0.1,1.0,at=(1.3,2.45,F+2.8))
+]) | mat("crepi_m", tex="../../kit/crepi.ftex", tile=2, tint="#d98c7a", origin=(0,0,0))
+mur_gauche = box(0.1,2.2,3.0,at=(-3.45,1.4,F+1.5)) | mat("parp", tex="../../kit/parpaing.ftex", tile=1, tint="#a8a49c", origin=(0,0,0))
+soub_g = box(3.3,0.04,0.55,at=(-1.85,2.38,F+0.275)) | mat("soub", tex="../../kit/pierre.ftex", tile=1, tint="#7a746c")
+soub_d = box(0.7,0.04,0.55,at=(3.15,2.38,F+0.275)) | mat("soub")
+fond_int = box(3.0,0.1,2.3,at=(1.3,2.56,F+1.15)) | mat("fond_dark", tex="../../kit/beton.ftex", tile=2, tint="#3b3835") | allow("floating")
+rail_g = box(0.1,0.14,2.3,at=(-0.15,2.33,F+1.15)) | bevel(all,0.01) | mat("acier")
+rail_d = box(0.1,0.14,2.3,at=(2.75,2.33,F+1.15)) | bevel(all,0.01) | mat("acier")
+rouleau = box(3.1,0.34,0.42,at=(1.3,2.2,F+2.45)) | bevel(all,0.03,segs=2) | mat("tole_m", tex="../../kit/tole.ftex", tile=1, along="x", tint="#8a8f8c")
+rouleau_l = box(3.1,0.02,0.38,at=(1.3,2.025,F+2.45)) | mat("tole_m")
+enseigne = box(3.6,0.07,0.5,at=(1.3,2.365,F+2.95)) | mat("ens", tex="../../kit/enseigne.ftex", nom="CYCLES ET MOTOS", ar=7.2, fond="#0d6b78", encre="#f1d27a")
+ens_cadre = box(3.7,0.05,0.6,at=(1.3,2.37,F+2.95)) | bevel(all,0.01) | mat("cadre_ens", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+sal_mur = box(3.3,0.002,0.5,at=(-1.85,2.377,F+0.55)) | mat("sal_m", tex="../../kit/salete.ftex", force=0.6) | allow("floating")
+sal_mur2 = box(0.7,0.002,0.5,at=(3.15,2.377,F+0.55)) | mat("sal_m2", tex="../../kit/salete.ftex", force=0.6) | allow("floating")
+sal_g = box(0.002,2.2,0.5,at=(-3.397,1.4,F+0.3)) | mat("sal_m3", tex="../../kit/salete.ftex", force=0.6) | allow("floating")
+
+# ---------- panneau à outils ----------
+panneau = box(1.7,0.04,0.95,at=(-1.6,2.38,F+1.62)) | bevel(all,0.01) | mat("pegboard", tex="../../kit/metal_peint.ftex", tint="#7fa191")
+_trous = union([box(0.012,0.002,0.012,at=(-2.4+0.1*i,2.357,F+1.2+0.1*j)) for i in range(17) for j in range(9)]) | mat("trou", color="#2a3a34")
+trous = _trous | allow("floating")
+cle1 = union([box(0.05,0.02,0.34,at=(-2.3,2.34,F+1.72)), box(0.1,0.02,0.07,at=(-2.3,2.34,F+1.9))]) | mat("chrome")
+cle2 = union([box(0.05,0.02,0.4,at=(-2.15,2.34,F+1.7)), box(0.09,0.02,0.07,at=(-2.15,2.34,F+1.92))]) | mat("chrome")
+cle3 = union([box(0.05,0.02,0.3,at=(-2.0,2.34,F+1.74)), box(0.09,0.02,0.07,at=(-2.0,2.34,F+1.9))]) | mat("chrome")
+marteau = union([box(0.05,0.03,0.38,at=(-1.8,2.34,F+1.7)) | mat("bois_b"), box(0.2,0.04,0.09,at=(-1.8,2.34,F+1.95)) | mat("noir_m")])
+pince = union([box(0.05,0.03,0.3,at=(-1.55,2.34,F+1.68)) | mat("peint_r"), box(0.07,0.03,0.1,at=(-1.55,2.34,F+1.88)) | mat("chrome")])
+tourn1 = union([box(0.04,0.02,0.2,at=(-1.35,2.34,F+1.66)) | mat("peint_j"), box(0.015,0.02,0.2,at=(-1.35,2.34,F+1.86)) | mat("chrome")])
+tourn2 = union([box(0.04,0.02,0.2,at=(-1.22,2.34,F+1.66)) | mat("peint_b"), box(0.015,0.02,0.2,at=(-1.22,2.34,F+1.86)) | mat("chrome")])
+scie = box(0.38,0.02,0.1,at=(-0.95,2.34,F+1.8)) | mat("acier")
+scie_m = box(0.12,0.03,0.1,at=(-0.78,2.34,F+1.8)) | mat("bois_b")
+cle_cl = box(0.4,0.02,0.05,at=(-1.8,2.34,F+1.35)) | mat("chrome")
+cle_cl2 = box(0.32,0.02,0.05,at=(-1.35,2.34,F+1.35)) | mat("chrome")
+cle_cl3 = box(0.25,0.02,0.05,at=(-0.95,2.34,F+1.35)) | mat("chrome")
+
+# ---------- établi ----------
+etabli_top = box(1.7,0.6,0.06,at=(-1.6,2.08,F+0.9)) | bevel(all,0.01) | mat("bois_b")
+etabli_pieds = union([box(0.08,0.08,0.88,at=(-2.4+1.6*i,1.82+0.5*j,F+0.44)) for i in range(2) for j in range(2)]) | mat("acier")
+etabli_bas = box(1.6,0.5,0.04,at=(-1.6,2.08,F+0.25)) | bevel(all,0.01) | mat("bois_b")
+etau = union([box(0.16,0.14,0.14,at=(-2.3,2.2,F+1.0)), box(0.04,0.1,0.12,at=(-2.3,2.1,F+1.02))]) | mat("peint_r")
+marteau_b = union([box(0.04,0.04,0.3,at=(-1.8,2.0,F+0.95),rot=(0,0,90)) | mat("bois_b"), box(0.06,0.1,0.07,at=(-1.95,2.0,F+0.97)) | mat("noir_m")])
+cles_b = union([box(0.32,0.04,0.02,at=(-1.5,1.92,F+0.94)), box(0.28,0.04,0.02,at=(-1.5,2.0,F+0.94),rot=(0,0,15))]) | mat("chrome")
+lampe_pied = cyl(0.05,0.03,8,at=(-0.95,2.2,F+0.95)) | mat("noir_m")
+lampe_bras = tube([(-0.95,2.2,F+0.95),(-0.95,2.2,F+1.2),(-1.05,2.1,F+1.3)],r=0.015) | mat("noir_m")
+lampe_t = cone(0.08,0.03,0.1,segs=8,at=(-1.05,2.1,F+1.3)) | mat("peint_j")
+caisse = box(0.28,0.2,0.12,at=(-1.15,1.95,F+0.96)) | bevel(all,0.01) | mat("bois_peint2", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+bidon_b = bidon(-0.9, 2.0, F+0.93, 3)
+ombre_etabli = box(2.2,0.9,0.002,z0=F+0.002,at=(-1.6,2.0,0)) | mat("ombre_m") | allow("floating")
+
+# ---------- mobylettes ----------
+m1 = moto("peint_j", "creme_m") | scale(1.2,1.2,1.2) | move(-1.25,1.05,-0.002)
+m2 = moto("peint_b", "creme_m") | rot(0,0,180) | scale(1.2,1.2,1.2) | move(1.5,1.6,-0.002)
+m3 = moto("peint_r", "creme_m") | rot(0,0,-30) | scale(1.2,1.2,1.2) | move(0.5,0.5,-0.002)
+ombre_m1 = box(2.5,0.9,0.002,z0=F+0.002,at=(-1.25,1.05,0)) | mat("ombre_m") | allow("floating")
+ombre_m2 = box(2.5,0.9,0.002,z0=F+0.002,at=(1.5,1.6,0)) | mat("ombre_m") | allow("floating")
+ombre_m3 = box(2.5,0.9,0.002,z0=F+0.002,at=(0.5,0.5,0),rot=(0,0,-18)) | mat("ombre_m") | allow("floating")
+
+# ---------- pneus ----------
+def pneu(x=0, y=0, z=0) = pipe(0.3,0.15,0.18,at=(x,y,z+0.09)) | mat("pneu_m")
+pile1 = union([pneu(-2.95+0.02*(k%2), 0.8, F+0.18*k) for k in range(5)])
+pile2 = union([pneu(-2.85, 1.45, F+0.18*k) for k in range(3)])
+
+# ---------- bidons ----------
+bid_sol = union([bidon(-2.3,0.45,F,1), bidon(-2.02,0.5,F,2), bidon(-2.16,0.74,F,3), bidon(-2.45,0.75,F,2)])
+ombre_bid = box(1.2,0.8,0.002,z0=F+0.002,at=(-2.25,0.6,0)) | mat("ombre_m") | allow("floating")
+# caisse à outils au sol
+tool_box = union([box(0.5,0.24,0.2,at=(-1.35,1.6,F+0.1)) | bevel(all,0.015) | mat("peint_r"), box(0.46,0.2,0.04,at=(-1.35,1.6,F+0.22)) | bevel(all,0.01) | mat("acier"), box(0.3,0.03,0.03,at=(-1.35,1.6,F+0.26)) | mat("chrome")])
+ombre_tb = box(0.8,0.45,0.002,z0=F+0.002,at=(-1.35,1.6,0)) | mat("ombre_m") | allow("floating")
+# bande jaune de sécurité et lumière devant la porte
+lum_porte = box(2.8,1.8,0.0004,z0=F+0.0015,at=(1.3,1.5,0)) | mat("lum_p", tex="../../kit/lumiere.ftex", force=0.3) | allow("floating")
+etagere = box(0.34,1.1,0.04,at=(-3.28,1.6,F+1.15)) | bevel(all,0.01) | mat("bois_b")
+et_b1 = box(0.05,0.05,0.2,at=(-3.35,1.2,F+1.03)) | mat("acier")
+et_b2 = box(0.05,0.05,0.2,at=(-3.35,2.0,F+1.03)) | mat("acier")
+bid_et = union([bidon(-3.28,1.2,F+1.17,3), bidon(-3.28,1.5,F+1.17,1), bidon(-3.28,1.8,F+1.17,2)])
+
+# ---------- compresseur ----------
+comp = union([
+  cyl(0.24,0.8,12,axis=x,at=(3.0,2.0,F+0.5)) | mat("peint_o"),
+  cyl(0.08,0.05,8,axis=x,at=(3.42,2.0,F+0.5)) | mat("chrome"),
+  box(0.4,0.3,0.28,at=(2.9,2.0,F+0.83)) | bevel(all,0.02) | mat("acier"),
+  cyl(0.07,0.2,8,at=(2.9,2.0,F+1.05)) | mat("chrome"),
+  cyl(0.1,0.04,10,axis=y,at=(3.2,1.77,F+0.78)) | mat("chrome"),
+  cyl(0.075,0.045,10,axis=y,at=(3.2,1.75,F+0.78)) | mat("phare"),
+  box(0.07,0.07,0.28,at=(2.7,1.85,F+0.14)) | mat("noir_m"),
+  box(0.07,0.07,0.28,at=(3.3,1.85,F+0.14)) | mat("noir_m"),
+  cyl(0.1,0.05,8,axis=y,at=(2.65,1.78,F+0.1)) | mat("pneu_m"),
+  cyl(0.1,0.05,8,axis=y,at=(3.35,1.78,F+0.1)) | mat("pneu_m"),
+  tube([(2.7,1.8,F+0.5),(2.6,1.7,F+0.3),(2.3,1.6,F+0.1)],r=0.02) | mat("noir_m")
+])
+ombre_c = box(1.4,0.8,0.002,z0=F+0.002,at=(3.0,1.95,0)) | mat("ombre_m") | allow("floating")
+
+# ---------- taches d'huile ----------
+sal_trott = box(1.2,0.8,0.002,z0=F+0.002,at=(-1.5,-0.4,0)) | mat("sal_t", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+sal_trott2 = box(1.0,0.5,0.002,z0=F+0.002,at=(0.2,-0.6,0)) | mat("sal_t2", tex="../../kit/salete.ftex", force=0.5) | allow("floating")
+sal_ombre_bord = box(7,0.4,0.002,z0=F+0.002,at=(0,-0.85,0)) | mat("sal_t3", tex="../../kit/salete.ftex", force=0.4) | allow("floating")
+
+# ---------- rue ----------
+plaque = cyl(0.3,0.03,10,at=(-1.0,-1.65,-0.09)) | mat("plaque", tex="../../kit/metal_peint.ftex", tint="#5a5d5f")
+bouche = box(0.5,0.3,0.04,at=(-3.0,-1.12,F)) | mat("grille", tex="../../kit/metal_peint.ftex", tint="#3a3d3f")
+
+# ---------- taches d'huile : flaques irrégulières, halo, gouttes ----------
+h1 = halo(-1.35,0.98,0.26,1)
+f1 = flaque(-1.35,0.98,0.3,1)
+h2 = halo(0.45,0.45,0.27,2)
+f2 = flaque(0.45,0.45,0.27,2)
+h3 = halo(1.7,1.55,0.28,3)
+f3 = flaque(1.7,1.55,0.28,3)
+h4 = halo(0.75,1.05,0.17,4)
+f4 = flaque(0.75,1.05,0.17,4)
+g1 = flaque(-0.85,0.8,0.05,5)
+g2 = flaque(-0.7,0.72,0.035,6)
+g3 = flaque(2.1,1.25,0.05,7)
+g4 = flaque(0.1,0.85,0.04,8)
+g5 = flaque(1.2,0.85,0.045,9)

@@ -1,0 +1,11 @@
+size 512 tile
+# moquette de sol a touffes visibles, chemins d'usure
+param tint = #7a4a2b
+param usure = 0.6
+v = voronoi(uv*vec(90, 90), jitter=1)
+t = 1 - smoothstep(0.0, 0.7, v.f1)
+patch = smoothstep(0.45, 0.8, fbm(uv*vec(2, 2)))
+n = fbm(uv*vec(4, 4))
+base = tint*(0.68 + 0.4*t)*(1 + 0.22*usure*patch)*(0.92 + 0.16*n)
+height = t
+rough = 1

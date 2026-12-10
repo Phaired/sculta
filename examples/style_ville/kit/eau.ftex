@@ -1,0 +1,7 @@
+size 512 tile
+# mer sombre avec rides et reflets clairs (1 tuile = 2 m)
+param tint = #1f6a86
+w = fbm(uv*vec(6, 22), oct=4)
+s = smoothstep(0.62, 0.72, w)
+base = mix(tint*(0.8 + 0.3*w), rgb(0.85, 0.93, 0.95), s*0.55)
+rough = 0.08

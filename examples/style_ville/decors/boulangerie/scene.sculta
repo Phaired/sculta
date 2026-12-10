@@ -1,0 +1,107 @@
+units("m")
+
+# ---------- fonctions ----------
+def ombre(x, y, w, d) = box(w, d, 0.002, at=(x, y, 0.002)) | allow("floating")
+def bag(x, y, z) = box(0.14, 0.09, 0.24, at=(x, y, z + 0.12)) | bevel(all, 0.008)
+def baguettes_couchees(x, y, z) = union([
+  cyl(0.04, 0.8, segs=8, axis=x, at=(x, y - 0.045, z + 0.04)),
+  cyl(0.04, 0.78, segs=8, axis=x, at=(x + 0.02, y + 0.045, z + 0.04)),
+  cyl(0.04, 0.8, segs=8, axis=x, at=(x - 0.01, y, z + 0.115))])
+def panier(x, y, z, r=0.2, h=0.14) = cyl(r, h, segs=10, at=(x, y, z + h / 2)) | bevel(all, 0.008)
+def pains(x, y, z, r=0.2, h=0.14) = union([
+  sphere(0.09, segs=8, rings=5, at=(x - 0.07, y - 0.03, z + h + 0.03)) | scale(1, 1, 0.75) | flat(),
+  sphere(0.09, segs=8, rings=5, at=(x + 0.07, y + 0.02, z + h + 0.03)) | flat(),
+  sphere(0.085, segs=8, rings=5, at=(x, y - 0.06, z + h + 0.08)) | flat()])
+
+# ---------- sol et murs ----------
+sol = box(6, 5, 0.1, at=(0, 0, -0.05)) | mat("sol", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0), c1="#e8dcc0", c2="#6e1a1f", joint="#8c8479")
+mur_f_bas = box(6, 0.1, 1.2, at=(0, 2.45, 0.6)) | mat("faience", tex="../../kit/faience.ftex", tile=0.6, origin=(0,0,0), tint="#e8dcc0", joint="#b4a48e")
+mur_f_haut = box(6, 0.1, 1.4, at=(0, 2.45, 1.9)) | mat("papier", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e3c48f", motif="#d79a4b")
+mur_g_bas = box(0.1, 4.9, 1.2, at=(-2.95, -0.05, 0.6)) | mat("faience")
+mur_g_haut = box(0.1, 4.9, 1.4, at=(-2.95, -0.05, 1.9)) | mat("papier")
+cimaise_f = box(6, 0.04, 0.07, at=(0, 2.38, 1.215)) | bevel(all, 0.01) | mat("boisv", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+cimaise_g = box(0.04, 4.9, 0.07, at=(-2.88, -0.05, 1.215)) | bevel(all, 0.01) | mat("boisv")
+plinthe_f = box(5.9, 0.03, 0.1, at=(0.05, 2.385, 0.05)) | bevel(all, 0.005) | mat("boisv")
+plinthe_g = box(0.03, 4.8, 0.1, at=(-2.885, -0.1, 0.05)) | bevel(all, 0.005) | mat("boisv")
+salete_f = box(5.9, 0.002, 0.5, at=(0.05, 2.397, 0.36)) | allow("floating") | mat("salete", tex="salete.ftex")
+salete_g = box(0.002, 4.8, 0.5, at=(-2.897, -0.1, 0.36)) | allow("floating") | mat("salete")
+
+# ---------- comptoir ----------
+cpt_corps = box(3.2, 0.7, 0.9, at=(1.2, -0.4, 0.45)) | bevel(all, 0.01) | mat("boisbord", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+cpt_panneaux = union([box(0.65, 0.012, 0.5, at=(0.0 + 0.8 * i, -0.757, 0.45)) | bevel(all, 0.006) for i in range(4)]) | mat("boiscreme", tex="../../kit/bois_peint.ftex", tint="#e3c48f")
+cpt_dessus = box(3.3, 0.8, 0.05, at=(1.2, -0.4, 0.925)) | bevel(all, 0.01) | mat("boisdessus", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+cpt_plinthe = box(3.2, 0.02, 0.08, at=(1.2, -0.76, 0.04)) | mat("boisv")
+
+# ---------- vitrine refrigeree ----------
+vit_base = box(2.2, 0.8, 0.55, at=(-1.5, -0.4, 0.275)) | bevel(all, 0.01) | mat("boiscreme")
+vit_bandeau = box(2.22, 0.02, 0.1, at=(-1.5, -0.801, 0.3)) | allow("floating") | mat("metalv", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+vit_cadre = union([
+  box(0.04, 0.04, 0.8, at=(-2.58, -0.78, 0.95)), box(0.04, 0.04, 0.8, at=(-0.42, -0.78, 0.95)),
+  box(0.04, 0.04, 0.8, at=(-2.58, -0.02, 0.95)), box(0.04, 0.04, 0.8, at=(-0.42, -0.02, 0.95)),
+  box(2.2, 0.04, 0.04, at=(-1.5, -0.78, 1.33)), box(2.2, 0.04, 0.04, at=(-1.5, -0.02, 1.33)),
+  box(0.04, 0.8, 0.04, at=(-2.58, -0.4, 1.33)), box(0.04, 0.8, 0.04, at=(-0.42, -0.4, 1.33))]) | mat("metalc", tex="../../kit/metal_peint.ftex", tint="#b9b2a6")
+vit_etag = box(2.1, 0.68, 0.02, at=(-1.5, -0.4, 0.95)) | mat("etagere", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+vit_etag2 = box(2.1, 0.68, 0.02, at=(-1.5, -0.4, 1.14)) | mat("etagere")
+vit_vitre = union([
+  box(2.14, 0.012, 0.76, at=(-1.5, -0.8, 0.95)), box(0.012, 0.8, 0.76, at=(-2.6, -0.4, 0.95)),
+  box(0.012, 0.8, 0.76, at=(-0.4, -0.4, 0.95))]) | mat("verre", tex="../../kit/verre.ftex", teinte="#cfe3e0")
+# gateaux et tartes
+g1 = union([cyl(0.12, 0.14, segs=10, at=(-2.3 + 0.3 * i, -0.5, 0.96 + 0.07)) | bevel(all, 0.008) for i in range(4)]) | mat("gat_rose", color="#e0a0a8", roughness=0.4)
+g1c = union([sphere(0.035, segs=6, rings=4, at=(-2.3 + 0.3 * i, -0.5, 1.13)) for i in range(4)]) | mat("cerise", color="#8a1d22")
+g2 = union([cyl(0.15, 0.05, segs=12, at=(-1.2 + 0.34 * i, -0.5, 0.97 + 0.025)) | bevel(all, 0.005) for i in range(3)]) | mat("tarte", color="#c9a227", roughness=0.5)
+g2f = union([cyl(0.12, 0.02, segs=12, at=(-1.2 + 0.34 * i, -0.5, 1.02 + 0.015)) for i in range(3)]) | mat("fruits", color="#b5532f")
+g3 = union([box(0.24, 0.16, 0.12, at=(-2.3 + 0.32 * i, -0.4, 1.15 + 0.07)) | bevel(all, 0.01) for i in range(3)]) | mat("choco", color="#4a2a1a", roughness=0.4)
+g4 = union([cyl(0.12, 0.1, segs=12, at=(-1.4 + 0.3 * i, -0.45, 1.15 + 0.06)) | bevel(all, 0.008) for i in range(3)]) | mat("gat_creme", color="#f1d27a")
+g4t = union([cyl(0.12, 0.012, segs=12, at=(-1.4 + 0.3 * i, -0.45, 1.27)) for i in range(3)]) | mat("gat_cacao", color="#6b3a24")
+vit_etiq = union([box(0.1, 0.004, 0.05, at=(-2.35 + 0.5 * i, -0.77, 0.985)) for i in range(4)]) | allow("floating") | mat("vet", tex="../../kit/etiquettes.ftex", nom="PRIX", fond="#e8dcc0", encre="#8a1d22")
+
+# ---------- caisse, balance, sacs sur le comptoir ----------
+caisse_b = box(0.46, 0.4, 0.16, at=(2.15, -0.4, 0.95 + 0.08)) | bevel(all, 0.012) | mat("caisse", tex="../../kit/metal_peint.ftex", tint="#3a3836")
+caisse_e = box(0.34, 0.1, 0.22, at=(2.15, -0.52, 1.23)) | rot(0, 0, 0) | bevel(all, 0.01) | mat("caisse")
+caisse_ec = box(0.26, 0.012, 0.12, at=(2.15, -0.574, 1.26)) | allow("floating") | mat("ecran", color="#2f5a3a", emissive=(0.1, 0.5, 0.2), emissive_strength=0.6)
+caisse_tir = box(0.4, 0.02, 0.08, at=(2.15, -0.605, 1.0)) | allow("floating") | mat("tiroir", color="#c9a227", metallic=0.5)
+caisse_t = union([box(0.05, 0.03, 0.025, at=(2.0 + 0.075 * i, -0.34 + 0.0, 1.115)) for i in range(5)]) | allow("floating") | mat("touches", color="#d8cfc0")
+bal_base = box(0.42, 0.3, 0.07, at=(0.75, -0.4, 0.985)) | bevel(all, 0.01) | mat("balance", tex="../../kit/metal_peint.ftex", tint="#d8cfc0")
+bal_col = box(0.1, 0.1, 0.3, at=(0.75, -0.3, 1.17)) | bevel(all, 0.01) | mat("balance")
+bal_cad = cyl(0.11, 0.04, segs=12, axis=y, at=(0.75, -0.46, 1.25)) | allow("floating") | mat("cadran", tex="../../kit/horloge.ftex", fond="#f1d27a", encre="#1e1c1a", h=10, mn=20)
+bal_pl = cyl(0.17, 0.02, segs=12, at=(0.75, -0.5, 1.05)) | mat("plateau", color="#b9b2a6", metallic=0.7, roughness=0.3)
+sacs = union([bag(0.0, -0.3, 0.95), bag(0.18, -0.45, 0.95) | scale(1, 1, 1), bag(-0.02, -0.55, 0.95)]) | mat("sac", tex="../../kit/etiquettes.ftex", nom="BAGUETTE", fond="#c9a064", encre="#6e1a1f", bande="#8a1d22")
+sac2 = bag(1.35, -0.4, 0.95) | scale(1.2, 1.2, 1.2) | mat("sac2", tex="../../kit/etiquettes.ftex", nom="PAIN", fond="#d6b27a", encre="#2f5a3a", bande="#c9a227")
+cloche = union([cyl(0.2, 0.02, segs=12, at=(1.6, -0.4, 0.96)), sphere(0.2, segs=12, rings=4, at=(1.6, -0.4, 0.96)) | intersect(box(0.5, 0.5, 0.2, at=(1.6, -0.4, 1.06)))]) | mat("cloche", tex="../../kit/verre.ftex", teinte="#cfe3e0")
+cloche_c = union([cyl(0.05, 0.1, segs=8, at=(1.6, -0.4, 1.0)) , cyl(0.05, 0.04, segs=8, at=(1.6, -0.4, 0.98))]) | mat("croissant", color="#d9a455")
+
+# ---------- etageres murales et pains ----------
+def etagere(z) = union([box(5.0, 0.3, 0.04, at=(0.3, 2.25, z)) | bevel(all, 0.005)] + [box(0.04, 0.26, 0.16, at=(-2.1 + 1.6 * i, 2.27, z - 0.1)) | bevel(all, 0.004) for i in range(4)])
+et1 = etagere(1.1) | mat("boisetag", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+et2 = etagere(1.5) | mat("boisetag")
+et3 = etagere(1.9) | mat("boisetag")
+pa1 = union([panier(x, 2.2, 1.12) for x in [-2.2, -1.1, 0.0, 1.1, 2.2]]) | mat("panier", tex="../../kit/bois_peint.ftex", tint="#b88a4a")
+pa3 = union([panier(x, 2.2, 1.92, r=0.18, h=0.12) for x in [-2.0, -0.3]]) | mat("panier")
+pa2 = panier(2.3, 2.2, 1.52, r=0.2, h=0.2) | mat("panier")
+rb1 = union([pains(x, 2.2, 1.12) for x in [-2.2, -1.1, 0.0, 1.1, 2.2]]) | mat("pain_rond", color="#c98a3e", roughness=0.8)
+rb3 = union([pains(x, 2.2, 1.92, r=0.18, h=0.12) for x in [-2.0, -0.3]]) | mat("pain_rond")
+rb2 = pains(2.3, 2.2, 1.52, r=0.2, h=0.2) | mat("pain_rond")
+bag2 = union([baguettes_couchees(x, 2.2, 1.52) for x in [-1.9, -0.5, 0.9]]) | mat("baguette", color="#d9a455", roughness=0.8)
+bag3 = union([baguettes_couchees(x, 2.2, 1.92) for x in [0.9, 1.9]]) | mat("baguette")
+panier_sol = cyl(0.22, 0.55, segs=10, at=(2.5, 1.3, 0.275)) | bevel(all, 0.008) | mat("panier")
+bag_sol = union([cyl(0.035, 0.7 + 0.05 * (i % 3), segs=8, at=(2.42 + 0.05 * (i % 4), 1.25 + 0.06 * (i % 2), 0.55 + 0.35 + 0.03 * (i % 3) - 0.03)) | rot(0, 0, 0) for i in range(5)]) | mat("baguette")
+meuble_bas = box(5.0, 0.4, 0.5, at=(-0.3, 2.18, 0.25)) | bevel(all, 0.01) | mat("boisv")
+
+# ---------- panneaux ----------
+sign_cadre = box(3.0, 0.05, 0.46, at=(0.2, 2.375, 2.42)) | bevel(all, 0.01) | mat("boisv")
+sign = box(2.88, 0.006, 0.38, at=(0.2, 2.347, 2.42)) | allow("floating") | mat("enseigne", tex="../../kit/enseigne.ftex", nom="BOULANGERIE", ar=7.6, fond="#6e1a1f", encre="#f1d27a")
+ard_cadre = box(0.05, 1.1, 0.9, at=(-2.865, 0.2, 1.75)) | bevel(all, 0.008) | mat("boisetag")
+ard = box(0.006, 1.0, 0.8, at=(-2.835, 0.2, 1.75)) | allow("floating") | mat("ardoise", tex="ardoise.ftex", nom="PRIX", ar=1.25, fond="#22302a", craie="#e8e4d8")
+ard_t = box(0.006, 0.8, 0.2, at=(-2.835, 0.2, 1.4)) | allow("floating") | mat("ardoise2", tex="ardoise.ftex", nom="BAGUETTE 1F", ar=4, fond="#22302a", craie="#f1d27a")
+affiche = box(0.006, 0.5, 0.7, at=(-2.885, -1.4, 1.9)) | allow("floating") | mat("aff", tex="../../kit/affiche.ftex", nom="PAIN", motif=2, fond="#e3c48f", encre="#6e1a1f")
+
+# ---------- lampes suspendues ----------
+def lampe(x) = union([cone(0.06, 0.2, 0.2, segs=10, at=(x, -0.4, 2.0)), cyl(0.008, 0.6, segs=6, at=(x, -0.4, 2.4))])
+lamp_abat = union([lampe(x) for x in [-1.5, 0.3, 2.0]]) | allow("floating") | mat("abat", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+lamp_amp = union([sphere(0.06, segs=8, rings=5, at=(x, -0.4, 1.93)) for x in [-1.5, 0.3, 2.0]]) | allow("floating") | mat("ampoule", color="#301000", emissive=(1, 0.8, 0.4), emissive_strength=1)
+
+# ---------- ombres de contact ----------
+om1 = ombre(-1.5, -0.4, 2.8, 1.4) | mat("om", tex="ombre.ftex", force=0.8)
+om2 = ombre(1.2, -0.4, 3.9, 1.4) | mat("om")
+om3 = ombre(2.5, 1.3, 0.8, 0.8) | mat("om")
+om4 = ombre(0.3, 2.1, 5.2, 0.5) | mat("om")

@@ -1,0 +1,7 @@
+size 256
+# ombre de contact douce (décal posé au sol sous un meuble)
+param force = 0.8
+r = length((uv - vec(0.5, 0.5))*2)
+base = rgb(0.02)
+alpha = force*smoothstep(1.0, 0.35, r)
+rough = 1

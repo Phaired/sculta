@@ -1,0 +1,97 @@
+# Salle de classe primaire annees 70 (coupe, murs: fond y=6 et gauche x=0), passe de finition
+def bx(sx,sy,sz,x,y,z) = box(sx,sy,sz, at=(x,y,z)) | bevel(all,0.004)
+# boite locale tournee de a deg autour du point (x,y) : px,py = decalage local
+def bq(sx,sy,sz,px,py,pz,a,x,y) = box(sx,sy,sz, rot=(0,0,a), at=(x+px*cos(rad(a))-py*sin(rad(a)), y+px*sin(rad(a))+py*cos(rad(a)), pz)) | bevel(all,0.004)
+
+# ---------- sol, murs ----------
+sol = box(7,5.6,0.1, at=(3.5,3.2,-0.05)) | mat("parquet", tex="../../kit/parquet.ftex", tile=1, origin=(0,0,0), tint="#a8643a")
+mur_fond = box(7.15,0.15,2.8, at=(3.425,6.075,1.4)) | mat("crepi", tex="../../kit/crepi.ftex", tile=2, origin=(0,0,0), tint="#e3d6b0")
+mur_g = box(0.15,5.6,2.8, at=(-0.075,3.2,1.4)) | cut(box(0.3,1.5,1.6), at=[(-0.075,1.3,1.7),(-0.075,3.0,1.7),(-0.075,4.7,1.7)]) | mat("crepi")
+
+lambris = union([box(6.97,0.03,1.2, at=(3.515,5.985,0.6)), box(0.03,5.57,0.9, at=(0.015,3.185,0.45))]) | allow("shells") | mat("lambris", tex="../../kit/bois_peint.ftex", tint="#6f9784")
+plinthes = union([bx(6.94,0.03,0.1, 3.53,5.955,0.05), bx(0.03,5.57,0.1, 0.045,3.185,0.05)]) | allow("shells") | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#4a3426")
+cimaise = bx(6.94,0.05,0.04, 3.53,5.945,1.22) | allow("floating") | mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+salete = union([box(6.8,0.002,0.5, at=(3.55,5.968,0.35)), box(0.002,5.4,0.5, at=(0.031,3.1,0.35))]) | allow("shells") | allow("floating") | mat("salete", tex="salete.ftex")
+
+# ---------- baie vitree (mur de fenetres) ----------
+def fenetre(yc) = union([bx(0.07,1.56,0.06,-0.01,yc,2.5), bx(0.07,1.56,0.06,-0.01,yc,0.9), bx(0.07,0.06,1.6,-0.01,yc-0.75,1.7), bx(0.07,0.06,1.6,-0.01,yc+0.75,1.7), bx(0.05,0.04,1.6,-0.01,yc,1.7), bx(0.05,1.5,0.04,-0.01,yc,1.7), bx(0.05,1.5,0.04,-0.01,yc,2.1), bx(0.16,1.76,0.06,0.02,yc,0.87)])
+fenetres = union([fenetre(yc) for yc in [1.3,3.0,4.7]]) | allow("shells") | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+vitres = union([box(0.01,1.46,1.56, at=(-0.02,yc,1.7)) for yc in [1.3,3.0,4.7]]) | allow("shells") | allow("intersect") | allow("floating") | mat("vitre_f", tex="../../kit/verre.ftex")
+lum1 = box(1.7,1.5,0.002, at=(1.0,1.3,0.003)) | allow("floating") | mat("lumiere", tex="lumiere.ftex", force=0.35)
+lum2 = box(1.7,1.5,0.002, at=(1.0,3.0,0.003)) | allow("floating") | mat("lumiere")
+lum3 = box(1.7,1.5,0.002, at=(1.0,4.55,0.003)) | allow("floating") | mat("lumiere")
+
+# ---------- estrade, bureau du maitre ----------
+estrade = union([box(3.6,1.24,0.2, at=(3.6,5.32,0.1)), box(1.0,0.3,0.1, at=(3.6,4.55,0.05))]) | mat("parquet")
+bureau = union([bx(1.3,0.65,0.04,3.6,5.3,0.93), bx(0.04,0.6,0.71,2.98,5.3,0.555), bx(0.04,0.6,0.71,4.22,5.3,0.555), bx(1.22,0.03,0.7,3.6,5.02,0.55), bx(0.3,0.5,0.14,3.3,5.3,0.84)]) | mat("bureau", tex="../../kit/bois_peint.ftex", tint="#7a4a2a")
+def chaise(x,y,a,z0) = union([bq(0.4,0.4,0.035,0,0,z0+0.44,a,x,y), bq(0.4,0.035,0.34,0,-0.18,z0+0.6,a,x,y), bq(0.04,0.04,0.44,-0.17,0.17,z0+0.22,a,x,y), bq(0.04,0.04,0.44,0.17,0.17,z0+0.22,a,x,y), bq(0.04,0.04,0.44,-0.17,-0.17,z0+0.22,a,x,y), bq(0.04,0.04,0.44,0.17,-0.17,z0+0.22,a,x,y), bq(0.03,0.34,0.03,-0.17,0,z0+0.15,a,x,y), bq(0.03,0.34,0.03,0.17,0,z0+0.15,a,x,y)])
+chaise_maitre = chaise(3.6,5.65,180,0.2) | mat("chaise_m", tex="../../kit/bois_peint.ftex", tint="#5b3a22")
+piles = union([box(0.3,0.22,0.05, at=(3.05,5.32,0.975)), box(0.26,0.2,0.04, at=(3.07,5.33,1.02)), box(0.24,0.18,0.04, at=(3.04,5.31,1.06))]) | allow("shells") | mat("livre", tex="../../kit/etiquettes.ftex", fond=["#8a1d22","#0d6b78","#2f5a3a"], nom=["HISTOIRE","CALCUL","LECTURE"], encre="#f1d27a", bande="#1e1c1a")
+pot = revolve([(0,0),(0.05,0),(0.055,0.12),(0.045,0.12),(0,0.03)], segs=10) | move(3.5,5.2,0.95) | mat("pot", color="#6e1a1f")
+crayons = union([cyl(0.006,0.18,segs=6, at=(3.5+dx,5.2+dy,1.1)) for dx in [-0.02,0.02] for dy in [-0.01,0.015]]) | allow("shells") | allow("floating") | mat("crayon", color="#c9a227")
+globe_pied = union([cyl(0.1,0.025,segs=10, at=(4.1,5.35,0.96)), cyl(0.015,0.26,segs=8, at=(4.1,5.35,1.1))]) | mat("laiton", color="#b08a3a", metallic=0.6, roughness=0.4)
+globe = sphere(0.18,segs=12,rings=8, at=(4.1,5.35,1.28)) | mat("globe", tex="size 256; c = fbm(uv*vec(5,3)); base = mix(rgb(0.18,0.42,0.62), rgb(0.55,0.6,0.3), smoothstep(0.5,0.62,c))")
+
+# ---------- pupitres et chaises (rangees rapprochees, legerement desaxees) ----------
+xs = [1.55,2.65,4.55,5.65]
+pa = [2,-1,0,3,-2,1,-3,0,1,-2,2,-1]
+def pupitre(x,y,a) = union([bq(0.62,0.46,0.03,0,0,0,a,0,0) | rot(8,0,0) | rot(0,0,a) | move(x,y,0.77), bq(0.035,0.5,0.74,-0.28,0,0.37,a,x,y), bq(0.035,0.5,0.74,0.28,0,0.37,a,x,y), bq(0.56,0.4,0.02,0,0,0.28,a,x,y)])
+def cahier(x,y,a,j) = box(0.3,0.22,0.012, rot=(8,0,a+j), at=(x+(-0.04)*cos(rad(a))+0.0, y+(-0.04)*sin(rad(a))-0.02, 0.79))
+def trousse(x,y,a) = box(0.2,0.07,0.035, rot=(8,0,a), at=(x-0.2*cos(rad(a))-0.1*sin(rad(a)), y-0.2*sin(rad(a))+0.1*cos(rad(a)), 0.795))
+def encrier(x,y,a) = cyl(0.022,0.035,segs=8, at=(x+0.22*cos(rad(a))-0.1*sin(rad(a)), y+0.22*sin(rad(a))+0.1*cos(rad(a)), 0.82))
+pupitres1 = union([pupitre(xs[i],1.6,pa[i]) for i in range(4)]) | allow("shells") | mat("pupitre1", tex="../../kit/bois_peint.ftex", tint="#9a6a3a", vary=1, t2="#b07a44", t3="#7a4e2a")
+pupitres2 = union([pupitre(xs[i],2.7,pa[4+i]) for i in range(4)]) | allow("shells") | mat("pupitre2", tex="../../kit/bois_peint.ftex", tint="#7a4e2a", vary=1, t2="#8f5c34", t3="#a46a3c")
+pupitres3 = union([pupitre(xs[i],3.8,pa[8+i]) for i in range(4)]) | allow("shells") | mat("pupitre3", tex="../../kit/bois_peint.ftex", tint="#b07a44", vary=1, t2="#9a6a3a", t3="#845430")
+ys = [1.6,1.6,1.6,1.6,2.7,2.7,2.7,2.7,3.8,3.8,3.8,3.8]
+cx = [-0.05,0.1,0.0,-0.08,0.06,0.0,0.12,-0.1,0.0,0.08,-0.06,0.05]
+cy = [0.0,0.1,-0.05,0.0,0.08,-0.06,0.0,0.1,-0.04,0.0,0.1,-0.02]
+ca = [8,-6,0,12,-10,4,-14,0,6,-8,15,-4]
+chaises = union([chaise(xs[i%4]+cx[i], ys[i]-0.55+cy[i], ca[i], 0) for i in range(12)]) | allow("shells") | mat("chaise", tex="../../kit/bois_peint.ftex", tint="#6f4a2c", vary=1, t2="#8c6a3e", t3="#a8703c")
+cahiers = union([cahier(xs[i%4],ys[i],pa[i],[-6,5,2,-3,8,-2][i%6]) for i in range(12)]) | allow("shells") | allow("floating") | mat("cahier", tex="../../kit/etiquettes.ftex", fond=["#0d6b78","#8a1d22","#2f5a3a","#c9a227","#6e1a1f"], nom=["CAHIER","DICTEE","CALCUL","DESSIN"], encre="#f1d27a", bande="#1e1c1a")
+trousses = union([trousse(xs[i%4],ys[i],pa[i]) for i in range(12) if i%3 != 1]) | allow("shells") | allow("floating") | mat("trousse", tex="../../kit/tissu.ftex", tint=["#6e1a1f","#2f5a3a","#c9a227","#0d6b78"], carreau=1, c2="#e8dcc0")
+encriers = union([encrier(xs[i%4],ys[i],pa[i]) for i in range(12)]) | allow("shells") | allow("floating") | mat("encre", color="#1b2a4a")
+
+# ---------- tableau noir ----------
+tableau = box(3.0,0.02,1.1, at=(3.6,5.965,1.6)) | mat("tableau", tex="../../kit/ardoise.ftex", nom="LUNDI 12 MAI", ar=2.73, fond="#26332d")
+cadre_t = union([bx(3.12,0.04,0.06,3.6,5.95,2.18), bx(3.12,0.04,0.06,3.6,5.95,1.02), bx(0.06,0.04,1.22,2.07,5.95,1.6), bx(0.06,0.04,1.22,5.13,5.95,1.6)]) | mat("cadre_t", tex="../../kit/bois_peint.ftex", tint="#5b3a22")
+rebord = bx(3.0,0.12,0.04,3.6,5.91,0.975) | allow("floating") | mat("cadre_t")
+craies = union([box(0.14,0.022,0.022, at=(2.45,5.9,1.005)), box(0.12,0.022,0.022, at=(2.68,5.88,1.005)), box(0.14,0.022,0.022, at=(2.9,5.92,1.005))]) | allow("shells") | allow("floating") | mat("craie", color="#efe9d8")
+craies_j = union([box(0.12,0.022,0.022, at=(2.6,5.935,1.03)), box(0.13,0.022,0.022, at=(3.05,5.89,1.005))]) | allow("shells") | allow("floating") | mat("craie_j", color="#e0c050")
+brosse = union([bx(0.24,0.08,0.05,4.7,5.9,1.015), bx(0.22,0.07,0.025,4.7,5.9,1.052)]) | allow("shells") | allow("floating") | mat("brosse", color="#3a3a3a")
+baguette = bx(0.9,0.018,0.018,3.9,5.935,1.005) | allow("floating") | mat("baguette", color="#b08a3a")
+horloge = cyl(0.18,0.04,segs=24,axis=y, at=(3.6,5.98,2.5)) | allow("floating") | mat("horloge", tex="../../kit/horloge.ftex", fond="#e8dcc0", encre="#1e1c1a", h=9, mn=5)
+
+# ---------- cartes et affiches ----------
+carte_france = box(1.1,0.002,1.1, at=(1.4,5.997,1.95)) | allow("floating") | mat("carte_fr", tex="../../kit/carte.ftex", nom="FRANCE")
+carte_monde = box(0.95,0.002,0.95, at=(6.4,5.997,2.15)) | allow("floating") | mat("carte_eu", tex="../../kit/carte.ftex", mer="#a9c4a8", terre="#e6c88a", encre="#6e1a1f", nom="EUROPE")
+af_abc = box(0.5,0.002,0.7, at=(5.5,5.997,1.78)) | allow("floating") | mat("af_abc", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#8a1d22", accent="#0d6b78", motif=0, nom="ABC")
+af_fables = box(0.5,0.002,0.4, at=(5.5,5.997,2.42)) | allow("floating") | mat("af_fables", tex="../../kit/affiche.ftex", fond="#e8dcc0", encre="#2f5a3a", accent="#c9a227", motif=1, nom="FABLES")
+af_soleil = box(0.002,0.5,0.6, at=(0.003,5.75,1.85)) | allow("floating") | mat("af_soleil", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#b5532f", accent="#0d6b78", motif=3, nom="SOLEIL")
+
+# ---------- porte-manteaux, cartables ----------
+rack = union([bx(1.15,0.04,0.1,6.42,5.98,1.6)] + [cyl(0.018,0.12,segs=8,axis=y, at=(px,5.93,1.6)) for px in [5.98,6.27,6.56,6.85]]) | allow("floating") | mat("rack", tex="../../kit/bois_peint.ftex", tint="#4a3426")
+def sac(x,y,z,a) = bq(0.27,0.12,0.3,0,0,z+0.15,a,x,y)
+def rabat(x,y,z,a) = bq(0.28,0.02,0.18,0,-0.065,z+0.2,a,x,y)
+def boucle(x,y,z,a) = bq(0.05,0.015,0.05,0,-0.085,z+0.12,a,x,y)
+sacs_h = union([sac(px,5.84,1.23,0) for px in [5.98,6.27,6.56]]) | allow("shells") | allow("floating") | mat("cartable_h", tex="../../kit/tissu.ftex", tint=["#8a1d22","#0d6b78","#c9a227"], carreau=0)
+rabats_h = union([rabat(px,5.84,1.23,0) for px in [5.98,6.27,6.56]]) | allow("shells") | allow("floating") | mat("rabat_h", tex="../../kit/tissu.ftex", tint=["#5a1015","#064a54","#8a6a15"], carreau=0)
+boucles_h = union([boucle(px,5.84,1.23,0) for px in [5.98,6.27,6.56]] + [bx(0.03,0.02,0.14,px,5.915,1.52) for px in [5.98,6.27,6.56]]) | allow("shells") | allow("floating") | mat("laiton")
+manteau = union([bx(0.3,0.08,0.8,6.85,5.89,1.17), bx(0.2,0.1,0.1,6.85,5.89,1.6)]) | allow("floating") | mat("manteau", tex="../../kit/tissu.ftex", tint="#4a5a6a", carreau=1, c2="#2b3642")
+etagere = union([bx(1.3,0.3,0.04,6.42,5.82,0.5), bx(0.04,0.28,0.5,5.8,5.84,0.25), bx(0.04,0.28,0.5,7.04,5.84,0.25)]) | allow("shells") | mat("etagere", tex="../../kit/bois_peint.ftex", tint="#6f4a2c")
+sacs_e = union([sac(5.98,5.8,0.52,4), sac(6.35,5.8,0.52,-3), sac(6.75,5.8,0.52,6)]) | allow("shells") | allow("floating") | mat("cartable_e", tex="../../kit/tissu.ftex", tint=["#2f5a3a","#6e1a1f","#4a5a6a"], carreau=0)
+rabats_e = union([rabat(5.98,5.8,0.52,4), rabat(6.35,5.8,0.52,-3), rabat(6.75,5.8,0.52,6)]) | allow("shells") | allow("floating") | mat("rabat_e", tex="../../kit/tissu.ftex", tint=["#1c3a24","#450e12","#2b3642"], carreau=0)
+sf = [(2.05,1.15,20),(3.1,2.2,-15),(4.1,3.3,10),(6.1,1.15,-20),(5.15,2.25,25)]
+sacs_f = union([sac(p[0],p[1],0,p[2]) for p in sf]) | allow("shells") | mat("cartable_f", tex="../../kit/tissu.ftex", tint=["#8a1d22","#0d6b78","#c9a227","#6e1a1f","#2f5a3a"], carreau=0)
+rabats_f = union([rabat(p[0],p[1],0,p[2]) for p in sf]) | allow("shells") | allow("floating") | mat("rabat_f", tex="../../kit/tissu.ftex", tint=["#5a1015","#064a54","#8a6a15","#450e12","#1c3a24"], carreau=0)
+
+# ---------- poele, bois, seau, radiateur ----------
+poele = union([cyl(0.22,0.9,segs=10, at=(0.5,5.45,0.47)), cyl(0.24,0.04,segs=10, at=(0.5,5.45,0.94)), cyl(0.06,1.88,segs=8, at=(0.5,5.45,1.88))]) | mat("poele", tex="../../kit/metal_peint.ftex", tint="#2b2a28")
+poele_dalle = bx(0.7,0.7,0.02,0.5,5.45,0.01) | mat("dalle", tex="../../kit/beton.ftex", tile=2, tint="#8a8680")
+poele_porte = bx(0.14,0.03,0.22,0.5,5.225,0.5) | allow("floating") | mat("porte_p", color="#1e1c1a")
+poele_braise = box(0.1,0.01,0.1, at=(0.5,5.208,0.5)) | allow("floating") | mat("braise", color="#301000", emissive=(1,0.35,0.05), emissive_strength=1)
+seau = cyl(0.13,0.3,segs=8, at=(1.15,5.2,0.17)) | allow("floating") | mat("seau", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+buches = union([cyl(0.055,0.34,segs=8,axis=x, at=(1.25,5.72,0.06)), cyl(0.055,0.34,segs=8,axis=x, at=(1.25,5.83,0.06)), cyl(0.055,0.34,segs=8,axis=x, at=(1.25,5.775,0.15))]) | allow("shells") | allow("floating") | mat("buche", tex="../../kit/bois_peint.ftex", tint="#7a5a38")
+radiateur = union([bx(0.08,0.08,0.55,0.1,2.45+0.1*i,0.45) for i in range(12)] + [bx(0.09,1.2,0.05,0.1,3.0,0.74), bx(0.09,1.2,0.05,0.1,3.0,0.17)]) | mat("radiateur", tex="../../kit/metal_peint.ftex", tint="#e8dcc0")
+
+# ---------- ombres de contact (decals disjoints) ----------
+ombres = union([box(0.85,0.6,0.002, at=(xs[i%4],ys[i],0.0015)) for i in range(12)] + [box(0.5,0.5,0.002, at=(xs[i%4]+cx[i],ys[i]-0.55+cy[i],0.0015)) for i in range(12)] + [box(4.1,1.64,0.002, at=(3.6,5.12,0.0015)), box(1.7,1.0,0.002, at=(3.6,5.4,0.2015)), box(0.98,0.98,0.002, at=(0.55,5.44,0.0015)), box(0.35,1.5,0.002, at=(0.18,3.0,0.0015)), box(0.4,0.4,0.002, at=(1.15,5.2,0.0015))] + [box(0.45,0.32,0.002, at=(p[0],p[1],0.0015)) for p in sf]) | allow("shells") | allow("floating") | allow("intersect") | mat("ombre", tex="../../kit/ombre.ftex")

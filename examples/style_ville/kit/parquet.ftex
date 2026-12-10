@@ -1,0 +1,15 @@
+size 1024 tile
+# parquet à lames décalées (1 tuile = 1 m : 8 lames de 12,5 cm, longueur 1 m)
+param tint = #a8643a
+param usure = 0.6
+p = uv*vec(1, 8)
+b = bricks(p, w=1, h=1, mortar=0.0, offset=0.37, bevel=0)
+w = wood(uv*vec(3, 24) + vec(b.id*7, 0), rings=5, irr=0.4)
+jl = smoothstep(0.0, 0.012, min(b.local.y, 1 - b.local.y))
+jx = smoothstep(0.0, 0.004, min(b.local.x, 1 - b.local.x))
+j = jl*jx
+sc = usure*smoothstep(0.85, 0.95, fbm(uv*vec(2, 60)))
+us = usure*smoothstep(0.45, 0.75, fbm(uv*vec(1.2, 1.2)))
+base = (tint*(0.88 + 0.18*b.id)*(0.9 + 0.14*w.ring)*mix(0.55, 1, j))*(1 + 0.25*us + 0.3*sc)
+rough = 0.5
+height = 0.3 + 0.5*j

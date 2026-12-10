@@ -1,0 +1,9 @@
+size 256
+# flaque de lumière (décal posé à plat sous un néon, devant un four, un écran) ; force 0..1 ; teinte = couleur de la lueur
+param force = 0.3
+param teinte = #fff2cc
+p = abs(uv - vec(0.5, 0.5))*2
+d = clamp(length(p), 0, 1)
+alpha = force*(1 - d)*(1 - d)
+base = teinte
+rough = 1

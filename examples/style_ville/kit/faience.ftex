@@ -1,0 +1,10 @@
+size 512 tile
+# faïence murale de cuisine / bar (1 tuile = 0,6 m : carreaux 15 cm), joints clairs
+param tint = #e8e2d0
+param joint = #c8c0ae
+param usure = 0.6
+t = tiles(uv*4, w=1, h=1, mortar=0.06, bevel=0.08)
+us = usure*smoothstep(0.6, 0.85, fbm(uv*vec(3, 3)))
+base = (mix(joint, tint*(0.96 + 0.06*t.id), t.mask))*(1 - 0.15*us)
+rough = mix(0.9, 0.15, t.mask)
+height = 0.3 + 0.5*t.mask

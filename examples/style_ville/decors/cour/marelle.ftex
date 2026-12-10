@@ -1,0 +1,12 @@
+size 512
+# marelle à la craie sur 1,2 x 3,6 m (haut de l'image = case CIEL)
+param craie = #efe9d8
+p = uv*vec(2, 6)
+def sq(cx, cy, w) = stroke(rect(p - vec(cx, cy), vec(w, 1.0)), 0.07)
+def num(s, cx, cy) = text(s, at=vec(cx/2, cy/6), fit=vec(0.22, 0.07), aspect=0.3333, weight=0.14)
+g = max(sq(1.0, 0.5, 2.0), sq(0.5, 1.5, 1.0), sq(1.5, 1.5, 1.0), sq(1.0, 2.5, 1.0), sq(0.5, 3.5, 1.0), sq(1.5, 3.5, 1.0), sq(1.0, 4.5, 1.0), sq(1.0, 5.5, 1.0))
+n = max(num("CIEL", 1.0, 0.5), num("7", 0.5, 1.5), num("6", 1.5, 1.5), num("5", 1.0, 2.5), num("4", 0.5, 3.5), num("3", 1.5, 3.5), num("2", 1.0, 4.5), num("1", 1.0, 5.5))
+m = max(g, n)
+base = craie*(0.9 + 0.1*fbm(uv*vec(40, 120)))
+alpha = clamp(m, 0, 1)*0.9*(0.65 + 0.35*fbm(uv*vec(60, 180)))
+rough = 1

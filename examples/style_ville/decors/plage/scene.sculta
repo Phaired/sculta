@@ -1,0 +1,226 @@
+// Front de mer : promenade, sable, cabines, poste de secours, buvette GLACES, mer
+units("m")
+SZ = 0.1
+PZ = 0.3
+
+// ---------- matières ----------
+mat("sable", tex="../../kit/sable.ftex", tile=2, origin=(0,0,0))
+mat("pave", tex="../../kit/paves.ftex", tile=2, origin=(0,0,0), tint="#b9b2a6")
+mat("bordure", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#cfc8ba")
+mat("mer1", tex="../../kit/eau.ftex", tile=2, origin=(0,0,0), tint="#14506b")
+mat("mer2", tex="../../kit/eau.ftex", tile=2, origin=(0,0,0), tint="#1f6f8c")
+mat("mer3", tex="../../kit/eau.ftex", tile=2, origin=(0,0,0), tint="#43a5b3")
+mat("ecume", tex="../../kit/ecume.ftex", tile=1.5, origin=(0,0,0))
+mat("ombre", tex="../../kit/ombre.ftex", force=0.8)
+mat("ombre_a", tex="../../kit/ombre.ftex", force=0.35)
+mat("ombre_b", tex="../../kit/ombre.ftex", force=0.45)
+mat("ombre_c", tex="../../kit/ombre.ftex", force=0.22)
+mat("ombre_r", tex="../../kit/ombre.ftex", force=0.6, rond=1)
+mat("salete", tex="../../kit/salete.ftex")
+mat("vitre", tex="../../kit/vitre.ftex")
+mat("verre", tex="../../kit/verre.ftex")
+mat("reflet", color="#e6f2f0", roughness=0.1, alpha=0.6)
+mat("blanc", tex="../../kit/metal_peint.ftex", tint="#f0ece0")
+mat("mat_vert", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+mat("cab1", tex="../../kit/bois_peint.ftex", tint="#d98c7a")
+mat("cab2", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("cab3", tex="../../kit/bois_peint.ftex", tint="#e3c48f")
+mat("cab4", tex="../../kit/bois_peint.ftex", tint="#9fc3b0")
+mat("cab5", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+mat("porte", tex="../../kit/bois_peint.ftex", tint="#f1ece0")
+mat("toit_c", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("poste_b", tex="../../kit/bois_peint.ftex", tint="#f1ece0")
+mat("poste_r", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+mat("bois", tex="../../kit/bois_peint.ftex", tint="#8a5a32")
+mat("buv", tex="../../kit/bois_peint.ftex", tint="#9fc3b0")
+mat("buv_c", tex="../../kit/bois_peint.ftex", tint="#f1d27a")
+mat("zinc", tex="../../kit/metal_peint.ftex", tint="#b8bcbc")
+mat("para_r", tex="../../kit/store.ftex", c1="#b5532f", c2="#f1ece0", tile=0.5, along="x")
+mat("para_b", tex="../../kit/store.ftex", c1="#0d6b78", c2="#f1ece0", tile=0.5, along="x")
+mat("para_j", tex="../../kit/store.ftex", c1="#c9a227", c2="#f1ece0", tile=0.5, along="x")
+mat("tr_r", tex="../../kit/store.ftex", c1="#8a1d22", c2="#f1ece0", tile=0.3, along="x")
+mat("tr_b", tex="../../kit/store.ftex", c1="#0d6b78", c2="#f1ece0", tile=0.3, along="x")
+mat("tr_v", tex="../../kit/store.ftex", c1="#2f5a3a", c2="#e3c48f", tile=0.3, along="x")
+mat("store_b", tex="../../kit/store.ftex", c1="#d98c7a", c2="#f1ece0", tile=1, along="x")
+mat("drap_r", tex="../../kit/store.ftex", c1="#b5301f", c2="#f1d27a", tile=0.5, along="x")
+mat("bouee_r", color="#b5301f", roughness=0.5)
+mat("bouee_b", color="#f1ece0", roughness=0.5)
+mat("seau_m", color="#d9442b", roughness=0.4)
+mat("pelle_m", color="#e3b72a", roughness=0.4)
+mat("pelle_b", color="#8a5a32", roughness=0.7)
+mat("lanterne", color="#301000", emissive=(1,0.85,0.5), emissive_strength=1)
+mat("glace_f", color="#e9a0b0", roughness=0.6)
+mat("glace_v", color="#f1e6b0", roughness=0.6)
+mat("glace_c", color="#6b3a24", roughness=0.6)
+mat("cornet", color="#d79a4b", roughness=0.7)
+mat("chateau", tex="../../kit/sable.ftex", tile=0.6, tint="#d4b57a")
+mat("en_glaces", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1ece0", nom="GLACES", ar=3.0)
+mat("en_secours", tex="../../kit/enseigne.ftex", fond="#8a1d22", encre="#f1ece0", nom="SECOURS", ar=3.4)
+mat("ardoise_b", tex="../../kit/ardoise.ftex", fond="#22302a", craie="#f1ece0", nom="GLACES", lignes=1, l1="CORNET 2F", l2="FRAISE 1F50", l3="VANILLE 1F50", ar=1.0)
+mat("n1", tex="../../kit/enseigne.ftex", fond="#f1ece0", encre="#1e1c1a", nom="1", ar=1.3)
+mat("n2", tex="../../kit/enseigne.ftex", fond="#f1ece0", encre="#1e1c1a", nom="2", ar=1.3)
+mat("n3", tex="../../kit/enseigne.ftex", fond="#f1ece0", encre="#1e1c1a", nom="3", ar=1.3)
+mat("n4", tex="../../kit/enseigne.ftex", fond="#f1ece0", encre="#1e1c1a", nom="4", ar=1.3)
+mat("n5", tex="../../kit/enseigne.ftex", fond="#f1ece0", encre="#1e1c1a", nom="5", ar=1.3)
+mat("ec_glace", tex="../../kit/enseigne.ftex", fond="#d98c7a", encre="#6e1a1f", nom="GLACE", ar=1.4)
+
+// ---------- sol ----------
+sable = box(12.4, 4.6, SZ, at=(0, -0.1, 0), z0=0) | mat("sable")
+promenade = box(12.4, 1.7, PZ, at=(0, -3.15, 0), z0=0) | mat("pave")
+bordure = box(12.4, 0.16, 0.06, at=(0, -2.38, 0), z0=PZ-0.06+0.001) | mat("bordure")
+bord_av = box(12.4, 0.2, 0.08, at=(0, -3.9, 0), z0=PZ) | mat("bordure")
+mer1 = box(12.4, 1.3, 0.03, at=(0, 3.95, 0), z0=0) | mat("mer1")
+mer2 = box(12.4, 0.75, 0.05, at=(0, 3.025, 0), z0=0) | mat("mer2")
+mer3 = box(12.4, 0.55, 0.07, at=(0, 2.475, 0), z0=0) | mat("mer3")
+ecume = box(12.3, 0.55, 0.004, at=(0, 2.45, 0), z0=0.073) | mat("ecume") | allow("floating")
+ecume_b = box(12.3, 0.4, 0.004, at=(0, 2.85, 0), z0=0.055) | mat("ecume") | allow("floating")
+crete1 = box(5.0, 0.12, 0.05, at=(-3.0, 3.35, 0), z0=0.04) | bevel(all, 0.02) | mat("ecume")
+crete2 = box(4.2, 0.12, 0.05, at=(3.2, 3.55, 0), z0=0.04) | bevel(all, 0.02) | mat("ecume")
+crete3 = box(5.5, 0.12, 0.05, at=(-1.0, 4.1, 0), z0=0.02) | bevel(all, 0.02) | mat("ecume")
+crete4 = box(3.5, 0.12, 0.05, at=(4.0, 4.35, 0), z0=0.02) | bevel(all, 0.02) | mat("ecume")
+reflet2 = box(2.4, 0.08, 0.004, at=(3.2, 4.0, 0), z0=0.033) | mat("reflet") | allow("floating")
+reflet = box(3.2, 0.1, 0.004, at=(-1.2, 3.7, 0), z0=0.033) | mat("reflet") | allow("floating")
+sable_humide = box(12.4, 0.5, 0.003, at=(0, 1.95, 0), z0=SZ+0.001) | mat("ombre_a") | allow("floating")
+
+// ---------- garde-corps (bord avant de la promenade) ----------
+def poteau(x) = box(0.09, 0.09, 0.95, at=(x, -3.88, 0), z0=PZ+0.08) | bevel(all, 0.01) | mat("blanc")
+poteaux = union([poteau(-6 + 0.75*i) for i in range(17)])
+lisse_h = box(12.2, 0.07, 0.07, at=(0, -3.88, 0), z0=PZ+0.08+0.88) | bevel(all, 0.01) | mat("blanc")
+
+// ---------- ombres et salissures promenade ----------
+ombre_garde = box(12.2, 0.4, 0.002, at=(0, -3.55, 0), z0=PZ+0.081) | mat("ombre_b") | allow("floating")
+tache1 = box(1.6, 0.9, 0.002, at=(-2, -3.1, 0), z0=PZ+0.002) | mat("ombre_c") | allow("floating")
+tache2 = box(1.2, 0.7, 0.002, at=(1.5, -3.2, 0), z0=PZ+0.002) | mat("ombre_c") | allow("floating")
+
+// ---------- cabines de plage ----------
+def cabine(x, y, cm, nm) = union([
+  box(0.92, 0.9, 2.0, at=(x, y, 0), z0=SZ) | bevel(all, 0.012) | mat(cm),
+  extrude2d([(-0.55,0),(0.55,0),(0,0.32)], 0, 1.05) | rot(90,0,0) | move(x, y+0.52, SZ+2.0) | mat("toit_c"),
+  box(0.6, 0.03, 1.7, at=(x, y-0.465, 0), z0=SZ+0.02) | bevel(all, 0.008) | mat("porte"),
+  box(0.04, 0.05, 0.04, at=(x+0.2, y-0.5, 0), z0=SZ+0.9) | mat("zinc"),
+  box(0.96, 0.04, 0.05, at=(x, y-0.46, 0), z0=SZ+1.98) | mat("blanc")
+])
+cabine1 = cabine(-5.2, -1.45, "cab1", "n1")
+cabine2 = cabine(-4.25, -1.45, "cab2", "n2")
+cabine3 = cabine(-3.3, -1.45, "cab3", "n3")
+cabine4 = cabine(-2.35, -1.45, "cab4", "n4")
+cabine5 = cabine(-1.4, -1.45, "cab5", "n5")
+// numéros (plaques décal sur chaque porte)
+num1 = box(0.36, 0.014, 0.28, at=(-5.2, -1.95, 0), z0=SZ+1.35) | mat("n1") | allow("floating")
+num2 = box(0.36, 0.014, 0.28, at=(-4.25, -1.95, 0), z0=SZ+1.35) | mat("n2") | allow("floating")
+num3 = box(0.36, 0.014, 0.28, at=(-3.3, -1.95, 0), z0=SZ+1.35) | mat("n3") | allow("floating")
+num4 = box(0.36, 0.014, 0.28, at=(-2.35, -1.95, 0), z0=SZ+1.35) | mat("n4") | allow("floating")
+num5 = box(0.36, 0.014, 0.28, at=(-1.4, -1.95, 0), z0=SZ+1.35) | mat("n5") | allow("floating")
+ombre_cab = box(5.2, 1.6, 0.002, at=(-3.3, -1.45, 0), z0=SZ+0.001) | mat("ombre") | allow("floating")
+salete_cab = box(5.0, 0.004, 0.45, at=(-3.3, -1.935, 0), z0=SZ+0.0) | mat("salete") | allow("floating")
+
+// ---------- parasols ----------
+def parasol(x, y, pm) = union([
+  cyl(0.025, 2.2, segs=8, at=(x, y, 0), z0=SZ) | mat("blanc"),
+  cone(1.05, 0.04, 0.4, segs=12, at=(x, y, 0), z0=SZ+1.85) | flat() | mat(pm),
+  sphere(0.05, segs=8, rings=4, at=(x, y, SZ+2.27)) | mat("blanc")
+])
+parasol1 = parasol(-1.5, -0.1, "para_r")
+parasol2 = parasol(2.9, 0.7, "para_b")
+parasol3 = parasol(-3.1, 0.9, "para_j")
+ombre_p1 = box(2.0, 2.0, 0.002, at=(-1.2, -0.4, 0), z0=SZ+0.001) | mat("ombre_r") | allow("floating")
+ombre_p2 = box(2.0, 2.0, 0.002, at=(3.2, 0.4, 0), z0=SZ+0.001) | mat("ombre_r") | allow("floating")
+ombre_p3 = box(2.0, 2.0, 0.002, at=(-2.8, 0.6, 0), z0=SZ+0.001) | mat("ombre_r") | allow("floating")
+
+// ---------- transats ----------
+def transat(x, y, tm) = union([
+  box(0.55, 0.75, 0.05, at=(x, y+0.1, SZ+0.22), rot=(0,0,0)) | mat(tm),
+  box(0.55, 0.7, 0.05, at=(x, y-0.38, SZ+0.46), rot=(-38,0,0)) | mat(tm),
+  box(0.05, 0.05, 0.3, at=(x-0.27, y+0.4, 0), z0=SZ) | mat("bois"),
+  box(0.05, 0.05, 0.3, at=(x+0.27, y+0.4, 0), z0=SZ) | mat("bois"),
+  box(0.05, 0.05, 0.3, at=(x-0.27, y-0.1, 0), z0=SZ) | mat("bois"),
+  box(0.05, 0.05, 0.3, at=(x+0.27, y-0.1, 0), z0=SZ) | mat("bois"),
+  box(0.05, 0.8, 0.04, at=(x-0.3, y+0.1, SZ+0.19)) | mat("bois"),
+  box(0.05, 0.8, 0.04, at=(x+0.3, y+0.1, SZ+0.19)) | mat("bois")
+])
+transat1 = transat(0.4, -0.55, "tr_r")
+transat2 = transat(1.2, -0.45, "tr_b")
+transat3 = transat(3.0, -0.2, "tr_v")
+transat4 = transat(-3.2, 0.3, "tr_b")
+ombre_t1 = box(2.0, 1.4, 0.002, at=(0.8, -0.5, 0), z0=SZ+0.002) | mat("ombre") | allow("floating")
+ombre_t3 = box(0.9, 1.3, 0.002, at=(3.0, -0.25, 0), z0=SZ+0.002) | mat("ombre") | allow("floating")
+ombre_t4 = box(0.9, 1.3, 0.002, at=(-3.2, 0.25, 0), z0=SZ+0.002) | mat("ombre") | allow("floating")
+
+// ---------- poste de secours (sur pilotis) ----------
+PX = 0.7
+PY = 1.25
+pilotis = union([box(0.12, 0.12, 0.7, at=(PX+dx, PY+dy, 0), z0=SZ) | mat("bois") for dx in [-0.85, 0.85] for dy in [-0.7, 0.7]])
+plancher = box(2.1, 1.7, 0.1, at=(PX, PY, 0), z0=SZ+0.7) | bevel(all, 0.01) | mat("bois")
+cabine_sec = box(1.8, 1.4, 1.5, at=(PX, PY+0.05, 0), z0=SZ+0.8) | bevel(all, 0.012) | mat("poste_b")
+bande_r = box(1.84, 1.44, 0.28, at=(PX, PY+0.05, 0), z0=SZ+1.3) | bevel(all, 0.008) | mat("poste_r")
+toit_sec = box(2.2, 1.8, 0.1, at=(PX, PY, 0), z0=SZ+2.3) | bevel(all, 0.01) | mat("toit_c")
+balcon = box(2.1, 0.06, 0.06, at=(PX, PY-0.82, 0), z0=SZ+1.55) | mat("blanc")
+fen_sec = box(0.9, 0.012, 0.6, at=(PX-0.35, PY-0.655, 0), z0=SZ+1.5) | mat("verre", ) | allow("floating")
+porte_sec = box(0.4, 0.012, 1.0, at=(PX+0.55, PY-0.655, 0), z0=SZ+0.85) | mat("porte") | allow("floating")
+echelle_g = box(0.05, 0.05, 0.9, at=(PX+0.5, PY-0.95, 0), z0=SZ) | mat("bois")
+echelle_d = box(0.05, 0.05, 0.9, at=(PX+0.9, PY-0.95, 0), z0=SZ) | mat("bois")
+marches = union([box(0.46, 0.05, 0.04, at=(PX+0.7, PY-0.95, 0), z0=SZ+0.15+0.2*i) | mat("bois") for i in range(4)])
+panneau_sec = box(1.2, 0.02, 0.36, at=(PX, PY-0.665, 0), z0=SZ+1.92) | mat("en_secours") | allow("floating")
+mat_dr = cyl(0.04, 3.4, segs=8, at=(PX+0.95, PY+0.5, 0), z0=SZ+0.8) | mat("blanc")
+drapeau = box(0.8, 0.02, 0.5, at=(PX+0.55, PY+0.5, 0), z0=SZ+3.3) | mat("drap_r")
+ombre_poste = box(3.4, 2.8, 0.002, at=(PX, PY, 0), z0=SZ+0.001) | mat("ombre") | allow("floating")
+
+// ---------- buvette GLACES ----------
+BX = 4.9
+BY = -1.2
+buv_corps = box(2.2, 1.5, 1.3, at=(BX, BY, 0), z0=SZ) | bevel(all, 0.015) | mat("buv")
+buv_plinthe = box(2.26, 1.56, 0.25, at=(BX, BY, 0), z0=SZ) | bevel(all, 0.01) | mat("poste_r")
+buv_haut = box(2.0, 1.3, 1.0, at=(BX, BY+0.05, 0), z0=SZ+1.3) | bevel(all, 0.012) | mat("buv_c")
+buv_vide = box(1.5, 0.05, 0.8, at=(BX-0.1, BY-0.62, 0), z0=SZ+1.4) | mat("vitre") | allow("floating")
+comptoir = box(2.4, 0.45, 0.07, at=(BX, BY-0.88, 0), z0=SZ+1.2) | bevel(all, 0.01) | mat("zinc")
+toit_buv = box(2.6, 1.9, 0.1, at=(BX, BY, 0), z0=SZ+2.3) | bevel(all, 0.01) | mat("poste_r")
+store_buv = box(2.5, 0.9, 0.04, at=(0, 0, 0), z0=0, rot=(20,0,0)) | move(BX, BY-1.1, SZ+1.95) | mat("store_b")
+enseigne_gl = box(2.0, 0.06, 0.55, at=(BX, BY-0.77, 0), z0=SZ+2.4) | mat("en_glaces")
+ardoise_buv = box(0.7, 0.04, 0.85, at=(BX-1.55, BY-1.2, 0), z0=SZ+0.02, rot=(-8,0,0)) | mat("ardoise_b")
+ardoise_pied = box(0.05, 0.4, 0.04, at=(BX-1.55, BY-1.05, 0), z0=SZ) | mat("bois") | allow("floating")
+cornet_c = cone(0.14, 0.01, 0.4, segs=8, at=(BX-1.35, BY-0.62, 0), z0=SZ+1.9) | mat("cornet")
+boule1 = sphere(0.13, segs=8, rings=5, at=(BX-1.35, BY-0.62, SZ+2.35)) | flat() | mat("glace_f")
+boule2 = sphere(0.1, segs=8, rings=5, at=(BX-1.35, BY-0.62, SZ+2.55)) | flat() | mat("glace_v")
+ombre_buv = box(3.4, 2.6, 0.002, at=(BX, BY-0.25, 0), z0=SZ+0.001) | mat("ombre") | allow("floating")
+salete_buv = box(2.1, 0.004, 0.45, at=(BX, BY-0.79, 0), z0=SZ+0.02) | mat("salete") | allow("floating")
+caisse_g = box(0.4, 0.35, 0.3, at=(BX+1.3, BY-0.3, 0), z0=SZ) | bevel(all, 0.01) | mat("poste_b")
+
+// ---------- lampadaire (sur la promenade) ----------
+lamp_x = -5.9
+lamp_y = -3.5
+lamp_mat = cyl(0.05, 3.2, segs=8, at=(lamp_x, lamp_y, 0), z0=PZ) | mat("mat_vert")
+lamp_base = cyl(0.1, 0.4, segs=8, at=(lamp_x, lamp_y, 0), z0=PZ) | mat("mat_vert")
+lamp_bras = box(0.5, 0.05, 0.05, at=(lamp_x+0.25, lamp_y, 0), z0=PZ+3.15) | mat("mat_vert")
+lamp_lan = box(0.28, 0.28, 0.32, at=(lamp_x+0.5, lamp_y, 0), z0=PZ+2.85) | bevel(all, 0.02) | mat("lanterne")
+lamp_toit = cone(0.24, 0.03, 0.14, segs=8, at=(lamp_x+0.5, lamp_y, 0), z0=PZ+3.17) | mat("mat_vert")
+ombre_lamp = box(0.6, 0.6, 0.002, at=(lamp_x, lamp_y, 0), z0=PZ+0.002) | mat("ombre_r") | allow("floating")
+
+// ---------- petits accessoires (x2-3), regroupés au premier plan ----------
+bouee_t = torus(0.42, 0.13, segs=14, rings=8, at=(2.3, -1.75, SZ+0.13)) | mat("bouee_r")
+def bb(dx, dy, sx, sy) = box(sx, sy, 0.28, at=(2.3+dx, -1.75+dy, SZ+0.14)) | bevel(all, 0.015) | mat("bouee_b") | allow("floating")
+bouee_b1 = bb(0.42, 0, 0.28, 0.22)
+bouee_b2 = bb(-0.42, 0, 0.28, 0.22)
+bouee_b3 = bb(0, 0.42, 0.22, 0.28)
+bouee_b4 = bb(0, -0.42, 0.22, 0.28)
+ombre_bou = box(1.5, 1.5, 0.002, at=(2.3, -1.75, 0), z0=SZ+0.002) | mat("ombre_r") | allow("floating")
+
+seau = cone(0.2, 0.28, 0.46, segs=10, at=(0.9, -1.8, 0), z0=SZ) | mat("seau_m")
+seau_bord = cyl(0.29, 0.04, segs=10, at=(0.9, -1.8, 0), z0=SZ+0.44) | mat("seau_m")
+anse = tube([(0.65,-1.8,SZ+0.44),(0.9,-1.8,SZ+0.8),(1.15,-1.8,SZ+0.44)], r=0.02, smooth=true) | mat("zinc")
+chateau = cone(0.5, 0.2, 0.45, segs=8, at=(0.1, -1.9, 0), z0=SZ) | flat() | mat("chateau")
+tour = cone(0.18, 0.1, 0.3, segs=8, at=(0.1, -1.9, 0), z0=SZ+0.45) | flat() | mat("chateau")
+manche = box(0.06, 0.8, 0.05, at=(1.55, -1.85, 0), z0=SZ+0.03, rot=(0,0,25)) | mat("pelle_b") | allow("floating")
+lame = box(0.3, 0.34, 0.035, at=(1.77, -2.25, 0), z0=SZ+0.03, rot=(0,0,25)) | mat("pelle_m") | allow("floating")
+ombre_seau = box(2.2, 1.0, 0.002, at=(0.9, -1.9, 0), z0=SZ+0.002) | mat("ombre") | allow("floating")
+
+// ---------- relief du sable ----------
+def dune(x, y, r, h) = cone(r, r*0.35, h, segs=10, at=(x, y, 0), z0=SZ-0.01) | flat() | mat("sable")
+dune1 = dune(-0.2, 1.7, 1.4, 0.16)
+dune2 = dune(3.6, 1.6, 1.2, 0.14)
+dune3 = dune(-5.4, 1.2, 1.0, 0.13)
+dune4 = dune(-2.6, -0.4, 0.8, 0.09)
+dune5 = dune(2.4, 0.5, 0.7, 0.08)
+dune6 = dune(-0.4, -2.0, 0.6, 0.07)
+dune7 = dune(5.6, 0.9, 0.9, 0.1)
+dune8 = dune(-1.4, 0.9, 0.7, 0.08)
+laisse = box(12.0, 0.18, 0.012, at=(0, 2.05, 0), z0=SZ+0.001) | mat("ombre_c") | allow("floating")

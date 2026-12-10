@@ -1,0 +1,161 @@
+# Canal en ville, 14 x 8 m. X 0..14, Y -3.7..4.5, quai far (y>1.8) + facade y=4, eau z=0, quai top z=0.8
+# ---------- eau ----------
+eau = box(14, 4.6, 0.6, at=(7, -0.5, -0.3)) | mat("eau", tex="../../kit/eau.ftex", tint="#1d5a46", tile=2, metallic=0.3)
+ombre_mur = box(14, 0.7, 0.002, at=(7, 1.45, 0.003)) | mat("ombre", tex="../../kit/ombre.ftex", force=0.7) | allow("floating")
+ombre_rive = box(14, 0.7, 0.002, at=(7, -2.45, 0.003)) | mat("ombre") | allow("floating")
+ecume1 = box(13.8, 0.4, 0.002, at=(7, 1.6, 0.004)) | mat("ecume", tex="../../kit/ecume.ftex") | allow("floating")
+ecume2 = box(13.8, 0.35, 0.002, at=(7, -2.6, 0.004)) | rot(0,0,0) | mat("ecume") | allow("floating")
+refl_coque = box(7.6, 0.5, 0.002, at=(5.0, -1.15, 0.006)) | mat("refl_r", color=(0.54, 0.11, 0.13, 0.4)) | allow("floating")
+refl_cab = box(4.2, 0.4, 0.002, at=(5.2, -1.55, 0.007)) | mat("refl_c", color=(0.9, 0.85, 0.7, 0.28)) | allow("floating")
+refl_pont = union([box(0.1, 1.2, 0.002, at=(10.95, -2.2, 0.006)), box(0.1, 1.2, 0.002, at=(12.85, -2.2, 0.006))]) | mat("refl_p", color=(0.18, 0.4, 0.25, 0.45)) | allow("floating")
+glints = union([box(0.9, 0.07, 0.002, at=(3.2, -2.0, 0.008)), box(0.6, 0.06, 0.002, at=(9.3, -1.0, 0.008)), box(1.1, 0.07, 0.002, at=(12.6, -1.4, 0.008)), box(0.7, 0.06, 0.002, at=(10.0, 0.7, 0.008)), box(0.8, 0.06, 0.002, at=(13.0, 0.9, 0.008)), box(0.5, 0.05, 0.002, at=(1.0, -1.6, 0.008)), box(0.6, 0.05, 0.002, at=(9.2, -2.2, 0.008))]) | mat("glint", color=(0.9, 1.0, 0.95, 0.38)) | allow("floating")
+
+# ---------- quai far + rive near ----------
+quai_mur = box(14, 2.2, 1.46, at=(7, 2.9, 0.03)) | mat("pierre", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#a9a08e", joint="#6d675c")
+rive_mur = box(14, 0.9, 0.76, at=(7, -3.25, 0.38)) | mat("pierre")
+quai_sol = box(14, 1.9, 0.04, at=(7, 3.05, 0.78)) | mat("paves_rue", tex="../../kit/paves_rue.ftex", tile=1, origin=(0,0,0), tint="#b9b2a6")
+rive_sol = box(14, 0.9, 0.04, at=(7, -3.25, 0.78)) | mat("paves_rue")
+cope1 = box(14.1, 0.34, 0.07, at=(7, 1.96, 0.815)) | bevel(top_rim, 0.01) | mat("copes", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#cfc6b2", joint="#7d776b")
+cope2 = box(14.1, 0.34, 0.07, at=(7, -2.9, 0.815)) | bevel(top_rim, 0.01) | mat("copes")
+taches = union([box(1.6, 0.9, 0.002, at=(3.4, 2.9, 0.803)), box(1.2, 0.7, 0.002, at=(10, 3.4, 0.803)), box(2.0, 0.8, 0.002, at=(6.5, 2.5, 0.803)), box(1.4, 0.8, 0.002, at=(12.6, 2.6, 0.803)), box(1.8, 0.6, 0.002, at=(8.0, -3.2, 0.803)), box(1.4, 0.6, 0.002, at=(2.6, -3.2, 0.803))]) | mat("tache", tex="../../kit/salete.ftex", force=0.5, haut=0) | allow("floating")
+# usure : coulures sombres sur le mur de quai, au ras de l'eau
+usure_quai = union([box(2.5, 0.004, 0.5, at=(2.5, 1.796, 0.35)), box(3.0, 0.004, 0.45, at=(8.5, 1.796, 0.3)), box(2.0, 0.004, 0.5, at=(12.4, 1.796, 0.35))]) | mat("usure_q", tex="../../kit/salete.ftex", force=0.8, haut=0) | allow("floating")
+
+# ---------- bollards + anneaux (x1.4) ----------
+def boll(x, y) = revolve([(0,0),(0.21,0),(0.21,0.11),(0.14,0.42),(0.2,0.5),(0.2,0.62),(0.11,0.67),(0,0.67)], segs=12) | move(x, y, 0.85)
+bollards = union([boll(1.1, 2.1), boll(4.6, 2.1), boll(7.4, 2.1), boll(12.8, 2.1), boll(1.6, -2.9), boll(12.0, -2.9)]) | mat("bollard", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+def anneau(x) = torus(0.18, 0.035, segs=12, rings=6) | rot(90, 0, 0) | move(x, 1.77, 0.5)
+anneaux = union([anneau(1.1), anneau(4.6), anneau(7.4), anneau(12.8), anneau(2.9), anneau(10.2)]) | mat("anneau", tex="../../kit/metal_peint.ftex", tint="#6b4a2b")
+plaques = union([box(0.4, 0.03, 0.16, at=(x, 1.79, 0.78)) for x in [1.1, 4.6, 7.4, 12.8]]) | mat("plaque", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+ombres_bollards = union([box(0.7, 0.7, 0.002, at=(x, 2.1, 0.803)) for x in [1.1, 4.6, 7.4, 12.8]]) | mat("ombre", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+amarre = tube([(1.9, 1.3, 0.8), (1.2, 1.9, 0.9), (1.1, 2.1, 1.15)], r=0.035, smooth=true) | mat("corde", tex="../../kit/bois_peint.ftex", tint="#c9b27a")
+amarre2 = tube([(7.9, 1.4, 0.8), (7.6, 1.9, 0.95), (7.4, 2.1, 1.2)], r=0.035, smooth=true) | mat("corde")
+
+# ---------- facade en briques ----------
+mur = box(14, 0.5, 2.9, at=(7, 4.25, 2.25)) | mat("brique", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#b5532f", joint="#8a8272")
+mur2 = box(10.3, 0.5, 2.5, at=(5.15, 4.25, 4.95)) | mat("brique_b", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#a2472b", joint="#9a9282", seed=5)
+mur3 = box(10.3, 0.5, 0.9, at=(5.15, 4.25, 6.4)) | mat("brique_c", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#c26a3c", joint="#8a8272", seed=9)
+soubas = box(14.0, 0.05, 0.75, at=(7, 3.975, 1.175)) | mat("soubas", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#7d7466", joint="#4a463e")
+corniche = box(10.5, 0.5, 0.22, at=(5.15, 4.0, 6.5)) | bevel(all, 0.02) | mat("corniche", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#cfc6b2", joint="#7d776b")
+corniche_an = box(3.9, 0.5, 0.2, at=(12.15, 4.0, 3.8)) | bevel(all, 0.02) | mat("corniche")
+bandeau = box(14.0, 0.06, 0.16, at=(7, 3.97, 3.65)) | mat("corniche")
+salete_mur = box(14, 0.004, 0.7, at=(7, 3.946, 1.15)) | mat("saletemur", tex="../../kit/salete.ftex", force=0.7, haut=0) | allow("floating")
+gouttiere = union([cyl(0.06, 5.6, segs=8, at=(0.35, 3.9, 3.6)), cyl(0.1, 0.06, segs=8, at=(0.35, 3.9, 2.0)), cyl(0.1, 0.06, segs=8, at=(0.35, 3.9, 4.2)), cyl(0.06, 2.9, segs=8, at=(13.55, 3.9, 2.25)), cyl(0.1, 0.06, segs=8, at=(13.55, 3.9, 2.0))]) | mat("goutt", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+pilastres = union([box(0.26, 0.09, 5.6, at=(x, 3.955, 3.6)) | bevel(vertical, 0.01) for x in [0.15, 2.65, 10.15]]) | mat("pilastre", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#c4b9a2", joint="#7d776b")
+annexe_pil = box(0.26, 0.09, 2.9, at=(13.85, 3.955, 2.25)) | bevel(vertical, 0.01) | mat("pilastre")
+rapieces = union([box(0.9, 0.004, 0.55, at=(3.0, 3.997, 4.2)), box(0.7, 0.004, 0.5, at=(7.9, 3.997, 5.55)), box(0.8, 0.004, 0.5, at=(12.4, 3.997, 3.1)), box(0.6, 0.004, 0.4, at=(10.2, 3.997, 1.9))]) | mat("rapiece", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#7e3a24", joint="#8a8272", seed=2)
+halo_mur = box(3.4, 0.004, 3.2, at=(8.7, 3.976, 4.2)) | mat("halo", color=(1.0, 0.82, 0.5, 0.14)) | allow("floating")
+affiche1 = box(0.5, 0.004, 0.7, at=(5.2, 3.997, 2.1)) | mat("aff1", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#8a1d22", accent="#0d6b78", motif=3, nom="BAL") | allow("floating")
+affiche2 = box(0.5, 0.004, 0.7, at=(7.6, 3.997, 2.0)) | mat("aff2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#c9a227", motif=1, nom="FOIRE") | allow("floating")
+
+def shut(x, z) = union([box(0.46, 0.04, 1.5, at=(x-0.75, 3.96, z)) | bevel(all, 0.008), box(0.46, 0.04, 1.5, at=(x+0.75, 3.96, z)) | bevel(all, 0.008)])
+def cadre(x, z) = union([box(1.0, 0.06, 0.08, at=(x, 3.97, z+0.71)), box(1.0, 0.06, 0.08, at=(x, 3.97, z-0.71)), box(0.08, 0.06, 1.5, at=(x-0.46, 3.97, z)), box(0.08, 0.06, 1.5, at=(x+0.46, 3.97, z)), box(0.04, 0.05, 1.4, at=(x, 3.972, z)), box(0.84, 0.05, 0.04, at=(x, 3.972, z+0.15))])
+def vit(x, z) = box(0.86, 0.01, 1.36, at=(x, 3.985, z))
+def appui(x, z) = box(1.2, 0.2, 0.07, at=(x, 3.9, z-0.78)) | bevel(top_rim, 0.01)
+def linteau(x, z) = box(1.3, 0.08, 0.14, at=(x, 3.955, z+0.85)) | bevel(all, 0.01)
+def sal(x, z) = box(0.7, 0.004, 0.7, at=(x, 3.9435, z-1.15))
+cadres = union([cadre(1.4,2.5), cadre(3.9,2.5), cadre(8.9,2.5), cadre(11.4,2.5), cadre(1.4,4.9), cadre(3.9,4.9), cadre(6.4,4.9), cadre(8.9,4.9)]) | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+vitres = union([vit(1.4,2.5), vit(8.9,2.5), vit(11.4,2.5), vit(1.4,4.9), vit(3.9,4.9), vit(6.4,4.9)]) | mat("vitre", tex="../../kit/vitre.ftex")
+vitres_on = union([vit(3.9,2.5), vit(8.9,4.9)]) | mat("vitre_on", color="#301000", emissive=(1.0, 0.8, 0.45), emissive_strength=1.0)
+appuis = union([appui(1.4,2.5), appui(3.9,2.5), appui(8.9,2.5), appui(11.4,2.5), appui(1.4,4.9), appui(3.9,4.9), appui(6.4,4.9), appui(8.9,4.9)]) | mat("appuis", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#cfc6b2", joint="#7d776b")
+linteaux = union([linteau(1.4,2.5), linteau(3.9,2.5), linteau(8.9,2.5), linteau(11.4,2.5), linteau(1.4,4.9), linteau(3.9,4.9), linteau(6.4,4.9), linteau(8.9,4.9)]) | mat("linteaux", tex="../../kit/pierre.ftex", tile=1, origin=(0,0,0), tint="#bfb3a0", joint="#7d776b")
+saletes_fen = union([sal(1.4,2.5), sal(3.9,2.5), sal(8.9,2.5), sal(11.4,2.5), sal(1.4,4.9), sal(3.9,4.9), sal(6.4,4.9), sal(8.9,4.9)]) | mat("salefen", tex="../../kit/salete.ftex", force=0.55, haut=1) | allow("floating")
+volets_v = union([shut(1.4,2.5), shut(1.4,4.9), shut(8.9,2.5), shut(8.9,4.9)]) | mat("volet_vert", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+volets_b = union([shut(3.9,2.5), shut(3.9,4.9), shut(11.4,2.5)]) | mat("volet_bleu", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+volets_r = shut(6.4,4.9) | mat("volet_rouge", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+# jardinieres
+def jard(x, z) = box(1.1, 0.18, 0.2, at=(x, 3.88, z-0.64)) | bevel(all, 0.01)
+jardins = union([jard(1.4,4.9), jard(8.9,2.5), jard(11.4,2.5), jard(3.9,2.5)]) | mat("jardin", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+def jf(x, z, dx) = sphere(0.14, segs=6, rings=4) | flat() | move(x+dx, 3.88, z-0.46)
+jf_r = union([jf(1.4,4.9,-0.35), jf(1.4,4.9,0.0), jf(1.4,4.9,0.35), jf(11.4,2.5,-0.35), jf(11.4,2.5,0.0), jf(11.4,2.5,0.35)]) | mat("jf_r", tex="../../kit/feuillage.ftex", tint="#b02a30")
+jf_j = union([jf(8.9,2.5,-0.35), jf(8.9,2.5,0.0), jf(8.9,2.5,0.35), jf(3.9,2.5,-0.35), jf(3.9,2.5,0.0), jf(3.9,2.5,0.35)]) | mat("jf_j", tex="../../kit/feuillage.ftex", tint="#d9a92a")
+
+# porte + enseigne
+porte = box(1.1, 0.06, 2.1, at=(6.4, 3.97, 1.85)) | bevel(all, 0.01) | mat("porte", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+porte_vit = box(0.7, 0.01, 1.1, at=(6.4, 3.935, 2.2)) | mat("vitre_on")
+porte_cadre = union([box(1.3, 0.1, 0.1, at=(6.4, 3.95, 2.95)), box(0.1, 0.1, 2.1, at=(5.7, 3.95, 1.9)), box(0.1, 0.1, 2.1, at=(7.1, 3.95, 1.9))]) | mat("cadre")
+marche = box(1.6, 0.4, 0.1, at=(6.4, 3.75, 0.85)) | bevel(top_rim, 0.01) | mat("copes")
+enseigne = box(2.4, 0.06, 0.6, at=(6.4, 3.94, 3.35)) | mat("enseigne1", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", ar=4, nom="CAFÉ DU CANAL")
+ombre_marche = box(2.4, 0.9, 0.002, at=(6.4, 3.55, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+
+# ---------- peniche (x1.3) ----------
+_coque_pts = [(0.6,0.4),(1.4,-0.8),(8.6,-0.8),(9.6,0.4),(8.6,1.6),(1.4,1.6)]
+coque = extrude2d(_coque_pts, -0.5, 0.2) | mat("coque", tex="../../kit/metal_peint.ftex", tint="#2e4a5a")
+bande = extrude2d(_coque_pts, 0.2, 0.65) | mat("bande", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+pont = extrude2d([(0.8,0.4),(1.5,-0.7),(8.5,-0.7),(9.3,0.4),(8.5,1.5),(1.5,1.5)], 0.65, 0.69) | mat("pont", tex="../../kit/parquet.ftex", tile=1, origin=(0,0,0), tint="#8a5a35")
+nom_pen = box(3.0, 0.02, 0.36, at=(5.0, -0.81, 0.42)) | mat("nompen", tex="../../kit/enseigne.ftex", fond="#e8dcc0", encre="#2e4a5a", ar=8.33, nom="LA GALIPETTE")
+pare_battage = union([cyl(0.1, 0.6, segs=8, at=(x, -0.88, 0.38)) for x in [2.2, 5.0, 7.8]]) | mat("battage", color="#1e1c1a")
+cabine = box(4.4, 1.7, 1.2, at=(5.2, 0.6, 1.29)) | bevel(vertical, 0.04) | mat("cabine", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+toit = box(4.8, 2.0, 0.1, at=(5.2, 0.6, 1.94)) | bevel(all, 0.02) | mat("toit", tex="../../kit/tole.ftex", along="x", tint="#4a4846", rouille=0.3)
+def hub(x) = box(0.75, 0.012, 0.58, at=(x, -0.26, 1.4))
+def hubc(x) = box(0.87, 0.02, 0.7, at=(x, -0.265, 1.4))
+cab_vit = union([hub(3.8), hub(4.8), hub(5.8)]) | mat("vitre")
+cab_cadre = union([hubc(3.8), hubc(4.8), hubc(5.8), box(0.68, 0.02, 1.08, at=(6.85, -0.265, 1.25))]) | mat("cadre_cab", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+cab_porte = box(0.52, 0.012, 1.0, at=(6.85, -0.28, 1.22)) | mat("porte_cab", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+chemin = union([cyl(0.1, 0.7, segs=8, at=(3.6, 1.0, 2.3)), cyl(0.14, 0.06, segs=8, at=(3.6, 1.0, 2.68))]) | mat("chem", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+bouee = torus(0.24, 0.07, segs=12, rings=6) | rot(90, 0, 0) | move(3.35, -0.3, 1.1) | mat("bouee", color="#d8d0c0")
+ombre_pen = box(10.4, 3.4, 0.002, at=(5.2, 0.5, 0.003)) | mat("ombre", tex="../../kit/ombre.ftex", force=0.6) | allow("floating")
+def pot(x, y, z) = revolve([(0,0),(0.12,0),(0.2,0.32),(0.23,0.36),(0.2,0.36),(0,0.33)], segs=10) | move(x, y, z)
+def fleurs(x, y, z) = sphere(0.22, segs=6, rings=4) | flat() | move(x, y, z+0.45)
+_PA = [(8.1,0.0,0.69), (8.7,0.5,0.69), (2.0,0.9,0.69), (3.9,0.2,1.99), (6.6,0.9,1.99)]
+_PB = [(8.2,1.0,0.69), (8.9,-0.1,0.69), (2.0,0.0,0.69), (4.6,0.9,1.99), (5.5,0.2,1.99)]
+_PC = [(7.6,-0.4,0.69), (2.2,0.45,0.69), (5.2,0.6,1.99)]
+_potsA = union([pot(p[0], p[1], p[2]) for p in _PA])
+_potsB = union([pot(p[0], p[1], p[2]) for p in _PB])
+_potsC = union([pot(p[0], p[1], p[2]) for p in _PC])
+pots = union([_potsA, _potsB, _potsC]) | mat("pot", tex="../../kit/bois_peint.ftex", tint="#b5532f")
+fl_rouge = union([fleurs(p[0], p[1], p[2]) for p in _PA]) | mat("fleur_r", tex="../../kit/feuillage.ftex", tint="#b02a30")
+fl_jaune = union([fleurs(p[0], p[1], p[2]) for p in _PB]) | mat("fleur_j", tex="../../kit/feuillage.ftex", tint="#d9a92a")
+fl_vert = union([fleurs(p[0], p[1], p[2]) for p in _PC]) | mat("fleur_v", tex="../../kit/feuillage.ftex", tint="#d98c9a")
+
+# ---------- passerelle metallique en arc (large, haute) ----------
+def bz(t) = 0.8 + 1.0*(1 - t*t)
+def ym(t) = -0.5 + 2.3*t
+def t0(i) = -1 + i*0.2
+def dzs(i) = bz(t0(i)+0.2) - bz(t0(i))
+def seg(i) = box(1.9, sqrt(0.46*0.46 + dzs(i)*dzs(i)) + 0.04, 0.12) | bevel(all, 0.01) | rot(atan2(dzs(i), 0.46)*180/pi, 0, 0) | move(11.9, ym(t0(i)+0.1), (bz(t0(i)) + bz(t0(i)+0.2))/2 - 0.06)
+tablier = union([seg(0), seg(1), seg(2), seg(3), seg(4), seg(5), seg(6), seg(7), seg(8), seg(9)]) | mat("tablier", tex="../../kit/tole.ftex", along="y", tint="#4a4846", rouille=0.4)
+def rail(x, h) = tube([(x, ym(-1+i*0.2), bz(-1+i*0.2)+h) for i in range(11)], r=0.045, smooth=true)
+rails = union([rail(10.95, 1.1), rail(12.85, 1.1), rail(10.95, 0.55), rail(12.85, 0.55)]) | mat("rails", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+def mont(x, i) = cyl(0.04, 1.1, segs=6, at=(x, ym(-1+i*0.2), bz(-1+i*0.2)+0.55))
+montants = union([mont(10.95, i) for i in range(11)] + [mont(12.85, i) for i in range(11)]) | mat("rails")
+def arche(x) = tube([(x, ym(-1+i*0.2), bz(-1+i*0.2)-0.2) for i in range(11)], r=0.09, smooth=true)
+arches = union([arche(10.95), arche(12.85)]) | mat("rails")
+def tige(x, i) = cyl(0.03, 0.2, segs=6, at=(x, ym(-1+i*0.2), bz(-1+i*0.2)-0.1))
+tiges = union([tige(10.95, i) for i in [2, 4, 6, 8]] + [tige(12.85, i) for i in [2, 4, 6, 8]]) | mat("rails")
+ombre_pont = box(2.7, 5.0, 0.002, at=(11.9, -0.5, 0.003)) | mat("ombre", tex="../../kit/ombre.ftex", force=0.5) | allow("floating")
+
+# ---------- banc ----------
+def lat(y, z) = box(2.0, 0.14, 0.05, at=(4.7, y, z)) | bevel(all, 0.008)
+banc_bois = union([lat(2.9, 1.27), lat(3.06, 1.27), lat(3.22, 1.27), box(2.0, 0.05, 0.16, at=(4.7, 3.36, 1.55)) | bevel(all, 0.008), box(2.0, 0.05, 0.16, at=(4.7, 3.36, 1.78)) | bevel(all, 0.008)]) | mat("banc_bois", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+def piedb(x) = union([box(0.07, 0.55, 0.07, at=(x, 3.1, 1.22)), box(0.07, 0.07, 0.5, at=(x, 3.34, 1.05)), box(0.07, 0.07, 0.42, at=(x, 2.9, 1.0)) ])
+banc_pieds = union([piedb(3.8), piedb(5.6)]) | mat("banc_fer", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+ombre_banc = box(2.8, 1.2, 0.002, at=(4.7, 3.1, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+
+# ---------- reverbere ----------
+lampe_mat = union([cyl(0.2, 0.14, segs=8, at=(8.7, 2.5, 0.87)), cyl(0.07, 3.6, segs=8, at=(8.7, 2.5, 2.6)), cyl(0.12, 0.5, segs=8, at=(8.7, 2.5, 1.05))]) | mat("lampadaire", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+lampe_bras = union([tube([(8.7, 2.5, 4.35), (8.7, 2.3, 4.65), (8.7, 2.0, 4.6)], r=0.045, smooth=true), box(0.62, 0.62, 0.07, at=(8.7, 1.95, 4.94)) | bevel(all, 0.01)]) | mat("lampadaire")
+lampe_verre = box(0.4, 0.4, 0.42, at=(8.7, 1.95, 4.65)) | mat("lanterne", color="#301000", emissive=(1.0, 0.85, 0.55), emissive_strength=1.2)
+ombre_lampe = box(0.9, 0.9, 0.002, at=(8.7, 2.5, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+halo_sol = box(3.2, 2.4, 0.002, at=(8.7, 2.2, 0.803)) | mat("halo") | allow("floating")
+
+# ---------- accessoires groupes (quai) ----------
+caisses = union([box(0.6, 0.6, 0.42, at=(10.9, 3.15, 1.01)) | bevel(all, 0.015), box(0.6, 0.6, 0.42, at=(11.55, 3.05, 1.01)) | bevel(all, 0.015), box(0.55, 0.55, 0.4, at=(11.2, 3.1, 1.42)) | bevel(all, 0.015)]) | mat("caisse", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+tonneau = revolve([(0,0),(0.28,0),(0.36,0.4),(0.28,0.8),(0,0.8)], segs=10, smooth=true) | move(12.2, 2.65, 0.8) | mat("tonneau", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+bidons = union([cyl(0.2, 0.55, segs=10, at=(12.75, 3.1, 1.075)), cyl(0.2, 0.55, segs=10, at=(13.15, 2.85, 1.075)), cyl(0.2, 0.55, segs=10, at=(12.6, 3.5, 1.075))]) | mat("bidon", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+ombre_acc = box(3.6, 2.0, 0.002, at=(12.0, 3.0, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+
+# ---------- arbres (facettes, 3 teintes) ----------
+def lf(r, x, y, z) = sphere(r, segs=6, rings=4) | move(x, y, z)
+tronc1 = union([cone(0.3, 0.13, 3.4, segs=8, z0=0), cone(0.5, 0.3, 0.4, segs=8, z0=0)]) | move(0.6, 3.2, 0.8) | mat("ecorce", tex="../../kit/bois_peint.ftex", tint="#6b4a2b")
+branches1 = union([cone(0.11, 0.05, 1.5, segs=6, z0=0) | rot(0, 38, 0) | move(0, 0, 2.3), cone(0.1, 0.05, 1.4, segs=6, z0=0) | rot(0, -35, 20) | move(0, 0, 2.6), cone(0.09, 0.05, 1.2, segs=6, z0=0) | rot(-30, 0, 0) | move(0, 0, 2.9)]) | move(0.6, 3.2, 0.8) | mat("ecorce")
+feu1d = union([lf(1.2, 0, 0, 3.5), lf(1.0, 1.1, 0.3, 3.3), lf(1.0, -1.0, -0.3, 3.4), lf(0.9, 0.1, 0.9, 3.2)]) | flat() | move(0.6, 3.2, 0.8) | mat("feuil_d", tex="../../kit/feuillage.ftex", tint="#3f6b2f")
+feu1m = union([lf(1.2, 0, 0, 4.4), lf(0.95, 0.9, -0.3, 4.1), lf(0.9, -0.9, 0.2, 4.2)]) | flat() | move(0.6, 3.2, 0.8) | mat("feuil_m", tex="../../kit/feuillage.ftex", tint="#5f8f3e")
+feu1l = union([lf(0.9, 0.1, 0, 5.3), lf(0.7, -0.6, 0.2, 4.9), lf(0.7, 0.7, -0.3, 4.9)]) | flat() | move(0.6, 3.2, 0.8) | mat("feuil_l", tex="../../kit/feuillage.ftex", tint="#97bd55")
+ombre_a1 = box(4, 4, 0.002, at=(0.6, 3.2, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex", rond=1, force=0.8) | allow("floating")
+tronc2 = union([cone(0.26, 0.11, 3.0, segs=8, z0=0), cone(0.44, 0.26, 0.35, segs=8, z0=0)]) | move(0.7, -3.2, 0.8) | mat("ecorce")
+branches2 = union([cone(0.09, 0.05, 1.3, segs=6, z0=0) | rot(0, -36, 0) | move(0, 0, 2.0), cone(0.08, 0.04, 1.2, segs=6, z0=0) | rot(0, 30, 30) | move(0, 0, 2.3)]) | move(0.7, -3.2, 0.8) | mat("ecorce")
+feu2d = union([lf(1.05, 0, 0, 3.1), lf(0.9, -0.9, 0.2, 2.9), lf(0.9, 0.9, -0.2, 3.0)]) | flat() | move(0.7, -3.2, 0.8) | mat("feuil2d", tex="../../kit/feuillage.ftex", tint="#527a35")
+feu2m = union([lf(1.1, 0, 0, 3.9), lf(0.85, -0.7, 0.2, 3.6), lf(0.8, 0.8, -0.3, 3.7)]) | flat() | move(0.7, -3.2, 0.8) | mat("feuil2m", tex="../../kit/feuillage.ftex", tint="#7fa75a")
+feu2l = union([lf(0.8, 0.1, 0, 4.7), lf(0.6, 0.6, 0.2, 4.4)]) | flat() | move(0.7, -3.2, 0.8) | mat("feuil2l", tex="../../kit/feuillage.ftex", tint="#a9c960")
+ombre_a2 = box(3.2, 3.2, 0.002, at=(0.7, -3.2, 0.803)) | mat("ombre", tex="../../kit/ombre.ftex", rond=1, force=0.8) | allow("floating")

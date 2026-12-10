@@ -1,0 +1,131 @@
+# Gare de campagne, x 0..12, y -3..3, quai z=0.9
+PH = 0.9
+YW = 1.8
+
+def dec(x, y, z, w, h) = box(w, 0.002, h, at=(x, y, z))
+def tache(x, y, w, d, z=0.906) = box(w, d, 0.002, at=(x, y, 0), z0=z)
+
+# ---- voie ----
+ballast = box(12, 3, 0.15, at=(6, -1.5, 0), z0=0) | mat("ballast", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#7d7467")
+sleepers = union([box(0.25, 2.4, 0.12, at=(0.3 + 0.6*i, -1.72, 0), z0=0.15) | bevel(all, 0.01) for i in range(20)]) | mat("traverse", tex="../../kit/bois_peint.ftex", tint="#4a3220")
+def rail(y) = union([box(12, 0.14, 0.03, at=(6, y, 0), z0=0.27), box(12, 0.035, 0.07, at=(6, y, 0), z0=0.30), box(12, 0.075, 0.04, at=(6, y, 0), z0=0.37)])
+rails = union([rail(-0.95), rail(-2.385)]) | mat("rail", tex="../../kit/metal_peint.ftex", tint="#6d6a66")
+ombre_quai = tache(6, -0.35, 12, 0.7, z=0.153) | mat("ombre_q", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+
+# ---- quai ----
+quai = box(12, YW, PH, at=(6, YW/2, 0), z0=0) | bevel(top_rim, 0.01) | mat("beton_quai", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#aaa69c")
+bande = box(12, 0.28, 0.004, at=(6, 0.17, 0), z0=PH) | mat("bande", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#efebe0") | allow("floating")
+bordure = box(12, 0.1, 0.03, at=(6, 0.05, 0), z0=PH+0.004) | mat("bordure", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#8f8a80") | allow("floating")
+salete_face = dec(6, -0.003, 0.15+0.3, 11.8, 0.6) | mat("sal_quai", tex="../../kit/salete.ftex", force=0.7) | allow("floating")
+ombre_marq = tache(5.9, 1.2, 7.6, 1.2, z=PH+0.001) | mat("ombre_m", tex="../../kit/ombre.ftex", force=0.35) | allow("floating")
+taches = union([tache(1.5, 1.0, 1.4, 0.8, z=PH+0.001), tache(10.6, 0.9, 1.2, 0.7, z=PH+0.001), tache(0.9, 0.7, 0.9, 0.6, z=PH+0.001)]) | mat("taches", tex="../../kit/ombre.ftex", force=0.5) | allow("floating")
+
+# ---- bâtiment ----
+BX0 = 2.0
+BX1 = 9.6
+BC = 5.8
+BW = 7.6
+HW = 4.3
+mur = box(BW, 1.2, HW-PH, at=(BC, YW+0.6, 0), z0=PH) | mat("brique_m", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#9a4a32")
+sousbas = box(BW, 0.03, 0.55, at=(BC, YW-0.015, 0), z0=PH) | mat("brique_s", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#5c3322")
+chaine = union([box(0.3, 0.04, HW-PH, at=(BX0+0.15, YW-0.02, 0), z0=PH), box(0.3, 0.04, HW-PH, at=(BX1-0.15, YW-0.02, 0), z0=PH)]) | mat("pierre", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#c8bfae")
+sal_mur = dec(BC, YW-0.0055, PH+0.3, BW-0.4, 0.6) | mat("sal_mur", tex="../../kit/salete.ftex", force=0.7) | allow("floating")
+# toit en appentis incliné vers le quai
+toit = box(BW+0.5, 1.9, 0.14, at=(0, 0, 0)) | rot(8, 0, 0) | move(BC, YW+0.5, HW+0.2) | mat("toit", tex="../../kit/tuiles.ftex", tile=1, origin=(0,0,0), tint="#b5532f", faces="top")
+rive = box(BW+0.5, 0.05, 0.22, at=(BC, YW-0.42, HW+0.04)) | mat("rive", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+gout = box(BW+0.5, 0.08, 0.08, at=(BC, YW-0.48, HW-0.05)) | mat("gout", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+cheminee = box(0.55, 0.55, 1.1, at=(8.6, YW+0.7, HW+0.5)) | mat("brique_c", tex="../../kit/brique.ftex", tile=1, origin=(0,0,0), tint="#8a4230") | allow("intersect")
+
+# fenêtres
+def fenetre(x, z=2.3, w=1.0, h=1.3) = union([box(w+0.16, 0.05, 0.08, at=(x, YW-0.025, z+h/2+0.04)), box(w+0.16, 0.05, 0.08, at=(x, YW-0.025, z-h/2-0.04)), box(0.08, 0.05, h, at=(x-w/2-0.04, YW-0.025, z)), box(0.08, 0.05, h, at=(x+w/2+0.04, YW-0.025, z)), box(0.04, 0.04, h, at=(x, YW-0.02, z)), box(w, 0.04, 0.04, at=(x, YW-0.02, z))])
+def appui(x, z=2.3, w=1.0, h=1.3) = box(w+0.3, 0.1, 0.06, at=(x, YW-0.05, z-h/2-0.11))
+def vitrage(x, z=2.3, w=1.0, h=1.3) = dec(x, YW-0.004, z, w, h)
+def volets(x, z=2.3, w=1.0, h=1.3) = union([box(0.45, 0.03, h+0.12, at=(x-w/2-0.3, YW-0.015, z)) | bevel(all, 0.008), box(0.45, 0.03, h+0.12, at=(x+w/2+0.3, YW-0.015, z)) | bevel(all, 0.008)])
+cadres = union([fenetre(3.5), fenetre(8.0)]) | mat("cadre", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+appuis = union([appui(3.5), appui(8.0)]) | mat("pierre")
+vitres = union([vitrage(3.5), vitrage(8.0)]) | mat("vitre", tex="../../kit/vitre.ftex") | allow("floating")
+volets_v = volets(3.5) | mat("volet_v", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+volets_b = volets(8.0) | mat("volet_b", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+sal_appui = union([dec(3.5, YW-0.0085, 1.55, 1.0, 0.6), dec(8.0, YW-0.0085, 1.55, 1.0, 0.6)]) | mat("sal_appui", tex="../../kit/salete.ftex", force=0.5, haut=1) | allow("floating")
+
+# porte
+porte_cadre = union([box(1.1, 0.05, 0.1, at=(6.2, YW-0.025, 3.05)), box(0.1, 0.05, 2.1, at=(5.65, YW-0.025, 2.0)), box(0.1, 0.05, 2.1, at=(6.75, YW-0.025, 2.0))]) | mat("cadre")
+porte = box(0.95, 0.035, 2.12, at=(6.2, YW-0.018, 0), z0=PH) | bevel(all, 0.008) | mat("porte_b", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+porte_vitre = dec(6.2, YW-0.0385, 2.3, 0.5, 0.7) | mat("vitre") | allow("floating")
+poignee = box(0.04, 0.04, 0.16, at=(6.55, YW-0.05, 1.95)) | mat("laiton", color="#c9a227", metallic=0.6)
+marche = box(1.2, 0.35, 0.08, at=(6.2, YW-0.2, 0), z0=PH) | mat("pierre")
+ombre_porte = tache(6.2, YW-0.3, 1.8, 0.7, z=PH+0.083) | mat("ombre_p", tex="../../kit/ombre.ftex", force=0.5) | allow("floating")
+
+# ---- marquise ----
+MZ = 3.3
+marq = box(BW+0.4, 1.3, 0.1, at=(BC, YW-0.65, 0), z0=MZ) | mat("tole_m", tex="../../kit/tole.ftex", tile=1, origin=(0,0,0), tint="#7f8a86")
+fascia = box(BW+0.4, 0.06, 0.32, at=(BC, YW-1.3, 0), z0=MZ-0.2) | mat("fascia", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+poteaux = union([cyl(0.06, MZ-PH, segs=8, at=(x, 0.7, 0), z0=PH) for x in [2.3, 4.3, 8.2, 9.4]]) | mat("poteau", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+consoles = union([box(0.05, 0.5, 0.05, at=(x, 0.95, MZ-0.1)) | rot(0, 0, 0) for x in [2.3, 4.3, 8.2, 9.4]]) | mat("poteau")
+
+# ---- signalétique ----
+panneau = box(3.0, 0.04, 0.5, at=(4.4, YW-0.02-0.0, 3.85)) | mat("pan_gare", tex="../../kit/ardoise.ftex", fond="#1d4f8a", craie="#f1ece0", nom="SAINT-GOBELET", ar=6)
+panneau_cadre = box(3.12, 0.03, 0.62, at=(4.4, YW-0.015, 3.85)) | mat("cadre_pan", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+hor_fond = cyl(0.4, 0.03, segs=16, axis=y, at=(6.9, YW-0.015, 3.85)) | mat("hor_fond", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+horloge = cyl(0.33, 0.04, segs=24, axis=y, at=(6.9, YW-0.05, 3.85)) | mat("horloge", tex="../../kit/horloge.ftex", h=10, mn=10)
+poteau_pan = union([box(0.08, 0.08, 2.2, at=(0.15, 0.6, 0), z0=PH), box(0.08, 0.08, 2.2, at=(1.45, 0.6, 0), z0=PH)]) | mat("pot_pan", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+pan_quai = box(1.4, 0.04, 0.4, at=(0.8, 0.55, 2.6)) | mat("pan_quai", tex="../../kit/ardoise.ftex", fond="#1d4f8a", craie="#f1ece0", nom="SAINT-GOBELET", ar=3.5)
+pan_quai2 = box(1.52, 0.03, 0.5, at=(0.8, 0.575, 2.6)) | mat("cadre_pan")
+ombre_pan = tache(0.8, 0.6, 1.8, 0.6) | mat("ombre_pan", tex="../../kit/ombre.ftex", force=0.7) | allow("floating")
+
+# ---- affiches ----
+def aff(x, z, w=0.5, h=0.7) = dec(x, YW-0.0045, z, w, h)
+aff1 = aff(4.65, 2.0, 0.3, 0.45) | mat("aff1", tex="../../kit/affiche.ftex", motif=0, nom="BAL", fond="#e8d9b0", encre="#8a1d22") | allow("floating")
+aff2 = aff(5.0, 2.05, 0.3, 0.45) | mat("aff2", tex="../../kit/affiche.ftex", motif=1, nom="CIRQUE", fond="#9fc3b0", encre="#6e1a1f") | allow("floating")
+aff3 = aff(5.35, 2.0, 0.3, 0.45) | mat("aff3", tex="../../kit/affiche.ftex", motif=2, nom="TRAIN", fond="#e3c48f", encre="#0d6b78", accent="#8a1d22") | allow("floating")
+aff4 = aff(9.3, 2.85, 0.3, 0.4) | mat("aff4", tex="../../kit/affiche.ftex", motif=3, nom="FOIRE", fond="#d98c7a", encre="#1e1c1a") | allow("floating")
+
+# ---- bancs ----
+def banc(x, y, L=1.7) = union([box(L, 0.5, 0.06, at=(x, y, 0), z0=PH+0.5) | bevel(all, 0.01), box(L, 0.05, 0.15, at=(x, y+0.25, 0), z0=PH+0.68) | bevel(all, 0.01), box(L, 0.05, 0.15, at=(x, y+0.25, 0), z0=PH+0.88) | bevel(all, 0.01)])
+def banc_pieds(x, y, L=1.7) = union([box(0.07, 0.5, 0.5, at=(x-L/2+0.12, y, 0), z0=PH), box(0.07, 0.5, 0.5, at=(x+L/2-0.12, y, 0), z0=PH), box(0.07, 0.05, 0.6, at=(x-L/2+0.12, y+0.25, 0), z0=PH+0.5), box(0.07, 0.05, 0.6, at=(x+L/2-0.12, y+0.25, 0), z0=PH+0.5)])
+banc_b = union([banc(3.3, 1.15), banc(10.2, 1.1)]) | mat("banc_bois", tex="../../kit/bois_peint.ftex", tint="#b5732f")
+banc_p = union([banc_pieds(3.3, 1.15), banc_pieds(10.2, 1.1)]) | mat("banc_fer", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+ombre_banc = tache(3.3, 1.15, 2.4, 1.0) | mat("ombre_b", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+ombre_banc2 = tache(10.2, 1.1, 2.4, 1.0) | mat("ombre_b2", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+
+# ---- bagages groupés ----
+def valise(x, y, w, d, h, rz=0) = box(w, d, h, at=(0, 0, 0), z0=0) | bevel(all, 0.015) | rot(0, 0, rz) | move(x, y, PH)
+val1 = valise(5.0, 0.95, 0.75, 0.3, 0.5, 8) | mat("valise1", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+val2 = valise(5.55, 0.85, 0.6, 0.25, 0.4, -12) | mat("valise2", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+val3 = valise(5.2, 1.3, 0.5, 0.35, 0.32, 20) | mat("valise3", tex="../../kit/bois_peint.ftex", tint="#8a1d22")
+sangles = union([box(0.05, 0.31, 0.51, at=(0, 0, 0), z0=0) | rot(0, 0, 8) | move(4.85, 0.95, PH), box(0.05, 0.31, 0.51, at=(0, 0, 0), z0=0) | rot(0, 0, 8) | move(5.15, 0.95, PH)]) | mat("sangle", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+caisse = box(0.6, 0.45, 0.4, at=(6.9, 0.6, 0), z0=PH) | bevel(all, 0.015) | mat("caisse", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+ombre_bag = tache(5.3, 1.05, 2.0, 1.1) | mat("ombre_bag", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+ombre_cai = tache(6.9, 0.6, 1.0, 0.8) | mat("ombre_cai", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+
+# ---- distributeur ----
+DX = 9.3
+DY = 1.58
+distri = box(0.5, 0.4, 1.5, at=(DX, DY, 0), z0=PH) | bevel(all, 0.01) | mat("distri", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+ecran = dec(DX, DY-0.2-0.003, 1.95, 0.3, 0.2) | mat("ecran", color="#0a1a14", emissive=(0.2, 0.7, 0.4), emissive_strength=0.8) | allow("floating")
+fente = dec(DX, DY-0.2-0.003, 1.55, 0.22, 0.035) | mat("fente", color="#111111") | allow("floating")
+touches = dec(DX, DY-0.2-0.003, 1.72, 0.28, 0.08) | mat("touches", color="#9a958c") | allow("floating")
+distri_lib = dec(DX, DY-0.2-0.003, 2.28, 0.4, 0.12) | mat("distri_lib", tex="../../kit/enseigne.ftex", fond="#f1d27a", encre="#1e1c1a", nom="BILLETS", ar=3.3) | allow("floating")
+ombre_dist = tache(DX, DY, 0.9, 0.8) | mat("ombre_d", tex="../../kit/ombre.ftex", force=0.8) | allow("floating")
+
+# ---- poubelle ----
+PBX = 7.5
+PBY = 1.15
+poub = revolve([(0, 0), (0.27, 0), (0.33, 0.9), (0.0, 0.9)], segs=12, smooth=false) | move(PBX, PBY, PH) | mat("poubelle", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+poub_c = revolve([(0, 0), (0.36, 0), (0.36, 0.06), (0.22, 0.14), (0, 0.16)], segs=12) | move(PBX, PBY, PH+0.9) | mat("poub_couv", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+poub_band = cyl(0.345, 0.12, segs=12, at=(PBX, PBY, 0), z0=PH+0.55) | mat("poub_band", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+poub_lab = dec(PBX, PBY-0.337, PH+0.45, 0.28, 0.2) | mat("poub_lab", tex="../../kit/enseigne.ftex", fond="#e8dcc0", encre="#1e1c1a", nom="PROPRETE", ar=1.4) | allow("floating")
+ombre_poub = tache(PBX, PBY, 1.1, 1.1) | mat("ombre_pb", tex="../../kit/ombre.ftex", force=0.9, rond=1) | allow("floating")
+
+# ---- lampadaires ----
+LY = 0.45
+def mat_lamp(x) = union([cyl(0.16, 0.35, segs=8, at=(x, LY, 0), z0=PH), cyl(0.11, 0.12, segs=8, at=(x, LY, 0), z0=PH+0.35), cyl(0.06, 3.3, segs=8, at=(x, LY, 0), z0=PH+0.4), box(0.07, 0.75, 0.07, at=(x, LY+0.3, PH+3.65)), box(0.07, 0.07, 0.4, at=(x, LY+0.1, PH+3.5)) | rot(0, 0, 0)])
+def lant(x) = box(0.34, 0.34, 0.26, at=(x, LY+0.66, 0), z0=PH+3.3) | bevel(all, 0.01)
+def capot(x) = box(0.44, 0.44, 0.07, at=(x, LY+0.66, 0), z0=PH+3.56) | bevel(all, 0.01)
+def collier(x) = cyl(0.09, 0.08, segs=8, at=(x, LY, 0), z0=PH+1.5)
+lamp_m = union([mat_lamp(1.8), mat_lamp(11.0), collier(1.8), collier(11.0)]) | mat("lamp_fer", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+lamp_l = union([lant(1.8), lant(11.0)]) | mat("lampe", color="#301000", emissive=(1.0, 0.8, 0.4), emissive_strength=1)
+lamp_c = union([capot(1.8), capot(11.0)]) | mat("lamp_cap", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+ombre_l = union([tache(1.8, LY, 0.9, 0.9), tache(11.0, LY, 0.9, 0.9)]) | mat("ombre_l", tex="../../kit/ombre.ftex", force=0.8) | allow("floating")
+lum_1 = tache(1.8, LY+0.66, 2.0, 2.0, z=PH+0.009) | mat("lum_1", tex="../../kit/lumiere.ftex", force=0.3) | allow("floating")
+lum_2 = tache(11.0, LY+0.66, 2.0, 2.0, z=PH+0.009) | mat("lum_2", tex="../../kit/lumiere.ftex", force=0.3) | allow("floating")

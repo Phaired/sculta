@@ -1,0 +1,8 @@
+size 1024 tile
+# crépi de façade (1 tuile = 2 m) : grain marqué, taches d'humidité, nuances
+param tint = #d79a4b
+n = fbm(uv*vec(48, 48), oct=4)
+p = smoothstep(0.55, 0.8, fbm(uv*vec(3, 3)))
+base = tint*(0.86 + 0.24*n)*(1 - 0.12*p)
+rough = 0.95
+height = 0.3 + 0.5*n

@@ -1,0 +1,20 @@
+size 512
+# rangée de livres vus de dos (dos colorés, hauteurs variées) ; alpha = vide au-dessus des livres
+param n = 22
+param s = 0.0
+c = cells(vec(uv.x*n, 0.5))
+i = floor(hash(c.id*13.7 + s)*7)
+col = sel(i, #8a1d22, #2f5a3a, #0d6b78, #c9a227, #6e1a1f, #d9cdb0, #b5532f)
+h = 0.72 + 0.26*hash(c.id*7.3 + s*3)
+y = 1 - uv.y
+inside = step(y, h)
+e = smoothstep(0.0, 0.1, c.edge)
+band = step(abs(y - h*0.86), 0.03)
+lab = step(abs(y - h*0.5), 0.1)*step(0.2, c.local.x)*step(c.local.x, 0.8)
+dark = rgb(0.12, 0.07, 0.05)
+b1 = col*(0.7 + 0.3*e)*(0.92 + 0.12*perlin(uv*vec(60, 8)))
+b2 = mix(b1, rgb(0.93, 0.85, 0.6), band*0.8)
+b3 = mix(b2, rgb(0.92, 0.88, 0.76), lab*0.7)
+base = mix(dark, b3, inside)
+alpha = inside
+rough = 0.8

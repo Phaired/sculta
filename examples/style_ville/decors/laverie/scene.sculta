@@ -1,0 +1,131 @@
+# Laverie automatique en coupe 6 x 5 m (passe de finition)
+# ---------- gros volumes ----------
+sol = box(6.4,4.8,0.12, at=(0,0.2,-0.06)) | mat("carr", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0))
+bande_sol = box(5.8,0.6,0.008, at=(-0.1,1.45,0.004)) | mat("carr_b", tex="../../kit/carrelage.ftex", tile=0.6, origin=(0,0,0), c1="#9fc3b0", c2="#e8dcc0", joint="#7d8a82") | allow("floating")
+bordure = box(6.4,0.14,0.16, at=(0,-2.13,-0.04)) | bevel(all,0.01) | mat("bois_c", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mur_f = box(6.4,0.2,2.6, at=(0,2.6,1.3)) | mat("rayure", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e8dcc0", motif="#9fc3b0")
+mur_g = box(0.2,4.8,0.9, at=(-3.1,0.2,0.45)) | mat("faie", tex="../../kit/faience.ftex", tile=0.6, origin=(0,0,0), tint="#e8e2d0")
+faience_f = box(6.0,0.02,1.3, at=(0.0,2.49,0.65)) | mat("faie") | allow("floating")
+cimaise_f = box(6.0,0.04,0.06, at=(0,2.48,1.31)) | bevel(all,0.01) | mat("bois_c") | allow("floating")
+cimaise_g = box(0.26,4.8,0.05, at=(-3.1,0.2,0.925)) | bevel(all,0.01) | mat("bois_c") | allow("floating")
+plinthe_f = box(6.0,0.03,0.1, at=(0,2.465,0.05)) | mat("bois_c") | allow("floating")
+plinthe_g = box(0.03,4.8,0.1, at=(-2.985,0.2,0.05)) | mat("bois_c") | allow("floating")
+
+# ---------- salissure & ombres ----------
+sal_f = box(6.0,0.004,0.5, at=(0,2.4765,0.3)) | mat("sale", tex="../../kit/salete.ftex") | allow("floating")
+sal_g = box(0.004,4.8,0.5, at=(-2.9765,0.2,0.3)) | mat("sale") | allow("floating")
+tache1 = box(0.9,0.6,0.004, at=(-1.2,-0.1,0.011)) | mat("tach", tex="../../kit/salete.ftex", force=0.35) | allow("floating")
+tache2 = box(0.7,0.5,0.004, at=(0.5,-1.5,0.003)) | mat("tach") | allow("floating")
+tache3 = box(0.6,0.5,0.004, at=(-2.3,1.7,0.012)) | mat("tach") | allow("floating")
+ombre_m = box(4.2,1.1,0.004, at=(-0.5,2.0,0.003)) | mat("omb", tex="../../kit/ombre.ftex") | allow("floating")
+ombre_s = box(1.2,1.1,0.004, at=(1.6,2.0,0.004)) | mat("omb") | allow("floating")
+
+# ---------- anneaux de hublot (creux en relief) ----------
+def hub(x, y, z, r=0.25, h=0.1, ri=0.19) = cyl(r,h,segs=16,axis=y) | cut(cyl(ri,0.07,segs=16,axis=y), at=(0,-0.045,0)) | move(x,y,z)
+
+# ---------- machines encastrées ----------
+plan = box(3.82,0.8,0.05, at=(-0.74,2.1,0.905)) | bevel(all,0.008) | mat("plan_b", tex="../../kit/bois_peint.ftex", tint="#d9cfb0")
+cloisons = union([box(0.06,0.7,0.88, at=(-2.59+0.74*k,2.14,0.44)) | bevel(all,0.005) for k in range(6)]) | mat("clois", tex="../../kit/bois_peint.ftex", tint="#6b3a24") | allow("shells")
+rempl = box(0.34,0.76,0.93, at=(-2.81,2.12,0.465)) | bevel(all,0.008) | mat("faie")
+lv_corps = union([box(0.68,0.64,0.82, at=(-2.22+0.74*i,2.14,0.47)) | bevel(all,0.012) for i in range(5)]) | mat("lv_b", tex="../../kit/metal_peint.ftex", tint="#ece6d6") | allow("shells")
+lv_bague = union([hub(-2.22+0.74*i,1.77,0.4) for i in range(5)]) | mat("chrome", tex="../../kit/metal_peint.ftex", tint="#b8b8b2") | allow("shells") | allow("floating")
+lv_tambour = union([cyl(0.185,0.03,segs=16,axis=y, at=(-2.22+0.74*i,1.775,0.4)) for i in range(5)]) | mat("noir_t", color="#1e1c1a", roughness=0.4) | allow("shells") | allow("floating")
+lv_linge = union([cyl(0.12,0.03,segs=12,axis=y, at=(-2.22+0.74*i,1.755,0.38)) for i in range(5)]) | mat("lingelv", tex="../../kit/tissu.ftex", tile=0.2, tint=["#c9a227","#0d6b78","#d98c7a","#6e1a1f","#9fc3b0"]) | allow("shells") | allow("floating")
+lv_verre = union([cyl(0.19,0.012,segs=16,axis=y, at=(-2.22+0.74*i,1.724,0.4)) for i in range(5)]) | mat("verre_h", tex="../../kit/verre.ftex", teinte="#cfe3e0") | allow("shells") | allow("floating")
+lv_ban_c = union([box(0.62,0.07,0.15, at=(-2.22+0.74*i,1.785,0.775)) | bevel(all,0.008) for i in range(5)]) | mat("ban_c", tex="../../kit/metal_peint.ftex", tint="#d8d2c0") | allow("shells") | allow("floating")
+lv_bandeau = union([box(0.5,0.004,0.1, at=(-2.22+0.74*i,1.7475,0.795)) for i in range(5)]) | mat("lv_ban", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", ar=5, nom=["LAVE 1","LAVE 2","LAVE 3","LAVE 4","LAVE 5"]) | allow("shells") | allow("floating")
+lv_bouton = union([cyl(0.025,0.025,segs=8,axis=y, at=(-2.22+0.74*i+dx,1.738,0.72)) for i in range(5) for dx in [-0.22,0.22]]) | mat("bouton", color="#c9a227", roughness=0.4) | allow("shells") | allow("floating")
+lv_voyant = union([box(0.03,0.01,0.03, at=(-2.22+0.74*i+0.0,1.741,0.72)) for i in range(5)]) | mat("voy", color="#2a1000", emissive=(0.3,1.0,0.4), emissive_strength=1) | allow("shells") | allow("floating")
+lv_pieds = union([box(0.6,0.5,0.05, at=(-2.22+0.74*i,2.14,0.025)) for i in range(5)]) | mat("noir_t") | allow("shells") | allow("floating")
+
+# ---------- séchoirs ----------
+sc_corps = union([box(0.78,0.7,0.85, at=(1.6,2.12,0.07+0.425+0.87*j)) | bevel(all,0.012) for j in range(2)]) | mat("sc_b", tex="../../kit/metal_peint.ftex", tint="#0d6b78") | allow("shells")
+sc_bague = union([hub(1.6,1.72,0.4+0.87*j+0.08,0.27,0.1,0.2) for j in range(2)]) | mat("chrome") | allow("shells") | allow("floating")
+sc_tambour = union([cyl(0.195,0.03,segs=16,axis=y, at=(1.6,1.725,0.48+0.87*j)) for j in range(2)]) | mat("noir_t") | allow("shells") | allow("floating")
+sc_linge = union([cyl(0.13,0.03,segs=12,axis=y, at=(1.6,1.705,0.46+0.87*j)) for j in range(2)]) | mat("lingesc", tex="../../kit/tissu.ftex", tile=0.2, tint=["#d98c7a","#e8dcc0"], carreau=1) | allow("shells") | allow("floating")
+sc_verre = union([cyl(0.2,0.012,segs=16,axis=y, at=(1.6,1.674,0.48+0.87*j)) for j in range(2)]) | mat("verre_h") | allow("shells") | allow("floating")
+sc_ban_c = union([box(0.68,0.07,0.15, at=(1.6,1.735,0.8+0.87*j+0.03)) | bevel(all,0.008) for j in range(2)]) | mat("ban_c") | allow("shells") | allow("floating")
+sc_bandeau = union([box(0.56,0.004,0.1, at=(1.6,1.6975,0.82+0.87*j+0.03)) for j in range(2)]) | mat("sc_ban", tex="../../kit/enseigne.ftex", fond="#f1d27a", encre="#1e1c1a", ar=5.6, nom=["SECHOIR 1","SECHOIR 2"]) | allow("shells") | allow("floating")
+sc_sangle = box(0.8,0.72,0.04, at=(1.6,2.12,0.07+0.87+0.005)) | bevel(all,0.008) | mat("chrome") | allow("floating")
+sc_pieds = box(0.7,0.5,0.07, at=(1.6,2.12,0.035)) | mat("noir_t") | allow("floating")
+
+# ---------- tarifs et affichettes ----------
+cadre_t = box(1.3,0.03,0.9, at=(-0.9,2.485,1.95)) | bevel(all,0.01) | mat("bois_t", tex="../../kit/bois_peint.ftex", tint="#6b3a24") | allow("floating")
+tarifs = box(1.14,0.006,0.74, at=(-0.9,2.466,1.95)) | mat("ard_t", tex="../../kit/ardoise.ftex", fond="#22302a", craie="#f1ece0", nom="TARIFS", lignes=1, l1="LAVAGE 7 KG 12F", l2="SECHAGE 10 MN 2F", l3="LESSIVE 1F", ar=1.54) | allow("floating")
+aff1 = box(0.48,0.002,0.66, at=(-2.35,2.4965,1.95)) | mat("aff1", tex="../../kit/affiche.ftex", fond="#e8d9b0", encre="#8a1d22", accent="#0d6b78", motif=1, nom="SILENCE") | allow("floating")
+aff2 = box(0.54,0.002,0.4, at=(0.7,2.4965,2.05)) | mat("aff2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#1e1c1a", accent="#c9a227", motif=2, nom="PROPRE") | allow("floating")
+aff3 = box(0.44,0.002,0.6, at=(2.5,2.4965,2.05)) | mat("aff3", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#6e1a1f", accent="#f1d27a", motif=0, nom="OUVERT") | allow("floating")
+aff4 = box(0.4,0.002,0.52, at=(-2.95,2.4965,1.75)) | mat("aff4", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#0d6b78", accent="#8a1d22", motif=3, nom="LINGE") | allow("floating")
+aff5 = box(0.34,0.002,0.5, at=(-1.83,2.4965,1.75)) | mat("aff5", tex="../../kit/affiche.ftex", fond="#f1d27a", encre="#2f5a3a", accent="#6e1a1f", motif=1, nom="MERCI") | allow("floating")
+cons = box(0.5,0.002,0.34, at=(1.0,2.4965,1.0)) | mat("cons", tex="../../kit/ardoise.ftex", fond="#6e1a1f", craie="#f1ece0", nom="CONSIGNES", lignes=1, l1="PAS DE TEINTURE", l2="MAX 7 KG", l3="MERCI", ar=1.47) | allow("floating")
+
+# ---------- distributeur de lessive ----------
+dist = box(0.6,0.4,1.65, at=(2.5,2.3,0.9)) | bevel(all,0.015) | mat("dist_m", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+dist_pied = box(0.62,0.42,0.08, at=(2.5,2.3,0.04)) | mat("noir_t") | allow("floating")
+dist_visiere = box(0.58,0.06,0.05, at=(2.5,2.07,1.3)) | bevel(all,0.008) | mat("chrome") | allow("floating")
+dist_enseigne = box(0.54,0.012,0.17, at=(2.5,2.094,1.5)) | mat("dist_e", tex="../../kit/enseigne.ftex", fond="#f1d27a", encre="#8a1d22", ar=3.1, nom="LESSIVE") | allow("floating")
+dist_vitre = box(0.46,0.012,0.52, at=(2.5,2.094,0.99)) | mat("dist_v", tex="../../kit/verre.ftex", teinte="#cfe3e0") | allow("floating")
+dist_fond = box(0.48,0.02,0.54, at=(2.5,2.104,0.99)) | mat("dist_f", color="#2a2622", roughness=0.7) | allow("floating")
+dist_box = union([box(0.1,0.07,0.14, at=(2.34+0.16*c,2.06,0.8+0.2*r+0.07)) for c in range(3) for r in range(2)]) | mat("dist_b", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#0d6b78", bande="#c9a227", nom=["OMO","LAV","BLANC","LINGE","DOUX","FRAIS"]) | allow("shells") | allow("floating")
+dist_bouton = union([box(0.07,0.02,0.07, at=(2.35+0.15*c,2.09,0.6)) | bevel(all,0.005) for c in range(3)]) | mat("dist_bt", color="#c9a227", roughness=0.4) | allow("shells") | allow("floating")
+dist_fente = box(0.2,0.02,0.035, at=(2.5,2.09,0.5)) | mat("noir_t") | allow("floating")
+dist_bac = box(0.34,0.07,0.16, at=(2.5,2.07,0.28)) | bevel(all,0.01) | mat("noir_t") | allow("floating")
+ombre_d = box(1.0,0.8,0.004, at=(2.5,2.1,0.004)) | mat("omb") | allow("floating")
+
+# ---------- accessoires groupés sur le plan ----------
+def flacon(x, y) = revolve([(0,0),(0.05,0),(0.055,0.02),(0.055,0.21),(0.035,0.27),(0.02,0.3),(0.02,0.34),(0,0.34)], segs=12, smooth=true) | move(x,y,0.93)
+fl1 = flacon(-2.35,2.15) | mat("fl1", color="#0d6b78", roughness=0.3)
+fl2 = flacon(-2.2,2.22) | mat("fl2", color="#d98c7a", roughness=0.3)
+fl3 = flacon(-2.05,2.14) | mat("fl3", color="#c9a227", roughness=0.3)
+fl_et = union([cyl(0.057,0.1,segs=12, at=(-2.35,2.15,1.05)), cyl(0.057,0.1,segs=12, at=(-2.2,2.22,1.05)), cyl(0.057,0.1,segs=12, at=(-2.05,2.14,1.05))]) | mat("fl_e", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#8a1d22", bande="#0d6b78", nom=["LAVE","BLANC","DOUX"]) | allow("shells") | allow("floating")
+corb = box(0.4,0.3,0.1, at=(-0.3,2.12,0.98)) | bevel(all,0.012) | shell(0.015, open_top=true) | mat("corb", tex="../../kit/bois_peint.ftex", tint="#c9a227") | allow("floating")
+corb_l = box(0.34,0.25,0.07, at=(-0.3,2.12,1.0)) | bevel(all,0.03,segs=2) | bulge(0.02) | mat("lingec", tex="../../kit/tissu.ftex", tile=0.3, tint="#e8dcc0") | allow("floating")
+sachet = union([box(0.14,0.1,0.2, at=(0.35+0.17*k,2.15,1.03)) | bevel(all,0.012) for k in range(3)]) | mat("sach", tex="../../kit/etiquettes.ftex", fond="#9fc3b0", encre="#1e1c1a", bande="#f1d27a", nom=["SAVON","LESSIVE","DOUX"]) | allow("shells") | allow("floating")
+
+# ---------- mobilier ----------
+# banc
+banc_assise = box(1.7,0.42,0.05, at=(-2.0,0.9,0.46)) | bevel(all,0.01) | mat("banc_b", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+banc_lame = box(1.7,0.04,0.12, at=(-2.0,0.7,0.4)) | bevel(all,0.008) | mat("banc_b") | allow("floating")
+banc_pieds = union([box(0.06,0.38,0.44, at=(-2.0+dx,0.9,0.22)) | bevel(all,0.005) for dx in [-0.75,0.75]]) | mat("pied_m", tex="../../kit/metal_peint.ftex", tint="#4a4846") | allow("shells")
+banc_trav = box(1.5,0.05,0.05, at=(-2.0,0.9,0.15)) | mat("pied_m")
+sac = box(0.5,0.3,0.22, at=(-2.3,0.9,0.595)) | bevel(all,0.04,segs=2) | bulge(0.04) | mat("sac", tex="../../kit/tissu.ftex", tile=0.3, tint="#6e1a1f", carreau=1, c2="#e8dcc0")
+ombre_b = box(2.2,0.9,0.004, at=(-2.0,0.9,0.003)) | mat("omb") | allow("floating")
+# table de pliage
+ty = -1.0
+tab_top = box(1.7,0.85,0.06, at=(1.0,ty,0.87)) | bevel(all,0.012) | mat("tab_b", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+tab_bord = box(1.74,0.89,0.04, at=(1.0,ty,0.83)) | bevel(all,0.01) | mat("pied_m") | allow("floating")
+tab_tablier = box(1.5,0.7,0.1, at=(1.0,ty,0.76)) | mat("tab_t", tex="../../kit/bois_peint.ftex", tint="#6b3a24") | allow("floating")
+tab_pieds = union([box(0.08,0.08,0.84, at=(1.0+dx,ty+dy,0.42)) | bevel(all,0.005) for dx in [-0.75,0.75] for dy in [-0.33,0.33]]) | mat("pied_m") | allow("shells")
+tab_etage = box(1.5,0.7,0.03, at=(1.0,ty,0.22)) | bevel(all,0.008) | mat("tab_e", tex="../../kit/bois_peint.ftex", tint="#c9a227")
+pile = union([box(0.46,0.34,0.05, at=(0.7,ty+0.05,0.93+0.05*k)) | bevel(all,0.008) for k in range(4)]) | mat("pile_t", tex="../../kit/tissu.ftex", tile=0.3, tint="#0d6b78", carreau=1, c2="#e8dcc0") | allow("shells")
+pile2 = union([box(0.42,0.32,0.05, at=(1.4,ty-0.1,0.93+0.05*k)) | bevel(all,0.008) for k in range(3)]) | mat("pile_t2", tex="../../kit/tissu.ftex", tile=0.3, tint="#d98c7a") | allow("shells")
+pile3 = box(0.35,0.28,0.05, at=(1.0,ty+0.25,0.93)) | bevel(all,0.008) | mat("pile_t3", tex="../../kit/tissu.ftex", tile=0.3, tint="#c9a227", carreau=1, c2="#e8dcc0") | allow("shells")
+pil_bas = union([box(0.5,0.4,0.06, at=(1.0,ty,0.255+0.06*k)) | bevel(all,0.01) for k in range(2)]) | mat("pile_t4", tex="../../kit/tissu.ftex", tile=0.3, tint="#9fc3b0") | allow("shells")
+ombre_t = box(2.2,1.3,0.004, at=(1.0,ty,0.003)) | mat("omb") | allow("floating")
+# chaises plastique : assise, dossier ajouré, pieds chromés
+def chs(x, y, a) = union([box(0.44,0.42,0.045, at=(0,0,0.45)) | bevel(all,0.015), box(0.4,0.04,0.08, at=(0,0.2,0.6)) | bevel(all,0.01), box(0.4,0.04,0.08, at=(0,0.2,0.78)) | bevel(all,0.01), box(0.05,0.04,0.28, at=(-0.17,0.2,0.69)), box(0.05,0.04,0.28, at=(0.17,0.2,0.69))]) | rot(0,0,a) | move(x,y,0)
+def chpd(x, y, a) = union([cyl(0.015,0.45,segs=8, at=(dx,dy,0.225)) for dx in [-0.18,0.18] for dy in [-0.18,0.18]]) | rot(0,0,a) | move(x,y,0)
+ch1 = chs(-2.35,-0.9,12) | mat("ch1", tex="../../kit/bois_peint.ftex", tint="#d98c7a") | allow("shells")
+ch2 = chs(-1.75,-1.05,-8) | mat("ch2", tex="../../kit/bois_peint.ftex", tint="#0d6b78") | allow("shells")
+ch3 = chs(-0.2,0.8,0) | mat("ch3", tex="../../kit/bois_peint.ftex", tint="#c9a227") | allow("shells")
+chp = union([chpd(-2.35,-0.9,12), chpd(-1.75,-1.05,-8), chpd(-0.2,0.8,0)]) | mat("pied_m") | allow("shells")
+ombre_c1 = box(0.85,0.85,0.004, at=(-2.35,-0.9,0.003)) | mat("omb") | allow("floating")
+ombre_c2 = box(0.85,0.85,0.004, at=(-1.75,-1.05,0.003)) | mat("omb") | allow("floating")
+ombre_c3 = box(0.85,0.85,0.004, at=(-0.2,0.8,0.003)) | mat("omb") | allow("floating")
+# panier à linge
+panier = box(0.7,0.5,0.5, at=(2.5,-1.2,0.27)) | bevel(all,0.02) | shell(0.025, open_top=true) | mat("panier_m", tex="../../kit/bois_peint.ftex", tint="#2f5a3a") | allow("floating")
+panier_linge = union([box(0.55,0.38,0.12, at=(2.5,-1.2,0.43)) | bevel(all,0.03,segs=2) | bulge(0.02), box(0.4,0.3,0.1, at=(2.55,-1.2,0.53)) | bevel(all,0.03,segs=2) | bulge(0.02)]) | mat("lingep", tex="../../kit/tissu.ftex", tile=0.3, tint="#e8dcc0", carreau=1, c2="#d98c7a") | allow("shells") | allow("floating")
+ombre_p = box(1.1,0.9,0.004, at=(2.5,-1.2,0.003)) | mat("omb") | allow("floating")
+
+# ---------- néons fixés au mur ----------
+def neon_f(x, y, z) = box(1.3,0.09,0.07, at=(x,y,z)) | bevel(all,0.008)
+nx = [-1.9,-0.2,1.5]
+neon_c = union([neon_f(xx,2.43,2.48) for xx in nx]) | mat("neon_cs", tex="../../kit/metal_peint.ftex", tint="#d8d8d0") | allow("shells") | allow("floating")
+neon_t = union([box(1.15,0.05,0.03, at=(xx,2.405,2.43)) for xx in nx]) | mat("neon", color="#1a2030", emissive=(0.85,0.92,1.0), emissive_strength=3) | allow("shells") | allow("floating")
+neon_pl = union([box(0.12,0.03,0.14, at=(xx+dx,2.485,2.48)) for xx in nx for dx in [-0.5,0.5]]) | mat("pied_m") | allow("shells") | allow("floating")
+lum1 = box(2.0,0.002,0.9, at=(-1.9,2.4925,2.2)) | mat("lum", tex="../../kit/lumiere.ftex", force=0.35) | allow("floating")
+lum2 = box(2.0,0.002,0.9, at=(-0.2,2.493,2.2)) | mat("lum") | allow("floating")
+lum3 = box(2.0,0.002,0.9, at=(1.5,2.492,2.2)) | mat("lum") | allow("floating")
+lum_s1 = box(1.8,1.2,0.004, at=(-1.9,1.3,0.012)) | mat("lum", force=0.25) | allow("floating")
+lum_s2 = box(1.8,1.2,0.004, at=(0.2,1.0,0.0125)) | mat("lum") | allow("floating")
+lum_s3 = box(1.6,1.2,0.004, at=(1.5,0.2,0.0135)) | mat("lum") | allow("floating")

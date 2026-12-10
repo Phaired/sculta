@@ -1,0 +1,10 @@
+size 512
+# tableau noir / ardoise de menu / panneau de gare : fond mat, texte à la craie (nom=, ar = largeur/hauteur)
+param fond = #22302a
+param craie = #e8e4d8
+param nom = "MENU"
+param ar = 1
+t = text(nom, at=vec(0.5, 0.45), fit=vec(0.8, 0.5), aspect=ar, weight=0.1)
+s = smoothstep(0.6, 0.85, fbm(uv*vec(6, 6)))
+base = mix(fond*(1 + 0.25*s), craie*(0.85 + 0.15*fbm(uv*vec(80, 80))), t*0.9)
+rough = 0.95

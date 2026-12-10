@@ -1,0 +1,139 @@
+# Hall d'entrée d'immeuble années 70, vue en coupe. Murs : fond (y=2) et gauche (x=-2.5). Entrée dans le mur du fond.
+# ---------- sol granito (resserré : y de -1.8 à 2) ----------
+sol = box(5,3.8,0.1, at=(0,0.1,-0.05)) | bevel(top_rim,0.01) | mat("granito", tex="../../kit/carrelage.ftex", c1="#c4bdb0", c2="#b3ab9d", joint="#9a9285", tile=0.6, origin=(0,0,0))
+
+# ---------- murs : crépi en haut, faïence verte en bas, cimaise, corniche ----------
+mur_fond = box(5.12,0.12,2.6, at=(-0.06,2.06,1.3)) | cut(box(0.9,0.4,2.1), at=(0.4,2.06,1.05)) | mat("crepi_hall", tex="../../kit/crepi.ftex", tint="#e8dcc0", tile=2, origin=(0,0,0))
+mur_gauche = box(0.12,3.92,2.6, at=(-2.56,0.16,1.3)) | mat("crepi_hall")
+fai_fond = box(5,0.02,1.5, at=(0,1.99,0.75)) | cut(box(0.9,0.2,2.1), at=(0.4,1.99,1.05)) | mat("faience_hall", tex="../../kit/faience.ftex", tint="#9fc3b0", joint="#d8d0b8", tile=0.6, origin=(0,0,0))
+fai_gauche = box(0.02,3.8,1.5, at=(-2.49,0.1,0.75)) | mat("faience_hall")
+cim_fond = box(5,0.03,0.05, at=(0,1.985,1.525)) | cut(box(0.9,0.2,0.2), at=(0.4,1.985,1.5)) | mat("cimaise", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+cim_gauche = box(0.03,3.8,0.05, at=(-2.485,0.1,1.525)) | mat("cimaise")
+cor_fond = box(5,0.05,0.07, at=(0,1.975,2.565)) | bevel(all,0.008) | mat("corniche", tex="../../kit/bois_peint.ftex", tint="#f1d27a")
+cor_gauche = box(0.05,3.8,0.07, at=(-2.475,0.1,2.565)) | bevel(all,0.008) | mat("corniche")
+plinthe_f1 = box(2.38,0.03,0.1, at=(-1.31,1.965,0.05)) | bevel(top_rim,0.005) | mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#4a4846")
+plinthe_f2 = box(1.65,0.03,0.1, at=(1.675,1.965,0.05)) | bevel(top_rim,0.005) | mat("plinthe")
+plinthe_g = box(0.03,3.8,0.1, at=(-2.465,0.1,0.05)) | bevel(top_rim,0.005) | mat("plinthe")
+
+# ---------- salissure, taches, ombres ----------
+sal_f1 = box(2.38,0.002,0.5, at=(-1.31,1.977,0.35)) | mat("sal", tex="../../kit/salete.ftex") | allow("floating")
+sal_f2 = box(1.65,0.002,0.5, at=(1.675,1.977,0.35)) | mat("sal") | allow("floating")
+sal_g = box(0.002,3.8,0.5, at=(-2.477,0.1,0.35)) | mat("sal") | allow("floating")
+sal_haut_f = box(5,0.002,0.5, at=(0,1.997,2.33)) | mat("sal_h", tex="../../kit/salete.ftex", haut=1) | allow("floating")
+sal_haut_g = box(0.002,3.8,0.5, at=(-2.489,0.1,2.33)) | mat("sal_h") | allow("floating")
+sal_crepi_f = box(5,0.002,0.4, at=(0,1.997,1.75)) | mat("sal_c", tex="../../kit/salete.ftex", force=0.35) | allow("floating")
+sal_crepi_g = box(0.002,3.8,0.4, at=(-2.489,0.1,1.75)) | mat("sal_c") | allow("floating")
+tache1 = box(0.6,0.002,0.5, at=(-1.9,1.997,2.0)) | mat("tache", tex="../../kit/ombre.ftex", force=0.45) | allow("floating")
+tache2 = box(0.7,0.002,0.5, at=(2.15,1.997,2.3)) | mat("tache") | allow("floating")
+tache3 = box(0.002,0.8,0.5, at=(-2.489,-0.5,2.05)) | mat("tache") | allow("floating")
+tache4 = box(0.002,0.6,0.7, at=(-2.497,1.2,1.0)) | mat("tache") | allow("floating")
+om_escalier = box(1.1,3.2,0.002, at=(1.95,0.2,0.003)) | mat("om", tex="../../kit/ombre.ftex") | allow("floating")
+usure1 = box(1.6,1.4,0.002, at=(0.4,0.7,0.003)) | mat("om_usure", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+usure2 = box(1.2,1.6,0.002, at=(-0.4,-0.9,0.003)) | mat("om_usure") | allow("floating")
+lueur_sol = cyl(0.9,0.002,segs=20, at=(0,1.0,0.003)) | mat("lueur", color="#ffe9b0", alpha=0.16) | allow("floating")
+lueur_mur = cyl(0.55,0.002,segs=20,axis=y, at=(0,1.998,2.0)) | mat("lueur") | allow("floating")
+
+# ---------- boîtes aux lettres (2 x 6) ----------
+def bx(k) = -2.2+0.22*(k%6)
+def bz(k) = 1.0+0.25*((k-k%6)/6)
+bal_a = union([box(0.2,0.12,0.2, at=(bx(k),1.92,bz(k))) | bevel(all,0.008) for k in range(12) if k%2==0]) | mat("bal_acier", tex="../../kit/metal_peint.ftex", tint="#8d9399")
+bal_b = union([box(0.2,0.12,0.2, at=(bx(k),1.92,bz(k))) | bevel(all,0.008) for k in range(12) if k%2==1]) | mat("bal_jaune", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+bal_etiq = union([box(0.17,0.003,0.07, at=(bx(k),1.8575,bz(k)+0.045)) for k in range(12)]) | mat("etiq_bal", tex="../../kit/enseigne.ftex", fond="#efe8d4", encre="#1e1c1a", ar=2.4, nom=["DUPONT","MARTIN","BERNARD","PETIT","MOREAU","LEROY","ROUX","FABRE","GIRARD","MERCIER","BLANC","GARNIER"]) | allow("floating")
+bal_fente = union([box(0.13,0.004,0.014, at=(bx(k),1.858,bz(k)-0.01)) for k in range(12)]) | mat("fente", color="#1e1c1a") | allow("floating")
+bal_serrure = union([cyl(0.014,0.006,segs=8,axis=y, at=(bx(k),1.857,bz(k)-0.06)) for k in range(12)]) | mat("laiton", color="#c9a227", metallic=0.8, roughness=0.35) | allow("floating")
+bal_corniche = box(1.4,0.16,0.04, at=(-1.65,1.9,1.48)) | bevel(all,0.005) | mat("bal_acier")
+bal_cadre = box(1.4,0.02,0.58, at=(-1.65,1.97,1.2)) | mat("bal_cadre", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+om_bal = box(1.5,0.3,0.002, at=(-1.65,1.86,0.003)) | mat("om") | allow("floating")
+
+# ---------- tablette courrier sous les boîtes : 3 objets groupés ----------
+tablette = box(1.1,0.28,0.03, at=(-1.65,1.84,0.72)) | bevel(all,0.005) | mat("tablette", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+tab_pieds = union([box(0.03,0.2,0.1, at=(-2.1,1.86,0.655)), box(0.03,0.2,0.1, at=(-1.2,1.86,0.655))]) | mat("plinthe")
+prosp = union([box(0.22,0.3,0.02, at=(-2.0,1.83,0.745)), box(0.2,0.28,0.02, at=(-2.0,1.83,0.765)), box(0.21,0.29,0.02, at=(-2.0,1.83,0.785))]) | mat("prosp", tex="../../kit/affiche.ftex", motif=[0,1,2], nom=["PIZZA","SOLDES","KEBAB"], fond=["#f1d27a","#d98c7a","#9fc3b0"]) | allow("floating")
+colis = box(0.34,0.24,0.22, at=(-1.65,1.84,0.845)) | bevel(all,0.008) | mat("carton", tex="../../kit/bois_peint.ftex", tint="#b98a55")
+colis_etiq = box(0.2,0.003,0.08, at=(-1.65,1.718,0.86)) | mat("colis_et", tex="../../kit/enseigne.ftex", fond="#efe8d4", encre="#6e1a1f", ar=2.5, nom="COLIS") | allow("floating")
+vase = revolve([(0,0),(0.07,0),(0.1,0.1),(0.07,0.2),(0.09,0.26),(0,0.26)], segs=10, smooth=true) | move(-1.2,1.84,0.735) | mat("vase", color="#0d6b78", roughness=0.3)
+vase_fl = union([sphere(0.07,segs=8,rings=5, at=(-1.2,1.84,1.03)) | flat(), sphere(0.05,segs=8,rings=5, at=(-1.12,1.86,0.97)) | flat()]) | mat("fleurs", tex="../../kit/feuillage.ftex", tint="#d98c7a") | allow("floating")
+om_tab = union([box(0.34,0.46,0.002, at=(-2.0,1.83,0.738)), box(0.5,0.4,0.002, at=(-1.65,1.84,0.738)), box(0.24,0.24,0.002, at=(-1.2,1.84,0.738))]) | mat("om") | allow("floating")
+
+# ---------- plaque minuterie + interphone (groupés, grossis) ----------
+platine = box(0.62,0.03,0.5, at=(-0.55,1.965,1.25)) | bevel(all,0.008) | mat("platine", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+min_plaque = box(0.2,0.03,0.3, at=(-0.72,1.935,1.32)) | bevel(all,0.008) | mat("min_pl", tex="../../kit/metal_peint.ftex", tint="#e3c48f")
+min_bouton = cyl(0.05,0.025,segs=10,axis=y, at=(-0.72,1.912,1.38)) | mat("min_led", color="#301000", emissive=(1,0.55,0.15), emissive_strength=1.2) | allow("floating")
+min_texte = box(0.17,0.003,0.055, at=(-0.72,1.9185,1.24)) | mat("min_txt", tex="../../kit/enseigne.ftex", fond="#1e1c1a", encre="#f1d27a", ar=3.1, nom="MINUTERIE") | allow("floating")
+int_plaque = box(0.24,0.04,0.44, at=(-0.4,1.93,1.27)) | bevel(all,0.01) | mat("int_pl", tex="../../kit/metal_peint.ftex", tint="#8d8a80")
+int_grille = box(0.14,0.006,0.1, at=(-0.4,1.907,1.38)) | mat("int_gr", color="#1e1c1a") | allow("floating")
+int_boutons = union([box(0.055,0.01,0.04, at=(-0.4-0.05+0.1*(k%2),1.905,1.27-0.06*((k-k%2)/2))) for k in range(6)]) | mat("int_bt", color="#f1d27a", roughness=0.4) | allow("floating")
+int_texte = box(0.2,0.003,0.055, at=(-0.4,1.9105,1.07)) | mat("int_txt", tex="../../kit/enseigne.ftex", fond="#1e1c1a", encre="#e8dcc0", ar=3.6, nom="INTERPHONE") | allow("floating")
+
+# ---------- porte vitrée d'entrée ----------
+porte_cadre = union([box(0.06,0.14,2.1, at=(-0.02,2.0,1.05)), box(0.06,0.14,2.1, at=(0.82,2.0,1.05)), box(0.9,0.14,0.06, at=(0.4,2.0,2.07)), box(0.78,0.1,0.22, at=(0.4,2.0,0.11)), box(0.78,0.1,0.05, at=(0.4,2.0,1.0))]) | mat("porte_cad", tex="../../kit/metal_peint.ftex", tint="#6e1a1f")
+porte_verre = union([box(0.78,0.012,0.74, at=(0.4,2.0,0.64)), box(0.78,0.012,0.99, at=(0.4,2.0,1.545))]) | mat("verre_porte", tex="../../kit/verre.ftex", teinte="#cfe3e0") | allow("floating")
+porte_barre = cyl(0.016,0.7,segs=8, at=(0.72,1.9,1.05)) | mat("barre_inox", tex="../../kit/metal_peint.ftex", tint="#b8b4aa")
+porte_supports = union([cyl(0.012,0.1,segs=8,axis=y, at=(0.72,1.95,0.8)), cyl(0.012,0.1,segs=8,axis=y, at=(0.72,1.95,1.3))]) | mat("barre_inox")
+seuil = box(0.9,0.2,0.025, at=(0.4,2.05,0.0125)) | mat("seuil", tex="../../kit/beton.ftex", tint="#b9b2a6", tile=1)
+dehors_mur = box(0.84,0.02,2.0, at=(0.4,2.09,1.05)) | mat("dehors_mur", tex="../../kit/crepi.ftex", tint="#d98c7a", tile=2, origin=(0,0,0)) | allow("floating")
+
+# ---------- paillasson ----------
+paillasson = box(0.8,0.5,0.02, at=(0.2,1.3,0.01)) | bevel(all,0.004) | mat("paill", tex="../../kit/enseigne.ftex", fond="#4a3426", encre="#e3c48f", ar=1.6, nom="BIENVENUE", edge="#3a2a1c")
+om_paill = box(1.1,0.8,0.002, at=(0.2,1.3,0.003)) | mat("om") | allow("floating")
+
+# ---------- escalier terrazzo : 6 marches + palier, contremarches, nez, limon, rampe ----------
+def marche_y(i) = -1.4+0.225+0.45*i
+escalier = union([box(0.9,0.45,0.18*(i+1), at=(2.05,marche_y(i),0.09*(i+1))) | bevel(top_rim,0.012) for i in range(6)]+[box(0.9,0.7,1.08, at=(2.05,1.65,0.54)) | bevel(top_rim,0.012)]) | mat("terrazzo", tex="../../kit/beton.ftex", tint="#d6cdbd", tile=1, origin=(0,0,0))
+contre = union([box(0.88,0.004,0.15, at=(2.05,-1.4+0.45*i-0.002,0.18*i+0.09)) for i in range(6)]) | mat("contre", tex="../../kit/beton.ftex", tint="#9d917e", tile=1) | allow("floating")
+nez = union([box(0.9,0.07,0.014, at=(2.05,-1.4+0.45*i+0.035,0.18*(i+1)+0.005)) for i in range(6)]) | mat("nez", tex="../../kit/bois_peint.ftex", tint="#6e1a1f") | allow("floating")
+sal_marches = union([box(0.88,0.002,0.1, at=(2.05,-1.4+0.45*i-0.0045,0.18*(i+1)-0.07)) for i in range(1,6)]) | mat("sal_h") | allow("floating")
+om_marches = union([box(0.88,0.14,0.002, at=(2.05,-1.4+0.45*(i+1)-0.07,0.18*(i+1)+0.002)) for i in range(5)]) | mat("om") | allow("floating")
+limon = box(0.03,2.423,0.1, at=(0,0,0)) | rot(21.8,0,0) | move(1.585,-0.275,0.53) | mat("limon", tex="../../kit/metal_peint.ftex", tint="#6e1a1f") | allow("floating")
+limon_pl = box(0.03,2.7,0.1, at=(1.585,-0.05,0.05)) | mat("limon") | allow("floating")
+def treadz(i) = 0.18*(i+1)
+def railz(y) = 1.08+0.4*(y+1.4)
+def bq(y,zb,zt) = cyl(0.013,zt-zb,segs=8, at=(1.66,y,(zt+zb)/2))
+rampe_main = tube([(1.66,-1.4,1.08),(1.66,0.85,1.98),(1.66,1.5,1.98)], r=0.026) | mat("rampe", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+rampe_lisse = tube([(1.66,-1.4,0.63),(1.66,0.85,1.53),(1.66,1.5,1.53)], r=0.014) | mat("rampe")
+rampe_montants = union([bq(marche_y(i), treadz(i), railz(marche_y(i))) for i in range(5)]+[bq(1.075,1.08,1.98), bq(1.5,1.08,1.98)]) | mat("rampe")
+rampe_newel = union([cyl(0.032,0.95,segs=8, at=(1.66,-1.34,0.655)), sphere(0.045,segs=8,rings=5, at=(1.66,-1.34,1.15)) | flat()]) | mat("rampe") | allow("floating")
+
+# ---------- plafonnier sur bras mural (pas de dalle au premier plan) ----------
+plaf = revolve([(0,2.2),(0.16,2.21),(0.27,2.29),(0.28,2.36),(0,2.36)], segs=16, round=0.01) | move(0,1.4,0) | mat("plaf_verre", color="#301000", emissive=(1,0.9,0.6), emissive_strength=1.0)
+plaf_base = cyl(0.025,0.2,segs=8, at=(0,1.4,2.46)) | mat("plaf_base", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+plaf_bras = tube([(0,1.985,2.54),(0,1.4,2.54)], r=0.02) | mat("plaf_base")
+plaf_plaque = box(0.14,0.02,0.14, at=(0,1.99,2.54)) | bevel(all,0.004) | mat("plaf_base")
+
+# ---------- plante en pot ----------
+pot = revolve([(0,0),(0.15,0),(0.22,0.34),(0.25,0.34),(0.25,0.4),(0,0.38)], segs=12, round=0.01) | move(1.1,1.55,0) | mat("pot", tex="../../kit/tuiles.ftex", tint="#b5532f", tile=0.5)
+terre = cyl(0.21,0.02,segs=12, at=(1.1,1.55,0.39)) | mat("terre", color="#3a2a1c")
+tronc = cone(0.035,0.025,0.8, segs=8, at=(1.1,1.55,0.39), z0=0.39) | mat("tronc", color="#6b3a24") | allow("floating")
+feuilles = union([sphere(0.24,segs=8,rings=5, at=(1.1,1.55,1.15)), sphere(0.2,segs=8,rings=5, at=(1.28,1.6,0.9)), sphere(0.2,segs=8,rings=5, at=(0.92,1.5,0.85)), sphere(0.18,segs=8,rings=5, at=(1.07,1.45,1.4)), sphere(0.16,segs=8,rings=5, at=(1.25,1.65,1.3)), sphere(0.15,segs=8,rings=5, at=(0.9,1.62,1.2))]) | flat() | mat("feuilles", tex="../../kit/feuillage.ftex", tint="#4f7f3a") | allow("floating")
+om_plante = box(0.8,0.8,0.002, at=(1.1,1.55,0.003)) | mat("om") | allow("floating")
+
+# ---------- poussette : nacelle, capote, châssis en X, panier, poignée, jouet ----------
+cx = -1.0
+cy = -0.45
+caisse = box(0.9,0.52,0.24, at=(cx,cy,0.56)) | bevel(all,0.04,segs=2) | bulge(0.015) | mat("pouss_tissu", tex="../../kit/tissu.ftex", tint="#0d6b78", carreau=0, tile=0.5)
+couette = box(0.62,0.42,0.05, at=(cx+0.12,cy,0.685)) | bevel(all,0.015) | mat("pouss_couette", tex="../../kit/tissu.ftex", tint="#e3c48f", carreau=1, c2="#e8dcc0", tile=0.4)
+capote = cyl(0.36,0.52,segs=14,axis=y, at=(cx-0.05,cy,0.68)) | intersect(box(0.45,0.6,0.45, at=(cx-0.275,cy,0.905))) | cut(cyl(0.31,0.7,segs=14,axis=y, at=(cx-0.05,cy,0.68))) | mat("pouss_capote", tex="../../kit/tissu.ftex", tint="#0a4f5a", carreau=1, c2="#0d6b78", tile=0.4) | allow("thin")
+panier = box(0.55,0.4,0.1, at=(cx,cy,0.27)) | bevel(all,0.02) | mat("panier", tex="../../kit/tissu.ftex", tint="#2a2724", carreau=0, tile=0.4)
+poignee = tube([(cx-0.4,cy-0.22,0.62),(cx-0.64,cy-0.22,1.08),(cx-0.64,cy+0.22,1.08),(cx-0.4,cy+0.22,0.62)], r=0.018) | mat("pouss_metal", tex="../../kit/metal_peint.ftex", tint="#8d9399")
+grip = cyl(0.03,0.34,segs=8,axis=y, at=(cx-0.64,cy,1.08)) | mat("grip", color="#1e1c1a", roughness=0.8)
+pattes = union([tube([(cx+0.3,cy+s*0.23,0.15),(cx-0.25,cy+s*0.23,0.5)], r=0.014) for s in [-1,1]]+[tube([(cx-0.3,cy+s*0.23,0.15),(cx+0.25,cy+s*0.23,0.5)], r=0.014) for s in [-1,1]]+[tube([(cx-0.32,cy-0.27,0.16),(cx-0.32,cy+0.27,0.16)], r=0.012), tube([(cx+0.32,cy-0.27,0.12),(cx+0.32,cy+0.27,0.12)], r=0.012)]) | mat("pouss_metal")
+pouss_roues = union([cyl(0.16,0.045,segs=12,axis=y, at=(cx-0.32,cy+s*0.29,0.16)) for s in [-1,1]]+[cyl(0.12,0.04,segs=12,axis=y, at=(cx+0.32,cy+s*0.29,0.12)) for s in [-1,1]]) | mat("pouss_pneu", tex="../../kit/pneu.ftex", jante="#b8b4aa")
+sac = box(0.2,0.1,0.22, at=(cx-0.66,cy+0.14,0.9)) | bevel(all,0.02,segs=2) | mat("sac", tex="../../kit/tissu.ftex", tint="#c9a227", carreau=0, tile=0.3)
+ours = union([sphere(0.075,segs=8,rings=5, at=(cx+0.36,cy,0.75)), sphere(0.055,segs=8,rings=5, at=(cx+0.36,cy,0.85)), sphere(0.022,segs=6,rings=4, at=(cx+0.34,cy-0.045,0.9)), sphere(0.022,segs=6,rings=4, at=(cx+0.34,cy+0.045,0.9))]) | flat() | mat("ours", color="#c98a4b", roughness=0.9) | allow("floating")
+om_pouss = box(1.5,0.95,0.002, at=(cx-0.1,cy,0.003)) | mat("om") | allow("floating")
+
+# ---------- mur gauche : affiches, extincteur, seau et balai ----------
+aff_g = union([box(0.003,0.4,0.55, at=(-2.4965,-0.8,1.95)), box(0.003,0.36,0.5, at=(-2.4965,-0.25,2.0))]) | mat("aff_g", tex="../../kit/affiche.ftex", motif=[1,3], nom=["PROPRETE","SILENCE"], fond=["#f1d27a","#9fc3b0"]) | allow("floating")
+extincteur = revolve([(0,0),(0.09,0),(0.1,0.05),(0.1,0.42),(0.07,0.5),(0.035,0.55),(0,0.55)], segs=12, smooth=true) | move(-2.36,0.6,0) | mat("extincteur", color="#8a1d22", roughness=0.4, metallic=0.3)
+ext_tete = union([cyl(0.04,0.1,segs=8, at=(-2.36,0.6,0.6)), box(0.14,0.03,0.03, at=(-2.36,0.6,0.64))]) | mat("grip") | allow("floating")
+ext_etiq = box(0.003,0.12,0.18, at=(-2.26,0.6,0.28)) | mat("ext_et", tex="../../kit/enseigne.ftex", fond="#efe8d4", encre="#1e1c1a", ar=0.66, nom="FEU") | allow("floating")
+seau = cone(0.12,0.17,0.32, segs=10, at=(-2.3,1.05,0), z0=0) | mat("seau", tex="../../kit/metal_peint.ftex", tint="#8d9399")
+balai = tube([(-2.44,1.3,0.05),(-2.46,1.3,1.35)], r=0.014) | mat("manche", tex="../../kit/bois_peint.ftex", tint="#a8643a") | allow("floating")
+balai_tete = box(0.06,0.3,0.07, at=(-2.44,1.3,0.06)) | mat("brosse", color="#c9a227") | allow("floating")
+om_g = union([cyl(0.2,0.002,segs=12, at=(-2.36,0.6,0.003)), cyl(0.22,0.002,segs=12, at=(-2.3,1.05,0.003)), box(0.2,0.4,0.002, at=(-2.44,1.3,0.003))]) | mat("om_r", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+
+# ---------- tableau d'affichage de la copropriété ----------
+tab_cadre = box(1.0,0.06,0.65, at=(1.5,1.97,1.925)) | cut(box(0.9,0.03,0.55), at=(1.5,1.955,1.925)) | mat("tab_cadre", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+tab_liege = box(0.9,0.01,0.46, at=(1.5,1.965,1.88)) | mat("tab_liege", tex="../../kit/feutre.ftex", tint="#2f5a3a", tile=0.5)
+tab_titre = box(0.9,0.01,0.1, at=(1.5,1.965,2.165)) | mat("tab_titre", tex="../../kit/enseigne.ftex", fond="#6e1a1f", encre="#f1d27a", ar=9, nom="COPROPRIETE")
+tab_papiers = union([box(0.22,0.002,0.3, at=(1.17,1.959,1.9)), box(0.2,0.002,0.28, at=(1.43,1.959,1.86)), box(0.2,0.002,0.26, at=(1.68,1.959,1.92)), box(0.16,0.002,0.22, at=(1.86,1.959,1.84))]) | mat("tab_aff", tex="../../kit/affiche.ftex", motif=[0,1,2,3], nom=["AG","EAU","TRAVAUX","SYNDIC"], fond=["#e8d9b0","#f1d27a","#d98c7a","#9fc3b0"]) | allow("floating")

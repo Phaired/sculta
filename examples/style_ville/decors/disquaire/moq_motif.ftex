@@ -1,0 +1,18 @@
+size 512 tile
+# moquette a losanges (1 tuile = 1 m) : fond sombre, losanges moutarde et filets, usure de passage
+param fond = #4a2f45
+param motif = #c9a227
+param filet = #0d6b78
+param usure = 0.6
+c = fract(uv*vec(2, 2)) - vec(0.5, 0.5)
+d = abs(c.x) + abs(c.y)
+l = fill(d - 0.34)
+li = fill(d - 0.2)
+r = fill(abs(d - 0.44) - 0.025)
+g = fbm(uv*vec(150, 150))
+us = usure*smoothstep(0.45, 0.8, fbm(pos*vec(1.2, 1.2)))
+couleur = mix(fond, filet, r*0.9)
+couleur = mix(couleur, motif, l*(1 - li)*0.9)
+couleur = mix(couleur, fond*1.2, li*0.9)
+base = couleur*(0.82 + 0.3*g)*(1 + 0.25*us)
+rough = 1

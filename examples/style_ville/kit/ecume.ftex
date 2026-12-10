@@ -1,0 +1,6 @@
+size 512 tile
+# écume : bande blanche irrégulière, bas de l'image = large
+base = rgb(0.96, 0.98, 0.96)
+n = fbm(uv*vec(10, 3), oct=3)
+alpha = clamp((0.35 + 0.8*n - uv.y*0.9)*1.6, 0, 0.9)
+rough = 0.4

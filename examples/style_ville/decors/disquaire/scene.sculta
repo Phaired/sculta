@@ -1,0 +1,253 @@
+# Disquaire en coupe 6 x 5 m  (x -3..3, y -2.5..2.5, murs : fond y=2.5, gauche x=-3)
+
+# ---------- materiaux declares ----------
+mat("bac", tex="../../kit/bois_peint.ftex", tint="#b0703c")
+mat("bac_pied", tex="../../kit/bois_peint.ftex", tint="#4a2a1c")
+mat("comptoir", tex="../../kit/bois_peint.ftex", tint="#6e1a1f")
+mat("comptoir_top", tex="../../kit/bois_peint.ftex", tint="#2b2420")
+mat("lambris", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("plinthe", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+mat("encl", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+mat("cad_noir", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+mat("cad_bois", tex="../../kit/bois_peint.ftex", tint="#8a5a2b")
+mat("bois_clair", tex="../../kit/bois_peint.ftex", tint="#c9a46a")
+mat("metal_gris", tex="../../kit/metal_peint.ftex", tint="#7d7d78")
+mat("caisse", tex="../../kit/metal_peint.ftex", tint="#b4a48e")
+mat("pied_metal", tex="../../kit/metal_peint.ftex", tint="#2f2f2c")
+mat("chrome", color="#d0d0c8", metallic=0.9, roughness=0.3)
+mat("vinyl", color="#151413", roughness=0.25)
+mat("noir_doux", color="#1e1c1a", roughness=0.6)
+mat("cone", color="#1a1816", roughness=0.7)
+mat("dome", color="#9a9a90", metallic=0.8, roughness=0.3)
+mat("ecran", color="#143018", emissive=(0.3,1,0.4), emissive_strength=1.2)
+mat("neon", color="#301020", emissive=(1,0.45,0.75), emissive_strength=3)
+mat("casque_m", color="#1e1c1a", roughness=0.5)
+mat("casque_c", color="#8a1d22", roughness=0.6)
+mat("touche_a", color="#e8dcc0")
+mat("touche_b", color="#8a1d22")
+mat("touche_c", color="#3a352f")
+
+# ---------- coque : sol et murs ----------
+sol = box(6,4.8,0.1, at=(0,0.1,-0.05)) | mat("moquette_m", tex="moq_motif.ftex", tile=1, origin=(0,0,0), fond="#4a2f45", motif="#c9a227", filet="#0d6b78", usure=0.8)
+mur_fond = box(6.12,0.12,2.6, at=(-0.06,2.56,1.3)) | mat("papier", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#9fc3b0", motif="#7fa896")
+mur_g = box(0.12,4.8,2.6, at=(-3.06,0.1,1.3)) | mat("papier")
+
+# lambris, plinthe, cimaise
+lamb_f = box(6,0.03,0.8, at=(0,2.485,0.5)) | mat("lambris")
+lamb_g = box(0.03,4.8,0.8, at=(-2.985,0.1,0.5)) | mat("lambris")
+plin_f = box(6,0.05,0.1, at=(0,2.475,0.05)) | mat("plinthe")
+plin_g = box(0.05,4.8,0.1, at=(-2.975,0.1,0.05)) | mat("plinthe")
+cim_f = box(6,0.05,0.04, at=(0,2.475,0.92)) | mat("bois_clair")
+cim_g = box(0.05,4.8,0.04, at=(-2.975,0.1,0.92)) | mat("bois_clair")
+
+def dy(w,h,x,z,Y=2.5) = box(w,0.002,h) | move(x,Y-0.003,z)
+def dxw(w,h,y,z,X=-3.0) = box(0.002,w,h) | move(X+0.003,y,z)
+
+# salissure en bas des murs
+sal_f = dy(6,0.5,0,0.35,2.47) | mat("salete_m", tex="../../kit/salete.ftex", force=0.6) | allow("floating")
+sal_g = dxw(4.8,0.5,0.1,0.35,-2.97) | mat("salete_m") | allow("floating")
+
+# ---------- mur de pochettes encadrees ----------
+def cadre(x,z) = box(0.46,0.03,0.46, at=(x,2.485,z)) | bevel(all,0.005)
+_xs = [-2.5,-1.98,-1.46,-0.94,-0.42]
+cad_a = union([cadre(_xs[i], 1.38 + 0.54*(i%2)) | mat("cad_noir") for i in range(5)])
+cad_b = union([cadre(_xs[i], 1.38 + 0.54*((i+1)%2)) | mat("cad_bois") for i in range(5)])
+_fonds = ["#d79a4b","#0d6b78","#e3c48f","#6e1a1f","#9fc3b0","#c9a227","#d98c7a","#2f5a3a","#e8dcc0","#b5532f"]
+_encres = ["#1e1c1a","#f1d27a","#6e1a1f","#f1d27a","#2f5a3a","#1e1c1a","#1e1c1a","#e8dcc0","#0d6b78","#f1d27a"]
+_noms = ["JAZZ","SOUL","FOLK","BLUES","ROCK","DISCO","POP","YÉYÉ","FUNK","SWING"]
+pochettes_mur = union([dy(0.34,0.34,_xs[i], 1.38 + 0.54*(i%2), 2.47) for i in range(5)] + [dy(0.34,0.34,_xs[i], 1.38 + 0.54*((i+1)%2), 2.47) for i in range(5)]) | mat("poch_mur", tex="../../kit/affiche.ftex", fond=_fonds, encre=_encres, accent="#f1d27a", motif=[0,1,2,3,1,2,3,0,3,0], nom=_noms) | allow("floating")
+
+# ---------- neon DISQUES ----------
+panneau = box(1.9,0.05,0.62, at=(2.0,2.475,1.95)) | bevel(all,0.008) | mat("cad_noir")
+halo = dy(2.8,1.3,2.0,1.95,2.495) | mat("halo", tex="../../kit/lumiere.ftex", force=0.4, teinte="#ff7aa8") | allow("floating")
+neon_txt = text3d("DISQUES", height=0.3, depth=0.03) | rot(90,0,0) | move(2.0,2.43,1.95) | mat("neon") | allow("floating")
+
+# ---------- affiches de concerts ----------
+_afs = union([
+  dy(0.45,0.65,0.62,1.75,2.5),
+  dxw(0.6,0.85,1.3,1.65), dxw(0.5,0.7,0.3,1.65), dxw(0.5,0.7,-0.7,1.65), dxw(0.45,0.62,-1.45,1.8)
+]) | mat("aff", tex="../../kit/affiche.ftex", fond=["#e8d9b0","#d98c7a","#9fc3b0","#e3c48f","#c9a227"], encre=["#8a1d22","#1e1c1a","#6e1a1f","#0d6b78","#2f5a3a"], accent=["#0d6b78","#f1d27a","#8a1d22","#6e1a1f","#8a1d22"], motif=[0,1,2,3,1], nom=["LES VAGUES","BAL 79","JAZZ CLUB","ROCK NIGHT","FESTIVAL"]) | allow("floating")
+affiches = _afs
+
+# ---------- comptoir ----------
+cpt = box(2.5,0.75,1.0, at=(1.65,1.875,0.5)) | bevel(all,0.01) | mat("comptoir")
+cpt_top = box(2.6,0.85,0.05, at=(1.65,1.8,1.025)) | bevel(all,0.008) | mat("comptoir_top")
+cpt_socle = box(2.5,0.7,0.08, at=(1.65,1.85,0.04)) | mat("plinthe")
+_pan = union([box(0.55,0.01,0.62, at=(0.75+0.7*i,1.495,0.52)) | bevel(all,0.004) for i in range(4)]) | mat("bois_clair")
+cpt_pan = _pan
+cpt_lab = box(0.5,0.002,0.1) | move(1.75,1.488,0.52) | mat("lab_cpt", tex="../../kit/etiquettes.ftex", fond="#1e1c1a", encre="#f1d27a", bande="#c9a227", nom="NEUF OCCAS") | allow("floating")
+
+# platine d'ecoute
+cx = 0.95
+cy = 1.8
+pl_corps = box(0.7,0.5,0.1, at=(cx,cy,1.1)) | bevel(all,0.008) | mat("encl")
+pl_plateau = cyl(0.21,0.03, segs=24, at=(cx-0.07,cy,1.165)) | mat("vinyl")
+pl_etiq = cyl(0.07,0.034, segs=16, at=(cx-0.07,cy,1.167)) | mat("touche_b")
+pl_axe = cyl(0.008,0.05, segs=8, at=(cx-0.07,cy,1.19)) | mat("chrome")
+pl_base_bras = cyl(0.035,0.05, segs=12, at=(cx+0.27,cy+0.15,1.175)) | mat("chrome")
+pl_bras = tube([(cx+0.27,cy+0.15,1.205),(cx+0.17,cy-0.12,1.205)], r=0.007) | mat("chrome")
+pl_tete = box(0.04,0.06,0.012, at=(cx+0.16,cy-0.15,1.205)) | mat("noir_doux")
+pl_contre = cyl(0.014,0.05, segs=8, axis=y, at=(cx+0.285,cy+0.2,1.205)) | mat("chrome")
+pl_bouton1 = cyl(0.022,0.02, segs=10, at=(cx+0.27,cy-0.15,1.16)) | mat("chrome")
+pl_bouton2 = cyl(0.022,0.02, segs=10, at=(cx+0.27,cy-0.2,1.16)) | mat("touche_b")
+
+# casque
+casque = arc_tube(center=(1.6,1.7,1.13), rx=0.15, rz=0.2, start=0, end=180, r=0.014) | mat("casque_m")
+cup_g = cyl(0.08,0.06, segs=12, axis=x, at=(1.45,1.7,1.13)) | mat("casque_c")
+cup_d = cyl(0.08,0.06, segs=12, axis=x, at=(1.75,1.7,1.13)) | mat("casque_c")
+coussin_g = cyl(0.06,0.03, segs=12, axis=x, at=(1.50,1.7,1.13)) | mat("casque_m")
+coussin_d = cyl(0.06,0.03, segs=12, axis=x, at=(1.70,1.7,1.13)) | mat("casque_m")
+casque_fil = tube([(1.45,1.7,1.075),(1.38,1.75,1.06),(1.28,1.8,1.06)], r=0.005, smooth=true) | mat("noir_doux")
+ecoute = box(0.4,0.02,0.14, at=(1.55,2.05,1.12)) | mat("pan_ecoute", tex="../../kit/etiquettes.ftex", fond="#c9a227", encre="#1e1c1a", bande="#6e1a1f", nom="ÉCOUTE")
+
+# caisse enregistreuse
+kx = 2.35
+ky = 1.8
+c_corps = box(0.52,0.42,0.14, at=(kx,ky,1.12)) | bevel(all,0.008) | mat("caisse")
+c_clavier = box(0.46,0.24,0.03, at=(0,0,0)) | rot(18,0,0) | move(kx,ky-0.05,1.215) | mat("caisse")
+def touches(c) = union([box(0.04,0.04,0.02, at=((j-2)*0.075, (c-1)*0.065, 0.03)) | rot(18,0,0) | move(kx,ky-0.05,1.215) for j in range(5)])
+t_a = touches(0) | mat("touche_a")
+t_b = touches(1) | mat("touche_b")
+t_c = touches(2) | mat("touche_c")
+c_mat = box(0.1,0.1,0.14, at=(kx,ky+0.16,1.26)) | mat("caisse")
+c_boitier = box(0.34,0.07,0.17, at=(kx,ky+0.15,1.4)) | bevel(all,0.008) | mat("caisse")
+c_ecran = box(0.26,0.006,0.09, at=(kx,ky+0.1135,1.4)) | mat("ecran")
+c_tiroir = box(0.46,0.01,0.06, at=(kx,ky-0.215,1.11)) | mat("touche_c")
+c_ticket = box(0.07,0.002,0.1, at=(kx+0.1,ky+0.17,1.5)) | rot(0,0,0) | mat("touche_a")
+
+# pile de disques
+_pile = union([box(0.31,0.31,0.004, at=(0.52+0.01*i,1.75-0.006*i,1.054+0.006*i), rot=(0,0,12*i-18)) for i in range(5)]) | mat("pile", tex="../../kit/affiche.ftex", fond=["#d98c7a","#0d6b78","#e3c48f","#6e1a1f","#c9a227"], encre=["#1e1c1a","#f1d27a","#6e1a1f","#f1d27a","#1e1c1a"], accent="#f1d27a", motif=[1,2,3,0,2], nom=["TWIST","FOLK","LIVE","SOUL","POP"]) | allow("floating")
+pile = _pile
+
+# ---------- bacs a vinyles ----------
+def sleeves(x,y,n,dx,tilt,z0,dy2) = union([box(0.3,0.008,0.3) | rot(tilt,0,0) | move(x+(i-(n-1)/2)*dx, y+dy2-i*0.01, z0+0.15*cos(rad(-tilt))) for i in range(n)])
+def bac(x,y,L) = union([
+  box(L,0.5,0.04, at=(x,y,0.37)) | bevel(all,0.005) | mat("bac"),
+  box(L,0.03,0.4, at=(x,y+0.235,0.55)) | bevel(all,0.005) | mat("bac"),
+  box(L,0.03,0.15, at=(x,y-0.235,0.445)) | bevel(all,0.005) | mat("bac"),
+  box(0.03,0.5,0.3, at=(x-L/2+0.015,y,0.54)) | bevel(all,0.005) | mat("bac"),
+  box(0.03,0.5,0.3, at=(x+L/2-0.015,y,0.54)) | bevel(all,0.005) | mat("bac"),
+  box(0.08,0.08,0.35, at=(x-L/2+0.06,y-0.2,0.175)) | mat("bac_pied"),
+  box(0.08,0.08,0.35, at=(x+L/2-0.06,y-0.2,0.175)) | mat("bac_pied"),
+  box(0.08,0.08,0.35, at=(x-L/2+0.06,y+0.2,0.175)) | mat("bac_pied"),
+  box(0.08,0.08,0.35, at=(x+L/2-0.06,y+0.2,0.175)) | mat("bac_pied"),
+  box(L-0.16,0.04,0.04, at=(x,y-0.2,0.12)) | mat("bac_pied")
+])
+b1 = bac(-1.55,0.5,1.7)
+b2 = bac(-1.55,-0.7,1.7)
+b3 = bac(0.35,-1.0,1.4)
+
+_f1 = ["#d79a4b","#0d6b78","#e3c48f","#6e1a1f","#9fc3b0","#c9a227","#d98c7a","#2f5a3a","#e8dcc0","#b5532f","#e3c48f"]
+_e1 = ["#1e1c1a","#f1d27a","#6e1a1f","#f1d27a","#2f5a3a","#1e1c1a","#1e1c1a","#e8dcc0","#0d6b78","#f1d27a","#8a1d22"]
+_m1 = ["JAZZ","SOUL","FOLK","BLUES","ROCK","DISCO","POP","YÉYÉ","FUNK","SWING","TWIST","REGGAE","BAL","SKA","LIVE","CHŒUR","RAI","TANGO","VALSE","BOSSA","OPÉRA","PUNK"]
+s1 = union([sleeves(-1.55,0.52,11,0.14,-18,0.39,0.0), sleeves(-1.55,0.62,11,0.14,-28,0.41,0.0)]) | mat("pb1", tex="../../kit/affiche.ftex", fond=_f1, encre=_e1, accent="#f1d27a", motif=[0,1,2,3,2,1,3,0,1,2,0], nom=_m1) | allow("floating")
+s2 = union([sleeves(-1.55,-0.68,11,0.14,-18,0.39,0.0), sleeves(-1.55,-0.58,11,0.14,-28,0.41,0.0)]) | mat("pb2", tex="../../kit/affiche.ftex", fond=["#0d6b78","#e3c48f","#d98c7a","#c9a227","#6e1a1f","#9fc3b0","#e8dcc0","#2f5a3a","#d79a4b","#b5532f","#e3c48f"], encre=["#f1d27a","#6e1a1f","#1e1c1a","#1e1c1a","#f1d27a","#2f5a3a","#8a1d22","#e8dcc0","#1e1c1a","#f1d27a","#0d6b78"], accent="#c9a227", motif=[3,2,1,0,1,3,2,0,2,1,3], nom=["ROCK","FOLK","JAZZ","POP","SOUL","TANGO","BAL","SKA","BLUES","DISCO","LIVE","PUNK","RAI","FUNK","SWING","TWIST","BOSSA","VALSE","OPÉRA","CHŒUR","REGGAE","YÉYÉ"]) | allow("floating")
+s3 = union([sleeves(0.35,-0.98,9,0.14,-18,0.39,0.0), sleeves(0.35,-0.88,9,0.14,-28,0.41,0.0)]) | mat("pb3", tex="../../kit/affiche.ftex", fond=["#e3c48f","#6e1a1f","#9fc3b0","#d79a4b","#0d6b78","#c9a227","#d98c7a","#e8dcc0","#2f5a3a"], encre=["#6e1a1f","#f1d27a","#2f5a3a","#1e1c1a","#f1d27a","#1e1c1a","#1e1c1a","#6e1a1f","#e8dcc0"], accent="#8a1d22", motif=[1,0,3,2,0,1,2,3,1], nom=["SOLDES","NEUF","RARE","LIVE","BAL","DUO","STAR","HITS","ÉTÉ","CHIC","POP","RAI","SKA","YÉYÉ","FOLK","SOUL","JAZZ","ROCK"]) | allow("floating")
+
+# etiquettes de genre sur les bacs
+lab_b1 = box(0.5,0.002,0.11) | move(-1.55,0.5-0.253,0.445) | mat("lab_b1", tex="../../kit/etiquettes.ftex", fond="#e8dcc0", encre="#6e1a1f", bande="#0d6b78", nom="ROCK") | allow("floating")
+lab_b2 = box(0.5,0.002,0.11) | move(-1.55,-0.7-0.253,0.445) | mat("lab_b2", tex="../../kit/etiquettes.ftex", fond="#f1d27a", encre="#1e1c1a", bande="#8a1d22", nom="JAZZ") | allow("floating")
+lab_b3 = box(0.5,0.002,0.11) | move(0.35,-1.0-0.253,0.445) | mat("lab_b3", tex="../../kit/etiquettes.ftex", fond="#9fc3b0", encre="#1e1c1a", bande="#6e1a1f", nom="SOLDES") | allow("floating")
+
+# ---------- presentoir de cassettes ----------
+rx = -2.35
+ry = -1.9
+r_base = box(1.1,0.5,0.1, at=(rx,ry,0.05)) | bevel(all,0.01) | mat("bac_pied")
+r_dos = box(1.0,0.04,1.6, at=(rx,ry+0.2,0.9)) | bevel(all,0.008) | mat("bac")
+r_g = box(0.08,0.4,1.6, at=(rx-0.54,ry+0.05,0.9)) | bevel(all,0.008) | mat("bac")
+r_d = box(0.08,0.4,1.6, at=(rx+0.54,ry+0.05,0.9)) | bevel(all,0.008) | mat("bac")
+_tiers = [0.38,0.7,1.02,1.34]
+r_plateaux = union([box(1.0,0.2,0.025) | rot(-18,0,0) | move(rx,ry+0.08,_tiers[i]) for i in range(4)]) | mat("bac")
+r_levres = union([box(1.0,0.02,0.04) | move(rx,ry-0.03,_tiers[i]-0.02) for i in range(4)]) | mat("bac_pied")
+r_enseigne = box(1.1,0.05,0.24, at=(rx,ry+0.13,1.76)) | bevel(all,0.008) | mat("enseigne_cass", tex="../../kit/enseigne.ftex", fond="#0d6b78", encre="#f1d27a", ar=4.6, nom="CASSETTES")
+_ct = ["#8a1d22","#0d6b78","#c9a227","#2f5a3a","#6e1a1f","#d98c7a","#1e1c1a","#d79a4b","#9fc3b0","#b5532f","#e3c48f"]
+cassettes = union([box(0.13,0.016,0.09) | rot(-18,0,0) | move(rx+(j-3)*0.135, ry+0.0, _tiers[i]+0.06) for i in range(4) for j in range(7)]) | mat("cass", tex="cassette.ftex", tint=_ct) | allow("floating")
+
+# ---------- enceintes ----------
+def enceinte(x,y) = union([
+  box(0.46,0.36,0.9, at=(x,y,0.45)) | bevel(all,0.012) | mat("encl"),
+  box(0.38,0.012,0.74, at=(x,y-0.186,0.47)) | mat("grille", tex="../../kit/tissu.ftex", tile=0.12, tint="#2a2420", carreau=1, c2="#4a423a"),
+  cyl(0.14,0.04, segs=16, axis=y, at=(x,y-0.2,0.38)) | mat("cone"),
+  cyl(0.05,0.04, segs=12, axis=y, at=(x,y-0.2,0.72)) | mat("dome"),
+  cyl(0.03,0.04, segs=10, axis=y, at=(x,y-0.2,0.38)) | mat("dome")
+])
+enc_a = enceinte(-2.6,1.95)
+enc_b = enceinte(-0.05,2.2)
+
+# ---------- tabouret ----------
+tab_siege = cyl(0.19,0.05, segs=12, at=(0.9,0.75,0.65)) | mat("bois_clair")
+tab_pieds = union([cyl(0.04,0.64, segs=8, at=(0.9+0.12*cos(rad(a)),0.75+0.12*sin(rad(a)),0.32)) for a in [90,210,330]]) | mat("pied_metal")
+
+# ---------- ombres de contact et lumiere ----------
+def ombre(x,y,w,d) = box(w*1.35,d*1.35,0.002, z0=0.002) | move(x,y,0)
+o1 = ombre(-1.55,0.5,1.7,0.5) | mat("om", tex="../../kit/ombre.ftex", force=0.9) | allow("floating")
+o2 = ombre(-1.55,-0.7,1.7,0.5) | mat("om") | allow("floating")
+o3 = ombre(0.35,-1.0,1.4,0.5) | mat("om") | allow("floating")
+o4 = ombre(1.65,1.875,2.5,0.75) | mat("om") | allow("floating")
+o5 = ombre(-2.35,-1.9,1.1,0.5) | mat("om") | allow("floating")
+o6 = ombre(-2.6,1.95,0.46,0.36) | mat("om") | allow("floating")
+o7 = ombre(-0.05,2.2,0.46,0.36) | mat("om") | allow("floating")
+o8 = box(0.6,0.6,0.002, z0=0.002) | move(0.9,0.75,0) | mat("om_r", tex="../../kit/ombre.ftex", force=0.9, rond=1) | allow("floating")
+lum_sol = box(2.2,1.2,0.002, z0=0.003) | move(2.0,1.0,0) | mat("lum_rose", tex="../../kit/lumiere.ftex", force=0.25, teinte="#ff7aa8") | allow("floating")
+
+# ================= PASSE DE FINITION =================
+mat("radio_m", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+mat("table_m", tex="../../kit/bois_peint.ftex", tint="#0d6b78")
+mat("bois_clair")
+mat("lampe_m", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+
+# ---------- table promo a droite, avec accessoires groupes (x1.5) ----------
+tpx = 2.3
+tpy = 0.1
+tp_plateau = box(1.0,0.64,0.05, at=(tpx,tpy,0.725)) | bevel(all,0.01) | mat("bois_clair")
+tp_corps = box(0.9,0.56,0.45, at=(tpx,tpy,0.46)) | bevel(all,0.01) | mat("table_m")
+_tp_pieds = union([box(0.09,0.09,0.2, at=(tpx+sx*0.43,tpy+sy*0.26,0.1)) | mat("bac_pied") for sx in [-1,1] for sy in [-1,1]])
+tp_pieds2 = _tp_pieds | mat("bac_pied")
+tp_lab = box(0.6,0.002,0.14) | move(tpx,tpy-0.283,0.46) | mat("lab_tp", tex="../../kit/etiquettes.ftex", fond="#f1d27a", encre="#6e1a1f", bande="#0d6b78", nom="NOUVEAUTÉS") | allow("floating")
+# radio portable
+rd_corps = box(0.34,0.14,0.22, at=(tpx-0.28,tpy,0.865)) | bevel(all,0.012) | mat("radio_m")
+rd_grille = box(0.2,0.01,0.15, at=(tpx-0.3,tpy-0.075,0.865)) | mat("rd_gr", tex="../../kit/tissu.ftex", tile=0.1, tint="#2a2420", carreau=1, c2="#6a5a46")
+rd_cad = box(0.09,0.01,0.05, at=(tpx-0.17,tpy-0.075,0.9)) | mat("ecran")
+rd_bouton = cyl(0.02,0.02, segs=10, axis=y, at=(tpx-0.17,tpy-0.075,0.84)) | mat("chrome")
+rd_anten = tube([(tpx-0.4,tpy+0.04,0.975),(tpx-0.52,tpy+0.04,1.18)], r=0.006) | mat("chrome")
+# pile de disques en pochettes
+_pp = union([box(0.34,0.34,0.012, at=(tpx+0.12,tpy,0.755+0.013*i), rot=(0,0,10*i-12)) for i in range(5)]) | mat("pile2", tex="../../kit/affiche.ftex", fond=["#9fc3b0","#d98c7a","#e3c48f","#0d6b78","#c9a227"], encre=["#6e1a1f","#1e1c1a","#2f5a3a","#f1d27a","#6e1a1f"], accent="#f1d27a", motif=[2,0,3,1,2], nom=["BOSSA","TWIST","SKA","DUO","BAL"]) | allow("floating")
+tp_pile = _pp
+# lampe de bureau
+lp_pied = cyl(0.06,0.02, segs=12, at=(tpx+0.38,tpy+0.2,0.76)) | mat("lampe_m")
+lp_bras = tube([(tpx+0.38,tpy+0.2,0.77),(tpx+0.38,tpy+0.2,0.98)], r=0.012) | mat("lampe_m")
+lp_abat = cone(0.12,0.05,0.1, segs=12, at=(tpx+0.38,tpy+0.2,1.03)) | mat("lampe_m")
+lp_amp = sphere(0.03,segs=8,rings=4, at=(tpx+0.38,tpy+0.2,0.97)) | mat("neon")
+# ombre de contact de la table
+o9 = ombre(tpx,tpy,1.0,0.64) | mat("om") | allow("floating")
+
+# ---------- comptoir : details ----------
+cpt_lisere = box(2.62,0.012,0.03, at=(1.65,1.369,1.027)) | mat("chrome")
+rail = tube([(0.45,1.4,0.16),(2.85,1.4,0.16)], r=0.02) | mat("chrome")
+rail_s = union([box(0.04,0.1,0.04, at=(x,1.45,0.16)) for x in [0.5,1.65,2.8]]) | mat("chrome")
+sal_cpt = box(2.4,0.002,0.3) | move(1.65,1.484,0.17) | mat("salete_m") | allow("floating")
+# pile de disques supplementaire + sachets, sur le comptoir
+bol = revolve([(0,0),(0.09,0),(0.12,0.05),(0.1,0.06),(0,0.06)], segs=14, smooth=true) | move(2.82,1.55,1.05) | mat("lampe_m")
+bol_b = union([sphere(0.026,segs=6,rings=4, at=(2.82+0.04*cos(rad(a)),1.55+0.04*sin(rad(a)),1.1)) for a in [0,72,144,216,288]]) | mat("bonbons", tex="../../kit/affiche.ftex", fond=["#8a1d22","#0d6b78","#c9a227","#2f5a3a","#d98c7a"], encre="#1e1c1a", accent="#f1d27a", motif=0, nom="") | allow("floating")
+
+# ---------- usure au sol : chemins clairs de passage, taches ----------
+def lumi(x,y,w,d,t,f) = box(w,d,0.002, z0=0.003) | move(x,y,0)
+w1 = lumi(1.5,0.8,3.0,1.1,0,0) | mat("usure_sol1", tex="../../kit/lumiere.ftex", force=0.22, teinte="#d9b88f") | allow("floating")
+w2 = lumi(-0.55,-0.1,1.9,0.9,0,0) | mat("usure_sol2", tex="../../kit/lumiere.ftex", force=0.2, teinte="#d9b88f") | allow("floating")
+w3 = lumi(-1.5,-1.55,2.4,0.8,0,0) | mat("usure_sol3", tex="../../kit/lumiere.ftex", force=0.18, teinte="#d9b88f") | allow("floating")
+t1 = box(0.7,0.5,0.002, z0=0.0025) | move(0.3,-1.9,0) | mat("tache1", tex="../../kit/ombre.ftex", force=0.3) | allow("floating")
+t2 = box(0.5,0.4,0.002, z0=0.0025) | move(2.5,-1.4,0) | mat("tache2", tex="../../kit/ombre.ftex", force=0.28) | allow("floating")
+t3 = box(0.6,0.45,0.002, z0=0.0025) | move(-0.3,0.9,0) | mat("tache3", tex="../../kit/ombre.ftex", force=0.25) | allow("floating")
+# ---------- lumiere sur les murs : spots sur les cadres + lampes ----------
+def spot(x) = box(0.5,0.05,0.035, at=(x,2.465,2.3)) | mat("neon")
+spots = union([spot(-1.96), spot(-0.68)])
+sp_h1 = dy(1.1,0.95,-1.96,1.9,2.4985) | mat("spot_h1", tex="../../kit/lumiere.ftex", force=0.3, teinte="#ffd9a0") | allow("floating")
+sp_h2 = dy(1.1,0.95,-0.68,1.9,2.4985) | mat("spot_h2", tex="../../kit/lumiere.ftex", force=0.3, teinte="#ffd9a0") | allow("floating")
+sp_h3 = dy(1.0,0.9,0.62,1.75,2.495) | mat("spot_h3", tex="../../kit/lumiere.ftex", force=0.22, teinte="#ffd9a0") | allow("floating")
+# salissure sous le panneau neon et coulures sous les cadres
+sal_n = dy(1.9,0.5,2.0,1.4,2.492) | mat("salete_h", tex="../../kit/salete.ftex", force=0.4, haut=1) | allow("floating")
+sal_c = dy(2.3,0.35,-1.45,1.1,2.492) | mat("salete_h") | allow("floating")
+# eclairage de l'angle gauche
+lum_g = dxw(2.0,1.4,0.9,1.5,-2.96) | mat("spot_g", tex="../../kit/lumiere.ftex", force=0.22, teinte="#ffd9a0") | allow("floating")
+# lueur du neon sur le comptoir
+lum_cpt = box(2.2,0.9,0.002, z0=1.07) | move(1.9,1.9,0) | mat("lum_c", tex="../../kit/lumiere.ftex", force=0.18, teinte="#ff9ec0") | allow("floating")

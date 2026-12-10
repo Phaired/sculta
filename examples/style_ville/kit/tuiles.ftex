@@ -1,0 +1,10 @@
+size 512 tile
+# toit de tuiles canal en rangs (1 tuile = 1 m : 5 rangs, 4 tuiles par rang)
+param tint = #b5532f
+param usure = 0.6
+b = bricks(uv*vec(4, 5), w=1, h=1, mortar=0.0, offset=0.5, bevel=0)
+r = 0.75 + 0.35*b.local.y + 0.12*sin(b.local.x*6.2832)
+mo = usure*smoothstep(0.55, 0.8, fbm(uv*vec(3, 3)))
+base = mix((tint*r*(0.92 + 0.15*b.id)), rgb(0.33, 0.36, 0.2), 0.45*mo)
+rough = 0.7
+height = 0.2 + 0.6*b.local.y

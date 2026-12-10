@@ -1,0 +1,10 @@
+size 1024 tile
+# pavés de rue anciens (1 tuile = 1 m : rangs de pavés 12 × 20 cm, joints sombres, usure)
+param tint = #8f877c
+b = bricks(uv*vec(5, 8), w=1, h=1, mortar=0.05, offset=0.5, bevel=0.12)
+m = smoothstep(0.0, 0.35, b.mask)
+v = 0.8 + 0.35*b.id
+d = smoothstep(0.55, 0.75, fbm(uv*vec(5, 5)))
+base = mix(rgb(0.3, 0.27, 0.23), tint*v*(0.9 + 0.15*fbm(uv*vec(40, 40)))*(1 - 0.2*d), m)
+rough = mix(1, 0.7, m)
+height = 0.2 + 0.7*b.mask

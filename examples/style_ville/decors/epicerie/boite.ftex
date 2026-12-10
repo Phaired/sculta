@@ -1,0 +1,17 @@
+size 512
+# paquet / boite de commerce : cadre, bande, motif et nom ; a poser sur la face principale
+param fond = #e8dcc0
+param encre = #8a1d22
+param bande = #c9a227
+param nom = "PATES"
+param motif = 0
+c = uv - vec(0.5, 0.74)
+m0 = fill(circle(c, 0.15))
+m1 = fill(abs(c.x) + abs(c.y) - 0.18)
+m2 = stripes((uv.x + uv.y)*7, width=0.5, soft=0.02)*fill(rect(c, vec(0.3, 0.14)))
+m = sel(motif, m0, m1, m2)
+t = text(nom, at=vec(0.5, 0.36), fit=vec(0.8, 0.2), weight=0.22)
+fr = stroke(rect(uv - vec(0.5, 0.5), vec(0.44, 0.44)), 0.025)
+bd = smoothstep(0.17, 0.15, uv.y)*0.9 + smoothstep(0.9, 0.92, uv.y)*0.9
+base = mix(mix(mix(fond, bande, min(1, bd)), encre, max(m, fr)), encre, t)*(0.92 + 0.1*fbm(uv*vec(12, 12)))
+rough = 0.6

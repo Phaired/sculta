@@ -1,0 +1,11 @@
+size 1024 tile
+# appareil de pierre de taille (1 tuile = 1 m) : assises irrégulières, blocs de longueur variable, joints creux, teinte par bloc
+param tint = #b8a88a
+param joint = #8f8572
+b = bricks(uv*vec(1.8, 3.3), w=1, h=1, mortar=0.05, offset=0.37, bevel=0.18)
+m = smoothstep(0.0, 0.35, b.mask)
+v = 0.75 + 0.4*b.id
+g = 0.9 + 0.15*fbm(uv*vec(30, 30)) - 0.12*smoothstep(0.55, 0.8, fbm(uv*vec(5, 5) + b.id*7))
+base = mix(joint*(0.9 + 0.1*fbm(uv*vec(60, 60))), tint*v*g, m)
+rough = 0.92
+height = 0.2 + 0.6*m

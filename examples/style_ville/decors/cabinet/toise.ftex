@@ -1,0 +1,8 @@
+size 256
+# planche de toise graduée : traits courts tous les 5 cm, longs tous les 10 cm
+param fond = #e8dcc0
+tick = stripes(uv.y*34, width=0.12, soft=0.02)
+major = stripes(uv.y*17, width=0.08, soft=0.02)
+m = max(tick*step(uv.x, 0.4), major*step(uv.x, 0.75))
+base = mix(fond*(0.92 + 0.08*fbm(uv*vec(8, 60))), rgb(0.1, 0.09, 0.08), m)
+rough = 0.7

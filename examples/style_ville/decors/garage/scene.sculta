@@ -1,0 +1,165 @@
+# Garage-atelier de village (8 x 6 m, ouvert devant = -Y), Z vers le haut
+cy = 0.3
+
+# ---------- coque : sol, murs ----------
+sol = box(8.3, 6.15, 0.1, at=(0, 0.075, -0.05)) | mat("beton", tex="../../kit/beton.ftex", tile=2, origin=(0,0,0), tint="#9a958c")
+
+fond_bas = box(8.3, 0.15, 1.2, at=(0, 3.075, 0.6)) | mat("crepi_j", tex="../../kit/crepi.ftex", tile=2, origin=(0,0,0), tint="#e3c48f")
+gauche_bas = box(0.15, 6.15, 1.2, at=(-4.075, 0.075, 0.6)) | mat("crepi_j")
+droite_bas = box(0.15, 6.15, 1.2, at=(4.075, 0.075, 0.6)) | mat("crepi_j")
+fond_haut = box(8.3, 0.15, 2.2, at=(0, 3.075, 2.3)) | mat("tole_x", tex="../../kit/tole.ftex", tile=1, along="x", origin=(0,0,0), tint="#8a8f8c")
+gauche_haut = box(0.15, 6.15, 2.2, at=(-4.075, 0.075, 2.3)) | mat("tole_y", tex="../../kit/tole.ftex", tile=1, along="y", origin=(0,0,0), tint="#7d8a88", rouille="#8b4a24")
+droite_haut = box(0.15, 6.15, 2.2, at=(4.075, 0.075, 2.3)) | mat("tole_y")
+
+# cimaise + poteaux + chevrons (décrochés)
+bois_charp = union([
+  box(7.9, 0.05, 0.09, at=(0, 2.975, 1.2)), box(0.05, 5.9, 0.09, at=(-3.975, 0, 1.2)), box(0.05, 5.9, 0.09, at=(3.975, 0, 1.2)),
+  box(0.14, 0.12, 3.3, at=(-3.93, 2.93, 1.65)), box(0.14, 0.12, 3.3, at=(3.93, 2.93, 1.65)), box(0.14, 0.12, 3.3, at=(-0.5, 2.93, 1.65)),
+  box(0.12, 0.14, 3.3, at=(-3.93, -2.93, 1.65)), box(0.12, 0.14, 3.3, at=(3.93, -2.93, 1.65)),
+  box(0.12, 0.14, 3.3, at=(-3.93, 0.0, 1.65)), box(0.12, 0.14, 3.3, at=(3.93, 0.0, 1.65)),
+  box(8.3, 0.2, 0.16, at=(0, 2.8, 3.2))
+]) | mat("charpente", tex="../../kit/bois_peint.ftex", tint="#6b3a24")
+
+sal_fond = box(7.9, 0.002, 0.7, at=(0, 2.997, 0.35)) | mat("salete", tex="../../kit/salete.ftex") | allow("floating")
+sal_g = box(0.002, 5.9, 0.7, at=(-3.997, 0, 0.35)) | mat("salete") | allow("floating")
+sal_d = box(0.002, 5.9, 0.7, at=(3.997, 0, 0.35)) | mat("salete") | allow("floating")
+
+# enseigne peinte GARAGE (sur cadre bois)
+cadre_ens = box(3.4, 0.03, 1.1, at=(1.5, 2.985, 2.55)) | bevel(all, 0.01) | mat("cadre_ens", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+enseigne = box(3.2, 0.02, 0.9, at=(1.5, 2.96, 2.55)) | mat("enseigne", tex="../../kit/enseigne.ftex", fond="#2f5a3a", encre="#f1d27a", nom="GARAGE", ar=3.56)
+
+# affiches
+aff1 = box(0.4, 0.002, 0.58, at=(-0.78, 2.997, 1.8)) | mat("aff1", tex="../../kit/affiche.ftex", motif=1, nom="CIRQUE", fond="#e3c48f") | allow("floating")
+aff2 = box(0.002, 0.62, 0.9, at=(3.997, -0.8, 1.9)) | mat("aff2", tex="../../kit/affiche.ftex", motif=2, nom="FOIRE", fond="#9fc3b0") | allow("floating")
+aff3 = box(0.002, 0.62, 0.9, at=(-3.997, -1.0, 1.9)) | mat("aff3", tex="../../kit/affiche.ftex", motif=0, nom="BAL", fond="#d98c7a") | allow("floating")
+
+# ---------- ombres et taches ----------
+ombres = union([
+  box(4.7, 2.5, 0.002, at=(0, cy, 0.003)), box(2.9, 0.95, 0.002, at=(-2.3, 2.5, 0.003)), box(0.95, 0.7, 0.002, at=(-3.5, 1.2, 0.003)),
+  box(1.3, 0.5, 0.002, at=(1.2, -1.35, 0.003)), box(0.8, 0.35, 0.002, at=(1.5, 2.8, 0.003)), box(0.8, 0.35, 0.002, at=(2.4, 2.8, 0.003)),
+  box(1.0, 0.95, 0.002, at=(3.5, 1.15, 0.003)), box(0.65, 1.1, 0.002, at=(2.75, 1.15, 0.003))
+]) | mat("ombre", tex="../../kit/ombre.ftex") | allow("floating")
+ombres_r = union([box(0.95, 0.95, 0.002, at=(3.3, 2.3, 0.003)), box(0.95, 0.95, 0.002, at=(3.55, -0.4, 0.003))]) | mat("ombre_r", tex="../../kit/ombre.ftex", rond=1) | allow("floating")
+taches = union([box(1.6, 1.1, 0.002, at=(1.6, cy, 0.003)), box(1.0, 0.7, 0.002, at=(-0.2, -1.8, 0.003)), box(0.8, 0.6, 0.002, at=(-2.3, 0.3, 0.003)), box(1.3, 0.8, 0.002, at=(2.2, -2.0, 0.003))]) | mat("tache", tex="../../kit/ombre.ftex", rond=1, force=0.6) | allow("floating")
+
+# ---------- voiture ----------
+def rr(x0, x1, w, r):
+    cs = [(x1-r, w-r, 0), (x0+r, w-r, 90), (x0+r, -w+r, 180), (x1-r, -w+r, 270)]
+    return [(cx + r*cos(rad(a0 + 15*k)), cy_ + r*sin(rad(a0 + 15*k))) for (cx, cy_, a0) in cs for k in range(7)]
+
+_caisse = loft([
+  (0.20, rr(-1.80, 1.80, 0.70, 0.30)),
+  (0.30, rr(-1.96, 1.98, 0.80, 0.34)),
+  (0.55, rr(-2.00, 2.00, 0.84, 0.38)),
+  (0.72, rr(-2.00, 2.00, 0.84, 0.38)),
+  (0.82, rr(-1.93, 1.94, 0.78, 0.40)),
+  (0.86, rr(-1.80, 1.84, 0.70, 0.40))
+], segs=28)
+_arches = [cyl(0.37, 0.5, axis=y, at=(x, s*0.84, 0.32)) for x in (1.25, -1.25) for s in (1, -1)]
+caisse = _caisse | cut(_arches) | cut(box(1.3, 1.3, 0.3, at=(1.4, 0, 0.76))) | move(0, cy, 0) | mat("carrosserie", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+
+cabine = loft([
+  (0.82, rr(-1.15, 0.70, 0.64, 0.25)),
+  (1.05, rr(-1.00, 0.55, 0.60, 0.25)),
+  (1.28, rr(-0.82, 0.30, 0.52, 0.25)),
+  (1.38, rr(-0.70, 0.12, 0.44, 0.22))
+], segs=28) | move(0, cy, 0) | mat("carrosserie")
+
+_slices = union([box(0.36, 3, 0.36, at=(-0.93, 0, 1.12)), box(0.48, 3, 0.36, at=(-0.46, 0, 1.12)), box(0.40, 3, 0.36, at=(0.08, 0, 1.12)), box(0.30, 3, 0.36, at=(0.52, 0, 1.0))])
+vitres = cabine | scale(1.015, 1.0, 1.0) | intersect(_slices | move(0, cy, 0)) | mat("verre", color=(0.25,0.4,0.5), roughness=0.05, metallic=0.1)
+
+roues = union([cyl(0.31, 0.22, axis=y, segs=12, at=(x, s*0.76, 0.31)) for x in (1.25, -1.25) for s in (1, -1)]) | move(0, cy, 0) | mat("pneu", tex="../../kit/pneu.ftex")
+jantes = union([cyl(0.18, 0.24, axis=y, segs=12, at=(x, s*0.76, 0.31)) for x in (1.25, -1.25) for s in (1, -1)]) | move(0, cy, 0) | mat("jante", color=(0.75,0.75,0.78), metallic=0.8, roughness=0.3)
+bords = union([torus(0.37, 0.025, segs=28, rot=(90,0,0), at=(x, s*0.80, 0.32)) for x in (1.25, -1.25) for s in (1, -1)]) | move(0, cy, 0) | mat("noir", color=(0.05,0.05,0.05))
+pare_chocs = union([box(0.14, 1.56, 0.16, at=(2.02, 0, 0.36)) | bevel(all, 0.04, segs=2), box(0.14, 1.56, 0.16, at=(-2.02, 0, 0.36)) | bevel(all, 0.04, segs=2)]) | move(0, cy, 0) | mat("chrome", color=(0.8,0.8,0.82), metallic=0.9, roughness=0.25)
+phares = union([cyl(0.12, 0.08, axis=x, segs=12, at=(1.98, s*0.55, 0.64)) for s in (1, -1)]) | move(0, cy, 0) | mat("phare", color="#302810", emissive=(1,0.9,0.5))
+calandre = box(0.06, 0.60, 0.16, at=(1.99, 0, 0.60)) | move(0, cy, 0) | mat("grille", color=(0.08,0.08,0.08))
+feux = union([box(0.06, 0.28, 0.10, at=(-1.98, s*0.58, 0.66)) for s in (1, -1)]) | move(0, cy, 0) | mat("feu", color=(0.8,0.05,0.05), emissive=(0.8,0.05,0.05))
+retros = union([box(0.10, 0.14, 0.08, at=(0.12, s*0.76, 1.00)) | bevel(all, 0.02) for s in (1, -1)]) | move(0, cy, 0) | mat("carrosserie")
+
+# capot ouvert + moteur
+capot = box(1.2, 1.5, 0.04, at=(0.6, 0, 0)) | rot(0, -70, 0) | move(0.78, cy, 0.84) | mat("carrosserie")
+moteur = union([box(0.6, 0.5, 0.3, at=(1.35, 0, 0.8)), cyl(0.17, 0.08, segs=12, at=(1.35, 0, 1.0)), box(0.3, 0.12, 0.12, at=(1.1, 0.34, 0.82))]) | move(0, cy, 0) | mat("moteur", tex="../../kit/metal_peint.ftex", tint="#6d7074")
+batterie = box(0.22, 0.14, 0.2, at=(1.8, 0.42, 0.74)) | move(0, cy, 0) | mat("batterie", tex="../../kit/metal_peint.ftex", tint="#1e1c1a")
+radiateur = box(0.05, 1.0, 0.4, at=(1.93, 0, 0.78)) | move(0, cy, 0) | mat("radia", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+
+# ---------- établi ----------
+_pl = box(2.6, 0.7, 0.06, at=(-2.35, 2.62, 0.9)) | bevel(all, 0.01)
+etabli = union([_pl, box(0.08, 0.08, 0.87, at=(-3.6, 2.35, 0.435)), box(0.08, 0.08, 0.87, at=(-1.1, 2.35, 0.435)), box(0.08, 0.08, 0.87, at=(-3.6, 2.9, 0.435)), box(0.08, 0.08, 0.87, at=(-1.1, 2.9, 0.435)), box(2.5, 0.6, 0.04, at=(-2.35, 2.62, 0.25)), box(2.5, 0.05, 0.12, at=(-2.35, 2.32, 0.8))]) | mat("etabli", tex="../../kit/bois_peint.ftex", tint="#a8643a")
+
+panneau = box(2.7, 0.03, 1.0, at=(-2.35, 2.985, 1.75)) | mat("panneau", tex="../../kit/bois_peint.ftex", tint="#6f8f86")
+
+# outils : e=0 outil, e=1 silhouette peinte
+def barre(w, h, x, z, a, e, dx=0, dz=0):
+    m = e*0.018
+    t = 0.012 - e*0.010
+    yc = 2.9625 + e*0.007
+    return box(w+m, t, h+m, at=(dx, 0, dz)) | rot(0, a, 0) | move(x, yc, z)
+def rond(r, x, z, a, e, dx=0, dz=0):
+    m = e*0.009
+    t = 0.012 - e*0.010
+    yc = 2.9625 + e*0.007
+    return cyl(r+m, t, segs=8, axis=y, at=(dx, 0, dz)) | rot(0, a, 0) | move(x, yc, z)
+def cle(L, x, z, a, e):
+    return union([barre(L, 0.03, x, z, a, e), rond(0.035, x, z, a, e, dx=L/2), rond(0.035, x, z, a, e, dx=-L/2)])
+def metal_o(e):
+    return union([cle(0.40, -3.3, 2.08, 6, e), cle(0.32, -3.3, 1.82, -5, e), cle(0.24, -3.3, 1.56, 8, e),
+      barre(0.2, 0.08, -2.7, 1.95, 0, e), barre(0.035, 0.2, -2.25, 1.7, 7, e), barre(0.035, 0.2, -2.25, 1.7, -7, e),
+      barre(0.014, 0.16, -1.8, 1.55, 0, e), barre(0.014, 0.16, -1.5, 1.55, 0, e)])
+def bois_o(e):
+    return union([barre(0.045, 0.42, -2.7, 1.65, 0, e)])
+def rouge_o(e):
+    return union([barre(0.04, 0.1, -2.25, 1.85, 0, e), barre(0.045, 0.12, -1.8, 1.75, 0, e)])
+def jaune_o(e):
+    return union([barre(0.045, 0.12, -1.5, 1.75, 0, e)])
+out_tools = metal_o(0) | mat("outil_m", color="#b8b4aa", metallic=0.8, roughness=0.35)
+out_bois = bois_o(0) | mat("outil_b", color="#a8643a")
+out_rouge = rouge_o(0) | mat("outil_r", color="#8a1d22")
+out_jaune = jaune_o(0) | mat("outil_j", color="#c9a227")
+silhouettes = union([metal_o(1), bois_o(1), rouge_o(1), jaune_o(1)]) | mat("silh", color="#1e1c1a") | allow("floating")
+
+# objets sur l'établi
+etau = union([box(0.2, 0.16, 0.14, at=(-3.45, 2.75, 1.0)) | bevel(all, 0.01), box(0.05, 0.2, 0.08, at=(-3.45, 2.62, 1.1))]) | mat("etau", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+boite_outils = union([box(0.46, 0.22, 0.14, at=(-2.85, 2.5, 0.99)) | bevel(all, 0.01), box(0.4, 0.04, 0.04, at=(-2.85, 2.5, 1.09))]) | mat("boite_o", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+bout1 = revolve([(0,0),(0.04,0),(0.04,0.2),(0.033,0.23),(0.016,0.26),(0.015,0.31),(0,0.31)], segs=12, round=0.004) | move(-2.1, 2.75, 0.93) | mat("verre_b", color="#5a3a14", roughness=0.15)
+bout2 = revolve([(0,0),(0.04,0),(0.04,0.2),(0.033,0.23),(0.016,0.26),(0.015,0.31),(0,0.31)], segs=12, round=0.004) | move(-1.95, 2.68, 0.93) | mat("verre_b")
+bout3 = revolve([(0,0),(0.04,0),(0.04,0.2),(0.033,0.23),(0.016,0.26),(0.015,0.31),(0,0.31)], segs=12, round=0.004) | move(-1.8, 2.76, 0.93) | mat("verre_b")
+eti1 = cyl(0.042, 0.1, segs=12, at=(-2.1, 2.75, 1.04)) | mat("etiqA", tex="../../kit/etiquettes.ftex", nom="HUILE", fond="#f1d27a", encre="#6e1a1f", bande="#8a1d22") | allow("floating")
+eti2 = cyl(0.042, 0.1, segs=12, at=(-1.95, 2.68, 1.04)) | mat("etiqB", tex="../../kit/etiquettes.ftex", nom="SUPER", fond="#e8dcc0", encre="#0d6b78", bande="#0d6b78") | allow("floating")
+eti3 = cyl(0.042, 0.1, segs=12, at=(-1.8, 2.76, 1.04)) | mat("etiqC", tex="../../kit/etiquettes.ftex", nom="GRAISSE", fond="#d98c7a", encre="#1e1c1a", bande="#6e1a1f") | allow("floating")
+
+# servante à roulettes
+servante = union([box(0.75, 0.45, 0.85, at=(-3.5, 1.2, 0.5)) | bevel(all, 0.015), box(0.8, 0.5, 0.04, at=(-3.5, 1.2, 0.94)) | bevel(all, 0.01)]) | mat("servante", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+tiroirs = union([box(0.66, 0.006, 0.17, at=(-3.5, 0.975, 0.28 + 0.2*k)) for k in range(3)]) | mat("tiroirs", color="#16474f") | allow("floating")
+poignees = union([box(0.3, 0.02, 0.025, at=(-3.5, 0.962, 0.28 + 0.2*k)) for k in range(3)]) | mat("poignee", color=(0.8,0.8,0.82), metallic=0.9, roughness=0.25) | allow("floating")
+
+# planche de mécano et tabouret
+planche = union([box(1.0, 0.42, 0.05, at=(-1.5, -1.5, 0.07)) | bevel(all, 0.01), box(0.4, 0.4, 0.04, at=(-1.5, -1.5, 0.075))]) | mat("planche", tex="../../kit/bois_peint.ftex", tint="#b5532f")
+roulettes = union([cyl(0.035, 0.03, segs=8, at=(x, y, 0.035)) for x in (-1.9, -1.1) for y in (-1.66, -1.34)]) | mat("noir")
+tabouret = union([cyl(0.17, 0.05, segs=10, at=(-2.3, 0.7, 0.5)), box(0.04, 0.04, 0.48, at=(-2.4, 0.62, 0.24)), box(0.04, 0.04, 0.48, at=(-2.2, 0.62, 0.24)), box(0.04, 0.04, 0.48, at=(-2.4, 0.78, 0.24)), box(0.04, 0.04, 0.48, at=(-2.2, 0.78, 0.24))]) | mat("tabouret", tex="../../kit/bois_peint.ftex", tint="#2f5a3a")
+ombres2 = union([box(1.2, 0.6, 0.002, at=(-1.5, -1.5, 0.003)), box(0.6, 0.6, 0.002, at=(-2.3, 0.7, 0.003))]) | mat("ombre") | allow("floating")
+
+# ---------- pneus ----------
+pile = union([torus(0.27, 0.1, segs=12, rings=6, at=(3.3, 2.3, 0.1 + 0.2*k)) for k in range(4)]) | mat("caoutchouc", tex="../../kit/metal_peint.ftex", tint="#222120")
+debout = union([cyl(0.31, 0.22, segs=12, axis=y, at=(1.5, 2.8, 0.31)), cyl(0.31, 0.22, segs=12, axis=y, at=(2.4, 2.8, 0.31))]) | mat("pneu")
+
+# ---------- bidons ----------
+bid_r = union([cyl(0.18, 0.55, segs=10, at=(3.7, 0.9, 0.275)), cyl(0.05, 0.04, segs=8, at=(3.7, 0.9, 0.57)), cyl(0.18, 0.55, segs=10, at=(3.25, 0.95, 0.275)), cyl(0.05, 0.04, segs=8, at=(3.25, 0.95, 0.57))]) | mat("bidon_r", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+bid_b = union([cyl(0.18, 0.55, segs=10, at=(3.3, 1.4, 0.275)), cyl(0.05, 0.04, segs=8, at=(3.3, 1.4, 0.57)), cyl(0.18, 0.55, segs=10, at=(3.75, 1.4, 0.275)), cyl(0.05, 0.04, segs=8, at=(3.75, 1.4, 0.57))]) | mat("bidon_b", tex="../../kit/metal_peint.ftex", tint="#0d6b78")
+bid_eti = union([cyl(0.184, 0.2, segs=10, at=(3.7, 0.9, 0.3)), cyl(0.184, 0.2, segs=10, at=(3.3, 1.4, 0.3))]) | mat("etiqD", tex="../../kit/etiquettes.ftex", nom="HUILE", fond="#f1d27a", encre="#1e1c1a", bande="#8a1d22") | allow("floating")
+jerricans = union([box(0.32, 0.14, 0.42, at=(2.75, 0.9, 0.21)) | bevel(all, 0.02), box(0.32, 0.14, 0.42, at=(2.75, 1.4, 0.21)) | bevel(all, 0.02), box(0.1, 0.06, 0.05, at=(2.75, 0.9, 0.44)), box(0.1, 0.06, 0.05, at=(2.75, 1.4, 0.44))]) | mat("jerrican", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+futs = union([cyl(0.29, 0.88, segs=12, at=(3.55, -0.4, 0.44)), torus(0.29, 0.016, segs=12, at=(3.55, -0.4, 0.2)), torus(0.29, 0.016, segs=12, at=(3.55, -0.4, 0.44)), torus(0.29, 0.016, segs=12, at=(3.55, -0.4, 0.68))]) | mat("fut", tex="../../kit/metal_peint.ftex", tint="#2f5a3a")
+
+# ---------- cric rouleur ----------
+cric_c = union([box(1.0, 0.22, 0.1, at=(0, 0, 0.11)) | bevel(all, 0.015), box(0.28, 0.2, 0.2, at=(0.25, 0, 0.26)) | bevel(all, 0.015), cyl(0.11, 0.2, segs=8, axis=y, at=(0.15, 0, 0.44)), box(0.6, 0.05, 0.06, at=(0.28, 0, 0.0)) | rot(0, -18, 0) | move(0.12, 0, 0.42)])
+cric = cric_c | move(1.2, -1.35, 0) | mat("cric", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+cric_rou = union([cyl(0.06, 0.05, segs=8, axis=y, at=(x, s*0.13, 0.06)) for x in (-0.4, 0.4) for s in (1, -1)]) | move(1.2, -1.35, 0) | mat("noir")
+cric_m = tube([(-0.45, 0, 0.2), (-1.1, 0, 0.8)], r=0.018) | move(1.2, -1.35, 0) | mat("cric_poign", color="#1e1c1a")
+cric_t = cyl(0.07, 0.03, segs=8, at=(0.62, 0, 0.58)) | move(1.2, -1.35, 0) | mat("noir")
+
+# ---------- lampe baladeuse ----------
+crochet = box(0.05, 0.05, 0.06, at=(1.9, 2.8, 3.1)) | mat("noir")
+cable = tube([(1.9, 2.8, 3.1), (1.9, 2.3, 2.7), (1.9, 1.3, 2.1)], r=0.015, smooth=true) | mat("cable", color="#1e1c1a")
+lampe_t = cyl(0.06, 0.2, segs=8, at=(1.9, 1.3, 1.95)) | mat("lampe_t", tex="../../kit/metal_peint.ftex", tint="#8a1d22")
+lampe_c = union([torus(0.11, 0.01, segs=10, rings=4, rot=(90,0,0), at=(1.9, 1.3, 1.67)), torus(0.11, 0.01, segs=10, rings=4, rot=(90,0,90), at=(1.9, 1.3, 1.67)), torus(0.11, 0.01, segs=10, rings=4, at=(1.9, 1.3, 1.67))]) | mat("cage", color=(0.7,0.7,0.72), metallic=0.8, roughness=0.3)
+ampoule = sphere(0.075, segs=8, rings=5, at=(1.9, 1.3, 1.67)) | mat("ampoule", color="#301000", emissive=(1,0.85,0.5), emissive_strength=2)

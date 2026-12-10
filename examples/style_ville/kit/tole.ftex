@@ -1,0 +1,10 @@
+size 512 tile
+# tôle ondulée (1 tuile = 1 m : 8 ondes, à poser avec along="x") ; un peu de rouille
+param tint = #8a8f8c
+param rouille = #8b4a24
+o = 0.5 + 0.5*sin(uv.x*50.265)
+r = smoothstep(0.55, 0.8, fbm(uv*vec(6, 3)))
+base = mix(tint*(0.8 + 0.25*o), rouille, r*0.6)
+rough = mix(0.45, 0.85, r)
+metal = 0.6*(1 - r)
+height = o

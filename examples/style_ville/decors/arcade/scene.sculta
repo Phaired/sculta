@@ -1,0 +1,192 @@
+# Salle d'arcade 7 x 5 m, fond y=+2.5, mur gauche x=-3.5
+# rangee du fond : 4 bornes ; 5e borne sur le mur gauche (L)
+xs = [-1.55, -0.5, 0.55, 1.6]
+
+# ---------- sol, murs ----------
+sol = box(7.0, 5.0, 0.05, at=(0, 0, -0.025)) | mat("moq", tex="../../kit/moquette.ftex", tile=1, origin=(0,0,0), tint="#7a4a9a", usure=0.35)
+tapis = box(5.0, 3.6, 0.012, at=(-0.1, 0.1, 0.006)) | mat("tap", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0), fond="#2f6f8f", motif="#e0668f", usure=0.3)
+tapis_b = box(5.2, 3.8, 0.008, at=(-0.1, 0.1, 0.004)) | mat("tapb", tex="../../kit/papier_rayures.ftex", tile=0.5, origin=(0,0,0), fond="#e0b840", motif="#8a1d22")
+mur_f = box(7.2, 0.1, 2.6, at=(0, 2.55, 1.3)) | mat("pap", tex="../../kit/papier_losanges.ftex", tile=0.5, origin=(0,0,0), fond="#5a4aa0", motif="#9a86dc", usure=0.3)
+mur_g = box(0.1, 5.1, 2.6, at=(-3.55, 0, 1.3)) | mat("pap")
+lamb_f = box(7.0, 0.03, 0.9, at=(0, 2.485, 0.45)) | bevel(all, 0.004) | mat("lamb", tex="../../kit/bois_peint.ftex", tint="#139aa6")
+lamb_g = box(0.03, 5.0, 0.9, at=(-3.485, 0, 0.45)) | bevel(all, 0.004) | mat("lamb")
+cim_f = box(7.0, 0.05, 0.05, at=(0, 2.475, 0.925)) | bevel(all, 0.008) | mat("cim", tex="../../kit/bois_peint.ftex", tint="#e0b838")
+cim_g = box(0.05, 5.0, 0.05, at=(-3.475, 0, 0.925)) | bevel(all, 0.008) | mat("cim")
+plin_f = box(7.0, 0.05, 0.12, at=(0, 2.475, 0.06)) | bevel(all, 0.006) | mat("plin", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+plin_g = box(0.05, 5.0, 0.12, at=(-3.475, 0, 0.06)) | bevel(all, 0.006) | mat("plin")
+sal_f = box(7.0, 0.004, 0.5, at=(0, 2.446, 0.37)) | mat("sal", tex="../../kit/salete.ftex", force=0.4) | allow("floating")
+sal_g = box(0.004, 5.0, 0.5, at=(-3.446, 0, 0.37)) | mat("sal") | allow("floating")
+
+# ---------- bornes ----------
+def cabbody(x) = union([box(0.7, 0.8, 1.0, at=(x, 2.05, 0.5)) | bevel(all, 0.01), box(0.7, 0.45, 1.95, at=(x, 2.225, 0.975)) | bevel(all, 0.01)])
+def screen(x) = box(0.54, 0.02, 0.45, at=(x, 1.985, 1.45))
+def bezel(x) = box(0.62, 0.015, 0.55, at=(x, 1.9925, 1.45)) | bevel(all, 0.004)
+def mark(x) = box(0.66, 0.03, 0.2, at=(x, 1.985, 1.82))
+def flank(x) = union([box(0.004, 0.78, 0.9, at=(x + 0.352, 2.05, 0.52)), box(0.004, 0.43, 0.8, at=(x + 0.352, 2.235, 1.5))])
+def sprite(x, z) = union([box(0.05, 0.005, 0.03, at=(x, 1.9715, z)), box(0.1, 0.005, 0.03, at=(x, 1.9715, z - 0.03)), box(0.15, 0.005, 0.03, at=(x, 1.9715, z - 0.06)), box(0.03, 0.005, 0.03, at=(x - 0.06, 1.9715, z - 0.09)), box(0.03, 0.005, 0.03, at=(x + 0.06, 1.9715, z - 0.09))])
+
+b2 = cabbody(-1.55) | mat("cb2", tex="../../kit/bois_peint.ftex", tint="#139aa6")
+b3 = cabbody(-0.5) | mat("cb3", tex="../../kit/bois_peint.ftex", tint="#c4622f")
+b4 = cabbody(0.55) | mat("cb4", tex="../../kit/bois_peint.ftex", tint="#3a7a4a")
+b5 = cabbody(1.6) | mat("cb5", tex="../../kit/bois_peint.ftex", tint="#8a1d3a")
+
+bez = union([bezel(x) for x in xs]) | mat("bez", color="#101010", roughness=0.4)
+e2 = screen(-1.55) | mat("ec2", color="#301030", emissive=(1.0, 0.25, 0.8), emissive_strength=1.3)
+e3 = screen(-0.5) | mat("ec3", color="#103010", emissive=(0.3, 1.0, 0.3), emissive_strength=1.3)
+e4 = screen(0.55) | mat("ec4", color="#302010", emissive=(1.0, 0.65, 0.15), emissive_strength=1.3)
+e5 = screen(1.6) | mat("ec5", color="#202010", emissive=(1.0, 0.95, 0.3), emissive_strength=1.3)
+s2 = sprite(-1.55, 1.55) | mat("sp2", color="#202020", emissive=(0.3, 0.9, 1), emissive_strength=1.5)
+s3 = sprite(-0.5, 1.6) | mat("sp3", color="#202020", emissive=(1, 0.3, 0.3), emissive_strength=1.5)
+s4 = sprite(0.55, 1.55) | mat("sp4", color="#202020", emissive=(0.2, 0.3, 1), emissive_strength=1.5)
+s5 = sprite(1.6, 1.6) | mat("sp5", color="#202020", emissive=(1, 0.2, 0.6), emissive_strength=1.5)
+
+m2 = mark(-1.55) | mat("mq2", tex="../../kit/enseigne.ftex", fond="#2a0a3a", encre="#ff7ad0", ar=3.3, nom="COSMOBLOC")
+m3 = mark(-0.5) | mat("mq3", tex="../../kit/enseigne.ftex", fond="#10281a", encre="#c4f56a", ar=3.3, nom="PIXELOS")
+m4 = mark(0.55) | mat("mq4", tex="../../kit/enseigne.ftex", fond="#3a1a08", encre="#ffc15a", ar=3.3, nom="TURBO 84")
+m5 = mark(1.6) | mat("mq5", tex="../../kit/enseigne.ftex", fond="#1a1a40", encre="#f1d27a", ar=3.3, nom="MEGAGOBI")
+
+f2 = flank(-1.55) | mat("fl2", tex="../../kit/affiche.ftex", fond="#7a2a6a", encre="#f1d27a", accent="#34d0c8", motif=1, nom="") | allow("shells")
+f3 = flank(-0.5) | mat("fl3", tex="../../kit/affiche.ftex", fond="#d79a4b", encre="#3a1a08", accent="#8a1d22", motif=2, nom="") | allow("shells")
+f4 = flank(0.55) | mat("fl4", tex="../../kit/affiche.ftex", fond="#2f5a3a", encre="#f1d27a", accent="#e8dcc0", motif=3, nom="") | allow("shells")
+f5 = flank(1.6) | mat("fl5", tex="../../kit/affiche.ftex", fond="#c9a227", encre="#1e1c1a", accent="#8a1d22", motif=1, nom="") | allow("shells")
+
+pan = union([box(0.7, 0.3, 0.05, at=(x, 1.83, 1.025)) | bevel(all, 0.008) for x in xs]) | mat("pan", tex="../../kit/metal_peint.ftex", tint="#2a2826")
+btn_r = union([cyl(0.03, 0.03, segs=10, at=(x + 0.08, 1.78, 1.065)) for x in xs]) | mat("btr", color="#c0392b", roughness=0.3)
+btn_y = union([cyl(0.03, 0.03, segs=10, at=(x + 0.17, 1.8, 1.065)) for x in xs]) | mat("bty", color="#e0b030", roughness=0.3)
+btn_b = union([cyl(0.03, 0.03, segs=10, at=(x + 0.26, 1.83, 1.065)) for x in xs]) | mat("btb", color="#3a6fd0", roughness=0.3)
+joy_b = union([cyl(0.012, 0.1, segs=8, at=(x - 0.17, 1.82, 1.1)) for x in xs]) | mat("joyb", color="#cccccc", metallic=0.8, roughness=0.3)
+joy_t = union([sphere(0.035, segs=8, rings=5, at=(x - 0.17, 1.82, 1.17)) for x in xs]) | mat("joyt", color="#c0392b", roughness=0.3)
+porte = union([box(0.2, 0.02, 0.22, at=(x, 1.64, 0.55)) | bevel(all, 0.004) for x in xs]) | mat("porte", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+fente = union([box(0.03, 0.012, 0.07, at=(x, 1.628, 0.6)) for x in xs]) | mat("fente", color="#ff3020", emissive=(1, 0.2, 0.1), emissive_strength=1.2)
+
+# usure : salissure en pied de face et de flanc
+us_f = union([box(0.68, 0.004, 0.34, at=(x, 1.646, 0.2)) for x in xs]) | mat("usf", tex="../../kit/salete.ftex", force=0.8) | allow("floating")
+us_fl = union([box(0.004, 0.7, 0.4, at=(x + 0.356, 2.05, 0.22)) for x in xs]) | mat("usf") | allow("floating")
+us_pan = union([box(0.6, 0.004, 0.14, at=(x, 1.686, 0.84)) for x in xs]) | mat("usp", tex="../../kit/salete.ftex", force=0.5, haut=1) | allow("floating")
+
+# ---------- borne du mur gauche (ZAPTRON), construite a x=0 puis tournee ----------
+_c = cabbody(0) | mat("cb1", tex="../../kit/bois_peint.ftex", tint="#b0282c")
+_bz = bezel(0) | mat("bez")
+_e = screen(0) | mat("ec1", color="#102030", emissive=(0.2, 0.8, 1.0), emissive_strength=1.3)
+_s = sprite(0, 1.6) | mat("sp1", color="#202020", emissive=(1, 1, 1), emissive_strength=1.5)
+_m = mark(0) | mat("mq1", tex="../../kit/enseigne.ftex", fond="#1e1c1a", encre="#7fe0ff", ar=3.3, nom="ZAPTRON")
+_f = flank(-0.704) | mat("fl1", tex="../../kit/affiche.ftex", fond="#1f5f7a", encre="#101820", accent="#ffd36a", motif=0, nom="") | allow("shells")
+_pn = box(0.7, 0.3, 0.05, at=(0, 1.83, 1.025)) | bevel(all, 0.008) | mat("pan")
+_br = cyl(0.03, 0.03, segs=10, at=(0.08, 1.78, 1.065)) | mat("btr")
+_by = cyl(0.03, 0.03, segs=10, at=(0.17, 1.8, 1.065)) | mat("bty")
+_bb = cyl(0.03, 0.03, segs=10, at=(0.26, 1.83, 1.065)) | mat("btb")
+_jb = cyl(0.012, 0.1, segs=8, at=(-0.17, 1.82, 1.1)) | mat("joyb")
+_jt = sphere(0.035, segs=8, rings=5, at=(-0.17, 1.82, 1.17)) | mat("joyt")
+_po = box(0.2, 0.02, 0.22, at=(0, 1.64, 0.55)) | bevel(all, 0.004) | mat("porte")
+_fe = box(0.03, 0.012, 0.07, at=(0, 1.628, 0.6)) | mat("fente")
+_d1 = box(0.68, 0.004, 0.34, at=(0, 1.646, 0.2)) | mat("usf") | allow("floating")
+_d2 = box(0.004, 0.7, 0.4, at=(-0.356, 2.05, 0.22)) | mat("usf") | allow("floating")
+borne_g = union([_c, _bz, _e, _s, _m, _f, _pn, _br, _by, _bb, _jb, _jt, _po, _fe, _d1, _d2]) | rot(0, 0, 90) | move(-1.0, 1.95, 0)
+
+# ---------- flipper ----------
+fx = 2.85
+fl_pieds = union([box(0.07, 0.07, 0.7, at=(fx + a, 1.9 + b, 0.35)) for a in [-0.27, 0.27] for b in [-0.5, 0.5]]) | mat("flpied", tex="../../kit/metal_peint.ftex", tint="#c9c9c9")
+fl_cab = box(0.66, 1.2, 0.26, at=(fx, 1.9, 0.83)) | bevel(all, 0.01) | mat("flcab", tex="../../kit/bois_peint.ftex", tint="#5a2a9a")
+fl_plat = box(0.56, 1.1, 0.012) | rot(7, 0, 0) | move(fx, 1.9, 0.99) | mat("flplat", tex="../../kit/affiche.ftex", fond="#1f3f58", encre="#101820", accent="#ffc15a", motif=2, nom="")
+fl_back = box(0.66, 0.2, 0.6, at=(fx, 2.4, 1.22)) | bevel(all, 0.01) | mat("flback", tex="../../kit/bois_peint.ftex", tint="#5a2a9a")
+fl_titre = box(0.58, 0.004, 0.4, at=(fx, 2.296, 1.25)) | mat("fltit", tex="../../kit/enseigne.ftex", fond="#10102a", encre="#ff7ad0", ar=1.45, nom="COMETE") | allow("floating")
+fl_flank = box(0.004, 1.15, 0.2, at=(fx + 0.332, 1.9, 0.83)) | mat("flflank", tex="../../kit/affiche.ftex", fond="#c2447a", encre="#f1d27a", accent="#1f3f58", motif=0, nom="") | allow("floating")
+fl_bump = union([cyl(0.05, 0.05, segs=10, at=p) for p in [(fx - 0.1, 2.15, 1.04), (fx + 0.12, 2.1, 1.04), (fx, 1.95, 1.0)]]) | mat("flbump", color="#e0b030", emissive=(1, 0.7, 0.1), emissive_strength=0.8)
+fl_flip = union([box(0.14, 0.03, 0.03, at=(fx - 0.1, 1.53, 0.99)), box(0.14, 0.03, 0.03, at=(fx + 0.1, 1.53, 0.99))]) | mat("flflip", color="#e8dcc0", roughness=0.3)
+fl_bille = sphere(0.03, segs=8, rings=5, at=(fx + 0.05, 1.7, 1.0)) | mat("flbille", color="#e0e0e0", metallic=1, roughness=0.15)
+fl_verre = box(0.62, 0.5, 0.01, at=(fx, 1.6, 1.12)) | mat("flverre", tex="../../kit/verre.ftex") | allow("floating")
+us_flip = box(0.004, 1.1, 0.2, at=(fx + 0.336, 1.9, 0.5)) | mat("usf") | allow("floating")
+
+# ---------- baby-foot ----------
+bx = 0.5
+by = -0.95
+bf_pieds = union([box(0.09, 0.09, 0.62, at=(bx + a, by + b, 0.31)) | bevel(all, 0.006) for a in [-0.65, 0.65] for b in [-0.33, 0.33]]) | mat("bfpied", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+bf_cadre = box(1.5, 0.82, 0.22, at=(bx, by, 0.73)) | bevel(all, 0.01) | mat("bfcad", tex="../../kit/bois_peint.ftex", tint="#b0282c")
+bf_feutre = box(1.3, 0.62, 0.012, at=(bx, by, 0.846)) | mat("bffeu", tex="../../kit/feutre.ftex", tint="#3a9a4a")
+bf_bord = union([box(1.5, 0.1, 0.06, at=(bx, by + 0.36, 0.87)), box(1.5, 0.1, 0.06, at=(bx, by - 0.36, 0.87)), box(0.1, 0.62, 0.06, at=(bx + 0.7, by, 0.87)), box(0.1, 0.62, 0.06, at=(bx - 0.7, by, 0.87))]) | mat("bfbord", tex="../../kit/bois_peint.ftex", tint="#e8dcc0")
+bf_barres = union([cyl(0.014, 0.95, segs=8, axis=y, at=(bx + a, by, 0.93)) for a in [-0.5, -0.17, 0.17, 0.5]]) | mat("bfbar", tex="../../kit/metal_peint.ftex", tint="#cfcfcf")
+bf_poign = union([cyl(0.03, 0.14, segs=8, axis=y, at=(bx + a, by + 0.54, 0.93)) for a in [-0.5, -0.17, 0.17, 0.5]]) | mat("bfpoi", tex="../../kit/bois_peint.ftex", tint="#1e1c1a")
+bf_poign2 = union([cyl(0.03, 0.14, segs=8, axis=y, at=(bx + a, by - 0.54, 0.93)) for a in [-0.5, -0.17, 0.17, 0.5]]) | mat("bfpoi")
+bf_rouge = union([box(0.05, 0.035, 0.13, at=(bx + a, by + b, 0.9)) for a in [-0.5, 0.17] for b in [-0.18, 0, 0.18]]) | mat("bfrouge", tex="../../kit/bois_peint.ftex", tint="#c0302f")
+bf_bleu = union([box(0.05, 0.035, 0.13, at=(bx + a, by + b, 0.9)) for a in [-0.17, 0.5] for b in [-0.18, 0, 0.18]]) | mat("bfbleu", tex="../../kit/bois_peint.ftex", tint="#2f64c0")
+bf_balle = sphere(0.025, segs=8, rings=5, at=(bx + 0.1, by + 0.1, 0.87)) | mat("bfballe", color="#f0f0f0", roughness=0.3)
+us_bf = box(1.46, 0.004, 0.2, at=(bx, by - 0.414, 0.62)) | mat("usf") | allow("floating")
+
+# ---------- monnayeur mural (y=0.3) ----------
+my = 0.3
+mn_corps = box(0.18, 0.5, 0.8, at=(-3.41, my, 1.45)) | bevel(all, 0.012) | mat("mncorps", tex="../../kit/metal_peint.ftex", tint="#139aa6")
+mn_titre = box(0.004, 0.42, 0.2, at=(-3.318, my, 1.72)) | mat("mntit", tex="../../kit/enseigne.ftex", fond="#f1d27a", encre="#6e1a1f", ar=2.1, nom="CHANGE") | allow("floating")
+mn_fente = box(0.008, 0.2, 0.025, at=(-3.32, my, 1.5)) | mat("mnfen", color="#101010")
+mn_voy = box(0.01, 0.1, 0.06, at=(-3.32, my, 1.35)) | mat("mnvoy", color="#ff3020", emissive=(1, 0.2, 0.1), emissive_strength=1.3)
+mn_bac = box(0.08, 0.24, 0.1, at=(-3.38, my, 1.13)) | bevel(all, 0.008) | mat("mnbac", tex="../../kit/metal_peint.ftex", tint="#c9c9c9")
+
+# ---------- comptoir ----------
+cp_corps = box(0.7, 1.9, 1.0, at=(-3.15, -1.2, 0.5)) | bevel(all, 0.012) | mat("cpcorps", tex="../../kit/bois_peint.ftex", tint="#8a2230")
+cp_dessus = box(0.8, 2.0, 0.05, at=(-3.1, -1.2, 1.025)) | bevel(all, 0.008) | mat("cpdes", tex="../../kit/lino.ftex", tile=0.6, origin=(0,0,0), c1="#e8dcc0", c2="#2f5a3a")
+cp_titre = box(0.004, 1.2, 0.35, at=(-2.798, -1.2, 0.55)) | mat("cptit", tex="../../kit/enseigne.ftex", fond="#c9a227", encre="#6e1a1f", ar=3.4, nom="JETONS") | allow("floating")
+cp_vitre = box(0.01, 1.6, 0.3, at=(-2.79, -1.2, 0.85)) | mat("cpvit", tex="../../kit/verre.ftex") | allow("floating")
+caisse = box(0.4, 0.42, 0.24, at=(-3.3, -0.7, 1.17)) | bevel(all, 0.012) | mat("caisse", tex="../../kit/metal_peint.ftex", tint="#4a4846")
+caisse_ec = box(0.12, 0.2, 0.08, at=(-3.3, -0.7, 1.33)) | mat("caisse_ec", color="#103010", emissive=(0.3, 1, 0.3), emissive_strength=1.2)
+caisse_tir = box(0.04, 0.36, 0.1, at=(-3.095, -0.7, 1.12)) | mat("caisse_t", tex="../../kit/metal_peint.ftex", tint="#c9a227")
+us_cp = box(0.004, 1.8, 0.3, at=(-2.796, -1.2, 0.17)) | mat("usf") | allow("floating")
+
+# jetons : piles agrandies et groupees
+def jeton(x, y, n) = cyl(0.085, 0.016 * n, segs=14, at=(x, y, 1.05 + 0.008 * n))
+jetons = union([jeton(-2.85, -1.1, 8), jeton(-2.85, -1.3, 5), jeton(-2.85, -1.5, 10), jeton(-3.1, -1.2, 6), jeton(-3.1, -1.45, 9)]) | mat("jeton", color="#c9a227", metallic=0.9, roughness=0.3)
+jetons2 = union([jeton(-2.8, -1.75, 4), jeton(-2.8, -0.8, 3), jeton(-3.1, -1.7, 7)]) | mat("jeton2", color="#d9d9d9", metallic=0.9, roughness=0.3)
+bol = revolve([(0, 1.05), (0.15, 1.05), (0.22, 1.15), (0.2, 1.15), (0.13, 1.09), (0, 1.09)], segs=16) | move(-3.2, -2.0, 0) | mat("bol", tex="../../kit/metal_peint.ftex", tint="#b0282c")
+bol_j = union([cyl(0.05, 0.012, segs=10, at=(-3.2 + 0.04 * i, -2.0 + 0.03 * (i % 2), 1.1 + 0.013 * i)) for i in range(5)]) | mat("jeton")
+gob = union([revolve([(0, 1.05), (0.07, 1.05), (0.09, 1.2), (0.075, 1.2), (0.06, 1.07), (0, 1.07)], segs=12) | move(-2.78, y, 0) for y in [-2.05, -1.5]]) | mat("gob", tex="../../kit/metal_peint.ftex", tint="#139aa6")
+cp_lampe = revolve([(0, 1.05), (0.07, 1.05), (0.05, 1.15), (0.025, 1.4), (0.14, 1.5), (0.1, 1.62), (0, 1.62)], segs=12) | move(-3.33, -1.3, 0) | mat("lampe", color="#c9a227", emissive=(1, 0.8, 0.4), emissive_strength=0.6)
+
+# ---------- tabourets ----------
+def tab_siege(x, y) = revolve([(0, 0.6), (0.17, 0.6), (0.19, 0.55), (0.17, 0.5), (0, 0.5)], segs=14, smooth=true) | move(x, y, 0)
+def tab_pied(x, y) = union([cyl(0.035, 0.5, segs=8, at=(x, y, 0.27)), cyl(0.2, 0.025, segs=12, at=(x, y, 0.0125))])
+sg1 = union([tab_siege(-1.55, 1.25), tab_siege(1.6, 1.25)]) | mat("sg1", tex="../../kit/tissu.ftex", tint="#c0302f", carreau=0)
+sg2 = union([tab_siege(-0.5, 1.2), tab_siege(-2.2, -1.9)]) | mat("sg2", tex="../../kit/tissu.ftex", tint="#139aa6", carreau=0)
+sg3 = union([tab_siege(bx - 1.05, by), tab_siege(bx + 1.05, by)]) | mat("sg3", tex="../../kit/tissu.ftex", tint="#e0b030", carreau=0)
+sp = union([tab_pied(-1.55, 1.25), tab_pied(1.6, 1.25), tab_pied(-0.5, 1.2), tab_pied(-2.2, -1.9), tab_pied(bx - 1.05, by), tab_pied(bx + 1.05, by)]) | mat("tabpied", tex="../../kit/metal_peint.ftex", tint="#c9c9c9")
+
+# ---------- affiches ----------
+af1 = box(0.004, 0.65, 0.9, at=(-3.496, -1.75, 1.9)) | mat("af1", tex="../../kit/affiche.ftex", fond="#d79a4b", encre="#3a1a08", accent="#8a1d22", motif=0, nom="ZAPTRON") | allow("floating")
+af2 = box(0.004, 0.65, 0.9, at=(-3.496, -0.55, 1.9)) | mat("af2", tex="../../kit/affiche.ftex", fond="#9fc3b0", encre="#10281a", accent="#b0201f", motif=1, nom="PIXELOS") | allow("floating")
+af3 = box(0.004, 0.6, 0.85, at=(-3.496, 1.0, 2.0)) | mat("af3", tex="../../kit/affiche.ftex", fond="#e3c48f", encre="#1a1a40", accent="#0d6b78", motif=2, nom="TURBO 84") | allow("floating")
+af4 = box(0.6, 0.004, 0.85, at=(2.5, 2.496, 1.95)) | mat("af4", tex="../../kit/affiche.ftex", fond="#d98c7a", encre="#2a0a3a", accent="#1f3f58", motif=3, nom="COMETE") | allow("floating")
+af5 = box(0.6, 0.004, 0.85, at=(3.2, 2.496, 1.95)) | mat("af5", tex="../../kit/affiche.ftex", fond="#e8dcc0", encre="#6e1a1f", accent="#c9a227", motif=0, nom="MEGAGOBI") | allow("floating")
+tab_sc = box(0.8, 0.004, 0.6, at=(-2.3, 2.496, 1.65)) | mat("scores", tex="../../kit/ardoise.ftex", fond="#1e1c1a", craie="#ffe08a", nom="HI-SCORES", ar=1.33, lignes=1, l1="AAA 99900", l2="BOB 87450", l3="ZAZ 61200") | allow("floating")
+
+# ---------- neons ----------
+ne_txt = text3d("ARCADE", height=0.34, depth=0.05) | rot(90, 0, 0) | move(-0.5, 2.46, 2.3) | mat("neon_p", color="#301020", emissive=(1, 0.3, 0.7), emissive_strength=3) | allow("floating")
+ne_t1 = tube([(-3.2, 2.47, 2.55), (3.3, 2.47, 2.55)], r=0.018) | mat("neon_c", color="#102030", emissive=(0.2, 0.9, 1), emissive_strength=3) | allow("floating")
+ne_t2 = tube([(2.0, 2.47, 2.3), (2.2, 2.47, 2.1), (2.4, 2.47, 2.3), (2.6, 2.47, 2.1)], r=0.018) | mat("neon_v", color="#103010", emissive=(0.5, 1, 0.2), emissive_strength=3)
+ne_t3 = tube([(-3.47, -0.2, 2.45), (-3.47, -0.2, 2.2), (-3.47, -2.3, 2.2), (-3.47, -2.3, 2.45)], r=0.018) | mat("neon_o", color="#301800", emissive=(1, 0.55, 0.1), emissive_strength=3) | allow("floating")
+ne_t4 = tube([(-3.47, 0.3 + 0.24 * cos(rad(a)), 2.25 + 0.24 * sin(rad(a))) for a in range(0, 360, 30)], r=0.018, closed=true) | mat("neon_p")
+
+# ---------- ombres, lumiere ----------
+om_rang = box(4.2, 1.2, 0.002, at=(0.03, 2.0, 0.015)) | mat("om", tex="../../kit/ombre.ftex") | allow("floating")
+om_gauche = box(1.2, 1.1, 0.002, at=(-2.9, 1.95, 0.015)) | mat("om") | allow("floating")
+om_flip = box(1.1, 1.8, 0.002, at=(fx, 1.9, 0.015)) | mat("om") | allow("floating")
+om_baby = box(2.3, 1.4, 0.002, at=(bx, by, 0.015)) | mat("om") | allow("floating")
+om_cpt = box(1.3, 3.0, 0.002, at=(-3.0, -1.2, 0.015)) | mat("om") | allow("floating")
+om_t1 = box(0.6, 0.6, 0.002, at=(-1.55, 1.25, 0.016)) | mat("om", rond=1) | allow("floating")
+om_t2 = box(0.6, 0.6, 0.002, at=(1.6, 1.25, 0.016)) | mat("om", rond=1) | allow("floating")
+om_t3 = box(0.6, 0.6, 0.002, at=(-0.5, 1.2, 0.016)) | mat("om", rond=1) | allow("floating")
+om_t4 = box(0.6, 0.6, 0.002, at=(-2.2, -1.9, 0.016)) | mat("om", rond=1) | allow("floating")
+om_t5 = box(0.6, 0.6, 0.002, at=(bx - 1.05, by, 0.016)) | mat("om", rond=1) | allow("floating")
+om_t6 = box(0.6, 0.6, 0.002, at=(bx + 1.05, by, 0.016)) | mat("om", rond=1) | allow("floating")
+
+# reflets des neons et ecrans au sol (decals colores, un par piece)
+lu1 = box(1.1, 1.1, 0.002, at=(-1.55, 1.1, 0.019)) | mat("lu1", tex="lueur.ftex", teinte="#ff4fc0", force=0.55) | allow("floating")
+lu2 = box(1.1, 1.1, 0.002, at=(-0.5, 1.1, 0.0205)) | mat("lu2", tex="lueur.ftex", teinte="#6aff6a", force=0.5) | allow("floating")
+lu3 = box(1.1, 1.1, 0.002, at=(0.55, 1.1, 0.019)) | mat("lu3", tex="lueur.ftex", teinte="#ffa030", force=0.5) | allow("floating")
+lu4 = box(1.1, 1.1, 0.002, at=(1.6, 1.1, 0.0205)) | mat("lu4", tex="lueur.ftex", teinte="#fff050", force=0.5) | allow("floating")
+lu5 = box(1.3, 1.3, 0.002, at=(-2.1, 1.95, 0.019)) | mat("lu5", tex="lueur.ftex", teinte="#5fe0ff", force=0.55) | allow("floating")
+lu6 = box(2.4, 1.2, 0.002, at=(-0.5, 0.1, 0.022)) | mat("lu6", tex="lueur.ftex", teinte="#ff5fb8", force=0.35) | allow("floating")
+lu7 = box(1.2, 2.2, 0.002, at=(-2.3, -1.2, 0.019)) | mat("lu7", tex="lueur.ftex", teinte="#ffa040", force=0.5) | allow("floating")
+lu8 = box(1.2, 1.0, 0.002, at=(fx - 0.3, 0.9, 0.019)) | mat("lu8", tex="lueur.ftex", teinte="#c070ff", force=0.5) | allow("floating")
+lu9 = box(1.6, 1.6, 0.002, at=(bx, by, 0.0205)) | mat("lu9", tex="lueur.ftex", teinte="#7fe0ff", force=0.3) | allow("floating")
+# lueur des neons sur les murs
+lw1 = box(2.4, 0.004, 0.9, at=(-0.5, 2.4935, 2.3)) | mat("lw1", tex="lueur.ftex", teinte="#ff4fc0", force=0.6) | allow("floating")
+lw2 = box(6.8, 0.004, 0.6, at=(0.0, 2.4935, 2.4)) | mat("lw2", tex="lueur.ftex", teinte="#5fe0ff", force=0.4) | allow("floating")
+lw3 = box(0.004, 2.4, 0.6, at=(-3.4935, -1.25, 2.1)) | mat("lw3", tex="lueur.ftex", teinte="#ffa040", force=0.5) | allow("floating")
+lw4 = box(0.004, 0.9, 0.9, at=(-3.4935, 0.3, 2.25)) | mat("lw4", tex="lueur.ftex", teinte="#ff4fc0", force=0.5) | allow("floating")

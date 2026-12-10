@@ -1,0 +1,11 @@
+size 1024
+# enseigne peinte : mat(..., ar=largeur/hauteur du panneau, nom="TABAC PRESSE") ; filet doré sur le pourtour
+param fond = #6e1a1f
+param encre = #f1d27a
+param ar = 1
+param nom = "BAZAR"
+t = text(nom, at=vec(0.5, 0.52), fit=vec(0.8, 0.62), aspect=ar, weight=0.16)
+m = min(min(uv.x*ar, (1 - uv.x)*ar), min(uv.y, 1 - uv.y))
+f = smoothstep(0.05, 0.065, m)*smoothstep(0.1, 0.085, m)
+base = mix(fond*(0.9 + 0.15*fbm(uv*vec(8, 2))), encre, max(t, f))
+rough = 0.6

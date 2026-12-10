@@ -1,0 +1,9 @@
+size 512 tile
+# papier peint à rayures verticales deux tons (1 tuile = 0,5 m)
+param fond = #e3c48f
+param motif = #c9a46a
+param usure = 0.6
+s = stripes(uv.x*6, width=0.45, soft=0.02)
+us = usure*smoothstep(0.5, 0.8, fbm(uv*vec(1.5, 1.5)))
+base = (mix(fond, motif, s)*(0.97 + 0.06*perlin(uv*vec(2, 40))))*(1 + 0.18*us)*(1 - 0.08*usure*fbm(uv*vec(20, 20)))
+rough = 0.85

@@ -1,0 +1,6 @@
+size 256 tile
+# toile de store à bandes (1 tuile = 1 m : 4 bandes, à poser avec along=x)
+param c1 = #0d6b78
+param c2 = #f1ece0
+base = mix(c1, c2, stripes(uv.x*2, width=0.5, soft=0.01))
+rough = 0.8
