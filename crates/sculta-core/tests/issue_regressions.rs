@@ -605,7 +605,9 @@ fn text3d_names_unsupported_characters() {
     for c in ["\u{e7}", "\u{e3}", "\u{f1}", "\u{20ac}"] {
         assert!(err.contains(c), "error must list {c}: {err}");
     }
-    assert!(make_text_3d("A!B", 0.5, 0.1, 1).unwrap_err().contains("'!'"));
+    assert!(make_text_3d("A~B", 0.5, 0.1, 1).unwrap_err().contains("'~'"));
+    // the common ASCII signs are drawn
+    assert!(make_text_3d("1/4 (A+B)=C! 50% #3?", 0.5, 0.1, 1).is_ok());
     assert!(make_text_3d("AB", f64::NAN, 0.1, 1).is_err());
     assert!(make_text_3d("AB", 0.5, f64::INFINITY, 1).is_err());
 }
