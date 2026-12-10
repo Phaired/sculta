@@ -342,7 +342,25 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
     let closed_loop = (pts[0].0 - last.0).hypot(pts[0].1 - last.1) < 1e-7;
     if closed_loop {
         pts.pop();
-    } else {
+    }
+    // A point on the axis between two points off it closes the wall to nothing there: the solid
+    // pinches to one vertex (a pan whose inner floor runs back to the outer floor's centre).
+    let n = pts.len();
+    for i in 0..n {
+        if !closed_loop && (i == 0 || i + 1 == n) {
+            continue;
+        }
+        let (prev, next) = (pts[(i + n - 1) % n], pts[(i + 1) % n]);
+        if pts[i].0 <= 1e-7 && prev.0 > 1e-7 && next.0 > 1e-7 {
+            return Err(format!(
+                "revolve: the profile touches the axis at ({}, {}) between two points off it, so the wall has no thickness there and the solid pinches to a point; end the other wall at the axis at its own height (e.g. (0, {})) or run the profile along the axis",
+                pts[i].0,
+                pts[i].1,
+                if (prev.1 - pts[i].1).abs() > 1e-9 { prev.1 } else { next.1 }
+            ));
+        }
+    }
+    if !closed_loop {
         if pts[0].0 > 1e-7 {
             pts.insert(0, (0.0, pts[0].1));
         }
