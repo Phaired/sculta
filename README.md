@@ -468,12 +468,15 @@ The loop that produced the palette:
 ```
                  ┌─> baked glTF 2.0 (.glb, in the model)
                  ├─> material.mtlx             MaterialX 1.39: open_pbr_surface + standard_surface fallback
-  wood.ftex ─────┼─> material_procedural.mtlx  MaterialX nodegraph (noise3d, fractal3d, worleynoise2d…)
+  wood.ftex ─────┼─> material_procedural.mtlx  MaterialX nodegraph (noise2d/3d, cellnoise2d, worleynoise2d…)
                  └─> material.usda             OpenUSD: UsdPreviewSurface
+
+  model.sculta ──> model.glb + model.usda + model_maps/*.mtlx   the whole scene, maps baked on the real mesh
 ```
 
 ```
 sculta tex felt.ftex --mtlx --usd --out felt/
+sculta eval --out model.glb --usd --mtlx model.sculta
 ```
 
 The maps follow the names and layout of hypbr's `materialx` and `usd` targets (`albedo_delit.png`, `normal.png` OpenGL +Y, `roughness.png`, `metallic.png`, `ao.png`, `height16.png`), so a material from either tool goes through the same pipeline.
@@ -490,16 +493,20 @@ rough = 0.95
 height = 0.5 + 0.1*n
 ```
 
-become a MaterialX nodegraph of 145 lines (2,204 tokens), for example:
+becomes a MaterialX nodegraph of 276 lines (4,227 tokens). It starts with the scale, in metres per repeat, then the first octave of `fbm`, its seed turned into a coordinate offset:
 
 ```xml
-<fractal3d name="m_fractal3d" type="float">
-  <input name="amplitude" type="float" value="0.26666668" />
-  <input name="octaves" type="integer" value="4" />
-  <input name="lacunarity" type="float" value="2" />
-  <input name="diminish" type="float" value="0.5" />
-  <input name="position" type="vector3" nodename="m_add" />
-</fractal3d>
+<input name="uv_tile" type="vector2" value="0.5, 0.5" />
+<place2d name="uv_place2d" type="vector2">
+  <input name="texcoord" type="vector2" nodename="uv_texcoord" />
+  <input name="scale" type="vector2" interfacename="uv_tile" />
+</place2d>
+…
+<noise2d name="m_noise2d" type="float">
+  <input name="texcoord" type="vector2" nodename="m_add" />
+  <input name="amplitude" type="float" value="0.47117293" />
+  <input name="pivot" type="float" value="0.5" />
+</noise2d>
 ```
 
 Outputs whose expression uses a function with no standard node (bricks, text, strata, creases…) keep their baked image, and one warning names the functions.
@@ -508,24 +515,29 @@ Outputs whose expression uses a function with no standard node (bricks, text, st
   <img src="docs/showcase/interop.jpg" alt="Leather, brass, felt and brick: the glTF in Jolteon, the OpenUSD import in Blender 5.3, and the MaterialX graph baked by MaterialX's own GLSL baker (or the baked map)" width="80%">
 </p>
 
-**Checked on all 71 materials** of the repository, the city kit and the spec recipes:
+**Checked on all 81 materials** of the repository, the city kit and the spec recipes:
 
 | Check | Result |
 |---|---|
-| MaterialX 1.39.4 `validate()` (99 `.mtlx`) | 71 / 71 |
-| GLSL generation | 71 / 71 |
-| `usdchecker` | 71 / 71 |
-| USD import into Blender 5.3, all maps | 71 / 71 |
-| glTF render | 71 / 71 |
+| MaterialX 1.39.4 `validate()` (116 `.mtlx`) | 81 / 81 |
+| GLSL generation | 81 / 81 |
+| `usdchecker` | 81 / 81 |
+| USD import into Blender 5.3, all maps | 81 / 81 |
+| glTF render | 81 / 81 |
+| Scene export from the model (`usdchecker`) | 81 / 81 |
+| Reference cube for mesh-input textures (`usdchecker` + Blender) | 7 / 7 |
 
-Procedural coverage: 24 full graphs, 4 partial, 43 baked only. Size in o200k tokens against 13,516 for the `.ftex`: 3.9× for the baked `.mtlx`, 4.7× for the `.usda`, 15× for the procedural graphs (57,501 against 3,812). That gap is why agents write `.ftex` and the standard files are generated.
+- **Same scale on both sides.** The exported material expects UVs in metres, as the GLB's are: a `place2d` (MaterialX) or `UsdTransform2d` (USD) applies the repeat, 0.5 m by default like `mat()`, `--tile M` to match `mat(tile=M)`. A 1 m tiled floor shows 4×4 tiles in the GLB and in Blender.
+- **Noise calibrated on the `.ftex`.** `noise` is value noise built from `cellnoise2d`, `perlin` and `fbm` use `noise2d`/`noise3d` with the `.ftex` spread and octave law, and each call's seed becomes a coordinate offset. On the 25 procedural graphs of the repository and the city kit, compared to the `.ftex` bake: spread ratio 0.54 → 1.00 (median), mean error 0.0049 → 0.0005, frequency error 7.9 % → 1.7 %.
+- **Mesh inputs.** A texture that reads the mesh (`edge`, `wpos`, `fid`, `n`, `curv`…) can only be exact on its model: `sculta eval --usd --mtlx` writes the scene with the GLB's own baked maps. Exported alone, it is also baked on a 40 cm reference cube with bevelled edges, and says so.
+
+Procedural coverage: 31 full graphs, 4 partial, 46 baked only. Size in o200k tokens against 15,343 for the `.ftex`: 5.0× for the baked `.mtlx`, 5.1× for the `.usda`, 23× for the procedural graphs (98,379 against 4,361). That gap is why agents write `.ftex` and the standard files are generated.
 
 Limits:
 
-- **Look, not pixels.** A procedural graph has the same structure as its `.ftex`, but MaterialX noise is a different function: the result is close, never identical to the pixel. Calibrating the noise statistics is in progress.
-- **Mesh inputs.** A texture that reads the mesh (`edge`, `wpos`, `fid`, `n`, `curv`…) is exported on a flat square and warns: its true look is the bake inside the model's GLB. A whole-scene USD export over the GLB's own baked images is in progress.
-- **Scale.** The GLB repeats a texture per metre; the exported material holds one tile per UV square for now. An explicit scale (`place2d`, `UsdTransform2d`) is in progress.
-- **Not exported yet.** Sheen, coat, fur shells and unlit looks; AO is white.
+- **Look, not pixels.** MaterialX noises use other hashes, so the same seed draws another random field: the statistics match, the pixels never will.
+- **No seamless repeat.** MaterialX noise is not periodic: under `uv_tile` the graph noise continues across repeats instead of tiling. The baked maps tile.
+- **Not exported yet.** Sheen, coat, fur shells and unlit looks; AO is white in a lone texture's files.
 
 ## Benchmark: .ftex vs Blender nodes
 
