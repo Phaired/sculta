@@ -7,7 +7,7 @@ comment  ::= "#" [^\n]*
 stmt     ::= header | param | def | use | return | assign
 
 header   ::= hkw (sp harg)*
-hkw      ::= "size" | "aa" | "scale" | "bump" | "tile" | "filter" | "lossless" | "unlit" | "shells" | "coat"
+hkw      ::= "size" | "aa" | "scale" | "bump" | "depth" | "tile" | "filter" | "lossless" | "unlit" | "shells" | "coat"
 harg     ::= "-"? number | ident | colour | string
 param    ::= "param" sp ident ws "=" ws (string | colour (ws range)? | "-"? number (ws range)?)
 range    ::= "[" ws "-"? number ws ".." ws "-"? number ws "]"
