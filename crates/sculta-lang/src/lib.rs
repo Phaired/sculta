@@ -159,18 +159,19 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/sculta_pipe.gbnf
 /// Keeps core MCP tool schemas strictly under 800 tokens; advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r##"Sculta-Pipe (Z-up, watertight, default m; scalars persist):
 name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if c] (a mesh list pipes as its union; add/cut/union([..])); math +-*/% sqrt sin cos atan2 abs pi; more math/loops/logic: topic lang; last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
+Organic (body, face, creature)? blend=r on add/cut rounds the joint: topic organic.
 Prims, centred on the origin (at=(x,y,z)|[...], z0=Z puts the base at Z, at at.z+Z with at=, rot=(rx,ry,rz)):
 box(sx,sy,sz) cyl(r,h,segs=32,axis=z) [6:k*60deg] cone(r0,r1,h,segs=32) sphere(r,segs=32,rings=) torus(R,r,segs=32,rings=) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32,round=0,smooth=false) (round=R: arcs at profile corners; smooth: as tube; open profile closes via axis = solid; ring/thin wall: repeat 1st point last) extrude2d([(x,y),...],z0,z1,holes=,round=0) loft([(z,[(x,y),...]),...],t=0,segs=24) (every section is resampled to segs points, 8..128; straight between sections: add sections for a curved side; t>0 = open hollow wall that thick) sheet([[(x,y,z),...],...],t=0.02 centred on the surface,closed=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) (XZ arc, deg: 0=+X 90=+Z; default = handle on +X) tube([(x,y,z),...],r=,closed=false,bend=0,smooth=false) (closed=true: a ring; bend=R|true rounds the corners; smooth=true curves through the points; r=[r0,..,r1] tapers) thread(r0,r1,pitch,turns) text3d("T",height=,depth=) (A-Z 0-9 and ASCII signs) heightfield([[z,..],..],size=(w,d),base=0) (terrain block: rows along y, z = noise(x,y=0,z=0,seed=,oct=1) -1..1) cushion(w,d,h,seam=0.15,round=0.5,tufts=(nx,ny),depth=0.4,pleats=false) (pillow/capitonné, pleats: chesterfield folds; centred)
-Ops (| or op(m,...); add/cut take at=):
+Ops (| or op(m,...); add/cut take at=, blend=r):
 add(b,at=) cut(b,at=) (at=(x,y,z)|[...] moves b's own origin to each world point, not relative to the base; a z0= on b adds to at.z; a cut that removes nothing warns) intersect(b) mirror(x|y|z) (keeps the part and adds its copy mirrored across the world plane x=0 for x, y=0 for y..., joined; union=false keeps only the copy) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] bulge(d,faces=) (soft: club chair, cushion, barrel) extrude(faces,d) inset(faces,amt,depth=0) [top|bottom|sides|all]
 move(x,y,z) rot(rx,ry,rz) (degrees, right-hand: rot(0,0,90) takes +X to +Y; X then Y then Z, about the world origin; prim rot= turns about its own centre; sin/cos take radians: sin(rad(30))) scale(sx,sy,sz) align(x|y|z,min|center|max,val) on(base) align_z0(z)
 mat(name,color=(r,g,b[,a]) (sRGB 0..1) or "#hex",metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),emissive_strength=1 (emissive >1 sets it),transmission=0,double_sided=false) color(r,g,b[,a]) smooth(angle=35) flat() allow("intersect"|"shells"|"thin"|"floating"|"gap") (lint: intended) group(path) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) zat(part,x,y) (top of the surface: seat a button on a cushion) section(part,z) features(part)
 Part + material: seat = box(0.4,0.4,0.03, z0=0.43) | bevel(top_rim,0.004) | mat("oak", tex="oak.ftex", tile=0.6); later parts: | mat("oak"). Soft arm: box(0.15,0.8,0.4) | bevel(all,0.03,segs=2) | bulge(0.03); one body: union boxes, then bevel+bulge once; bevel boxes only. Round things (bottle, basin, WC, pot) are revolve(half-profile, round=), not cyl; car body: extrude2d side profile, round= | bevel(outer_rim) before rot (topic start). First model: topic start.
 Curves: p = bezier([(x,y,z),...]) then tube(p,r=) or sweep([(x,y),...],p) (a section along a path).
-Topics (inspect): start(worked example) deform(solidify,deform,displace,pinch) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst,pivot) rig(joint,socket) tex(mat tex=)"##;
+Topics (inspect): start(worked example) deform(solidify,deform,displace,pinch) curves(bezier,nurbs,sweep) uv(unwrap,decimate,vcolor) remesh(remesh,bisect,load) scene(group,inst,pivot) rig(joint,socket) tex(mat tex=) organic(blend=)"##;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -199,6 +200,20 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
 /// Progressive on-demand domain specs (loaded only when requested).
 pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
     match topic.trim().to_lowercase().as_str() {
+        "organic" | "blend" => Ok(
+            "Sculta-Pipe // Organic shapes (blend=, rounded joints):\n\
+             - `a | add(b, blend=r)`, `cut(b, blend=r)`, `intersect(b, blend=r)`, `union([a, b, c], blend=r)`: the joint is rounded about r wide (a fillet where parts meet, a soft-edged hollow for a cut) instead of a sharp seam: bodies, faces, creatures, soft furniture. Works on any watertight parts. at= copies are placed first, then a list or all at=[...] copies blend in one pass. No blend or blend=0: the exact sharp boolean.\n\
+             - Parts: `sphere(r) | scale(sx,sy,sz)` (skull, torso, belly), `tube([...], r=[r0,..,r1], smooth=true)` (limbs, tail, brows, fingers), `loft(...)`, `revolve(..., smooth=true)`. Cut with blend for sockets (eye sockets, nostrils, mouth corners).\n\
+             - The result is a new voxel surface (base part's material): `voxel=h` sets the cell (default blend/4); finer voxel = more faces, and sharp edges round off at about one voxel. Budget 200000 faces per part: blend small details (a face) on a small part first, then add it to the body with a larger blend. Parts must be watertight.\n\
+             Ex (head, front = -y):\n\
+             _skull = sphere(0.1, segs=48) | scale(0.85, 1, 1.1) | move(0, 0, 0.12)\n\
+             _jaw = sphere(0.07, segs=32) | scale(0.9, 0.85, 0.7) | move(0, -0.03, 0.06)\n\
+             _brow = tube([(-0.05, -0.074, 0.145), (0, -0.088, 0.15), (0.05, -0.074, 0.145)], r=0.012, smooth=true)\n\
+             _face = _brow | add(tube([(0, -0.09, 0.145), (0, -0.1, 0.12), (0, -0.108, 0.1)], r=[0.008, 0.014], smooth=true), blend=0.006)\n\
+             _ears = [sphere(0.03, segs=24) | scale(0.35, 0.7, 1) | move(s * 0.085, 0, 0.12) for s in [-1, 1]]\n\
+             head = _skull | add([_jaw, _face], blend=0.025) | add(_ears, blend=0.01)\n\
+               | cut(sphere(0.02, segs=24), at=[(-0.035, -0.09, 0.125), (0.035, -0.09, 0.125)], blend=0.008) | mat(\"skin\", color=\"#d9a07e\", roughness=0.6)"
+        ),
         "deform" => Ok(
             "Sculta-Pipe // Deform & Solidify:\n\
              - `solidify(t, offset=-1.0, open_top=false)` — true vertex-normal offset shell (safe on concave/curved shapes)\n\
@@ -292,14 +307,14 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - Meshes from lists: `union([m1, m2])` / `add([...])` / `group([...])` (no base part), `m | add([...])`, `m | cut([...])`.\n\
              - Example: `ROUGE = [1, 3, 5]` then `rouge = union([box(1,1,1) | move(2 * i, 0, 0) for i in range(37) if i in ROUGE])`.",
         ),
-        other => Err(format!("unknown spec topic '{other}' (valid: start, deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, tex-nature, lang)")),
+        other => Err(format!("unknown spec topic '{other}' (valid: start, deform, curves, uv, remesh, scene, tex, tex-more, tex-mesh, tex-nature, lang, organic)")),
     }
 }
 
 /// Concise reference and EBNF for Sculta-DSL (compact positional notation).
 pub const SPEC_COMPACT: &str = r#"Sculta-DSL (Z-up, default meters, watertight 3D line DSL; last modified part exports):
 EBNF:
-  stmt := 'new' ID prim | ('add'|'sub'|'int') ID (ID|prim) ['@' x y z (',' x y z)*] | mod | tx
+  stmt := 'new' ID prim | ('add'|'sub'|'int') ID (ID|prim) ['blend' r ['voxel' h]] ['@' x y z (',' x y z)*] | mod | tx
   prim := 'box' sx sy sz [opts] | 'cyl' r h [segs] [ax] [opts] | 'cone' r0 r1 h [segs] [ax] [opts]
         | 'sph' r [opts] | 'tor' R r [opts] | 'rev' segs r0,z0 r1,z1 ...
         | 'arc' cx cy cz rx rz a0 a1 r [segs] | 'tube' r x0,y0,z0 ... | 'ext2' z0 z1 x0,y0 ...
@@ -339,7 +354,7 @@ mod tests {
                 !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
         };
-        let topics = ["start", "deform", "curves", "uv", "remesh", "scene", "rig", "tex", "lang"];
+        let topics = ["start", "deform", "curves", "uv", "remesh", "scene", "rig", "tex", "lang", "organic"];
         let all: String = std::iter::once(SPEC_PIPE.to_string()).chain(topics.iter().map(|t| spec_topic(t).expect("topic").to_string())).collect();
         let names: Vec<&str> = CALL_NAMES.iter().chain(PIPE_OP_NAMES).chain(VALUE_FN_NAMES).copied().collect();
         let undocumented: Vec<&str> = names.iter().copied().filter(|n| !ALIASES.contains(n) && !named(&all, n)).collect();

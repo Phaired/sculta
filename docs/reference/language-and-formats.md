@@ -66,7 +66,7 @@ apples = sphere(0.04, at=[(0.3 * rand(i, 1), 0.2 * rand(i, 2), 0.04) for i in ra
 
 | Category | Operators |
 | --- | --- |
-| Booleans | `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (`at` accepts `(x,y,z)` or `[(x,y,z), ...]`) |
+| Booleans | `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (`at` accepts `(x,y,z)` or `[(x,y,z), ...]`); all of them, `union([...])` and the list forms `add([...])` / `cut([...])` take `blend=r` (rounded joint about `r` wide: a smooth boolean on one voxel grid, `voxel=h` default `r/4`; `blend=0` or absent = exact sharp boolean; see topic `organic`) |
 | Patterns and symmetry | `mirror(x\|y\|z)` (keeps the part and adds its mirror image across the world plane x=0, y=0 or z=0, joined; `union=false` keeps only the image), `array(n, step)` / `pattern_linear(n, step)`, `radial(n, r=, axis=z)` / `pattern_radial(n, r=, axis=z)` |
 | Topology modifiers | `shell(t, open_top=true)`, `subsurf(levels=1, crease=false)`, `bevel(edges, w, segs=1)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` |
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
@@ -93,6 +93,7 @@ Query via `sculta spec --topic <name>`, `npx sculta-3d spec --topic <name>`, `GE
 | `curves` | `curves` | `bezier([(x,y,z), ...], segs=24)`, `nurbs([(x,y,z), ...], degree=3, segs=32, weights=)`, `extrude2d(outer, z0, z1, holes=...)`, `sweep(profile2d, path3d, scale_end=1.0, twist=0.0, closed=false)` |
 | `uv` | `uv`, `normals` | `smooth(angle=35, weighted=true)`, `flat()`, `unwrap(angle=45, margin=0.01)`, `decimate(ratio=0.5, faces=)` |
 | `remesh` | `remesh` | `remesh(voxel_size=0.0)` (`0` = auto `diag/28`), `bisect(normal=(0,0,1), offset=0.0, clear_inner=false)`, `load("path.glb\|obj\|stl", yup=)` |
+| `organic` | `organic`, `blend` | `add/cut/intersect(b, blend=r, voxel=h)`, `union([...], blend=r)`: smooth (rounded-joint) booleans for bodies, faces, creatures and soft furniture on any watertight parts; `at=` copies are placed first and a list or all copies blend in one pass; voxel defaults to `blend/4`; 200000 faces per part (blend small details on a small part first); worked example: a head |
 | `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`. |
 | `tex` | `tex`, `texture`, `textures` | Procedural `.ftex` textures (opt-in feature `tex`): `mat(name, tex="f.ftex"\|"inline", seed=, variants=, tile=, size=, order=, <param>=v\|[per-instance list])`; instance ids from `at=[...]` / `array` / `radial` copies |
 

@@ -4,6 +4,7 @@ use sculta_core::boolean::BoolOp;
 use sculta_core::math::Vec3;
 use sculta_core::selector::{EdgeSelector, FaceSelector};
 use sculta_core::{PolyMesh, Scene};
+use std::sync::Arc;
 
 fn parse_f(s: &str, line: usize) -> Result<f64, String> {
     // `inf`, `nan` and `1e999` parse as f64 too: a non-finite operand or result is an error, not a value.
@@ -328,6 +329,40 @@ fn parse_prim(
     Ok((mesh, idx, placements))
 }
 
+/// Takes `blend r` and `voxel h` out of an add/sub/int line (only before an `@`, which reads the
+/// rest of the line): `(other tokens, blend, voxel)`, 0 when absent.
+fn strip_blend_opts<'a>(tokens: &[&'a str], line: usize) -> Result<(Vec<&'a str>, f64, f64), String> {
+    let (mut blend, mut voxel) = (0.0, 0.0);
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let t = tokens[i];
+        if t == "@" {
+            out.extend_from_slice(&tokens[i..]);
+            break;
+        }
+        if matches!(t, "blend" | "voxel") {
+            let v = tokens
+                .get(i + 1)
+                .ok_or(format!("line {line}: {t} requires a value"))
+                .and_then(|v| parse_f(v, line))?;
+            if !v.is_finite() || v < 0.0 {
+                return Err(format!("line {line}: {t} must be >= 0 (got {v})"));
+            }
+            if t == "blend" {
+                blend = v;
+            } else {
+                voxel = v;
+            }
+            i += 2;
+            continue;
+        }
+        out.push(t);
+        i += 1;
+    }
+    Ok((out, blend, voxel))
+}
+
 fn is_prim_kw(tok: &str) -> bool {
     matches!(tok, "box" | "cyl" | "cone" | "sph" | "sphere" | "tor" | "torus" | "rev" | "arc" | "tube" | "ext2")
 }
@@ -406,6 +441,8 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                 scene.set_part(id, mesh).map_err(|e| format!("line {line}: {e}"))?;
             }
             "add" | "sub" | "int" => {
+                // `blend r` / `voxel h` (before any `@`): rounded joint via a smooth boolean.
+                let (tokens, blend, voxel) = strip_blend_opts(&tokens, line)?;
                 if tokens.len() < 3 {
                     return Err(format!("line {line}: {cmd} requires TARGET (PART | prim...)"));
                 }
@@ -415,7 +452,39 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                     "sub" => BoolOp::Difference,
                     _ => BoolOp::Intersect,
                 };
-                if is_prim_kw(tokens[2]) {
+                if blend > 0.0 {
+                    let cur = Arc::clone(scene.get_part(target).map_err(|e| format!("line {line}: {e}"))?);
+                    let tools: Vec<PolyMesh> = if is_prim_kw(tokens[2]) {
+                        let (prim_mesh, _, placements) = parse_prim(scene, &tokens, 2, line)?;
+                        placements
+                            .into_iter()
+                            .map(|p| {
+                                let mut inst = prim_mesh.clone();
+                                if p.len_sq() > 1e-12 {
+                                    inst.translate(p);
+                                }
+                                inst
+                            })
+                            .collect()
+                    } else {
+                        if tokens.len() > 3 {
+                            return Err(format!("line {line}: unexpected trailing token '{}'", tokens[3]));
+                        }
+                        vec![(**scene.get_part(tokens[2]).map_err(|e| format!("line {line}: {e}"))?).clone()]
+                    };
+                    let operands: Vec<sculta_core::blend::BlendOperand<'_>> =
+                        tools.iter().map(|t| (op_kind, t, blend)).collect();
+                    let op_id = scene.next_op();
+                    let (out, report) = sculta_core::blend::smooth_boolean(&cur, &operands, voxel, op_id)
+                        .map_err(|e| format!("line {line}: {cmd}: {e}"))?;
+                    for w in report.warnings {
+                        scene.push_warning(format!("line {line}: {cmd}: {w}"));
+                    }
+                    scene.set_part(target, out).map_err(|e| format!("line {line}: {e}"))?;
+                    if !is_prim_kw(tokens[2]) && tokens[2] != target {
+                        scene.remove_part(tokens[2]).map_err(|e| format!("line {line}: {e}"))?;
+                    }
+                } else if is_prim_kw(tokens[2]) {
                     let (mut prim_mesh, _, placements) = parse_prim(scene, &tokens, 2, line)?;
                     if cmd != "add" {
                         // Cut/intersect tools must not leak instance ids onto the result.

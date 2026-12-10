@@ -117,7 +117,7 @@ fn parse_args() -> Config {
                      USAGE: sculta-server [--bind 127.0.0.1:8080] [--workers 4]\n\
                      ENDPOINTS:\n\
                        GET  /health\n\
-                       GET  /spec[?dialect=compact|gbnf=1|topic=deform|curves|uv|remesh|scene|tex|lang]\n\
+                       GET  /spec[?dialect=compact|gbnf=1|topic=deform|curves|uv|remesh|scene|organic|tex|lang]\n\
                        POST /v1/eval\n\
                        POST /v1/process"
                 );

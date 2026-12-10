@@ -1192,7 +1192,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
 
 fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     Some(match op_name {
-        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at"],
+        "add" | "union" | "cut" | "sub" | "diff" | "intersect" => &["other", "at", "blend", "voxel"],
         "bevel" => &["edges", "w", "width", "r", "radius", "segs", "segments"],
         "shell" => &["t", "thickness", "wall", "open_top"],
         "extrude" => &["faces", "dist", "d"],
@@ -1296,6 +1296,40 @@ struct Parser<'a> {
     named_mats: HashMap<String, sculta_core::Material>,
     /// Material names already warned about (undefined or redefined), so each warns once.
     mat_warned: HashSet<String>,
+}
+
+/// `blend=r` / `voxel=h` of a boolean op as `(blend, voxel)`: blend 0 (or absent) keeps the exact
+/// sharp boolean, voxel 0 (or absent) lets the core pick one (blend/4).
+fn blend_params(kw: &HashMap<String, Val>, ctx: &str) -> Result<(f64, f64), String> {
+    let num = |k: &str| kw.get(k).map(|v| v.as_num(ctx)).transpose();
+    let blend = num("blend")?.unwrap_or(0.0);
+    let voxel = num("voxel")?.unwrap_or(0.0);
+    if !blend.is_finite() || blend < 0.0 {
+        return Err(format!(
+            "{ctx}: blend must be a radius >= 0 (got {blend}): blend=r rounds the joint about r wide, blend=0 keeps the sharp boolean"
+        ));
+    }
+    if !voxel.is_finite() || voxel < 0.0 {
+        return Err(format!("{ctx}: voxel must be >= 0 (got {voxel}): voxel=0 or none = blend/4"));
+    }
+    Ok((blend, voxel))
+}
+
+/// Every tool copied to every placement (placement-major, the order of `at=[...]`): the operands
+/// of a blended boolean, folded in one call on one grid.
+fn placed_copies(tools: &[PolyMesh], placements: &[Vec3]) -> Vec<PolyMesh> {
+    placements
+        .iter()
+        .flat_map(|&p| {
+            tools.iter().map(move |t| {
+                let mut c = t.clone();
+                if p.len_sq() > 1e-12 {
+                    c.translate(p);
+                }
+                c
+            })
+        })
+        .collect()
 }
 
 #[inline]
@@ -3582,6 +3616,31 @@ impl<'a> Parser<'a> {
                 let mut rest = pos;
                 let first = rest.remove(0);
                 let was_list = matches!(first, Val::List(_));
+                // `union([a, b, c], blend=r)`: the list is the whole operation, every item blended
+                // onto the first in one call (blend=0: the exact union).
+                if was_list
+                    && rest.is_empty()
+                    && !kw.is_empty()
+                    && matches!(name, "add" | "union")
+                    && kw.keys().all(|k| matches!(k.as_str(), "blend" | "voxel"))
+                {
+                    let (blend, voxel) = blend_params(&kw, &ctx)?;
+                    if blend > 0.0 {
+                        let Val::List(items) = first else { unreachable!("checked as a list") };
+                        let mut meshes = mesh_list(items, &ctx)?;
+                        let base = meshes.remove(0);
+                        if meshes.is_empty() {
+                            return Ok(Val::Mesh(Arc::new(base)));
+                        }
+                        let op_id = self.scene.next_op();
+                        let out = self.smooth_boolean_op(&base, &meshes, BoolOp::Union, (blend, voxel), op_id, &ctx)?;
+                        return Ok(Val::Mesh(Arc::new(out)));
+                    }
+                    if kw.contains_key("voxel") {
+                        self.warn_voxel_without_blend(&ctx);
+                    }
+                    return Ok(Val::Mesh(self.mesh_or_union(first, &ctx)?));
+                }
                 let base = self.mesh_or_union(first, &ctx)?;
                 // `union([a, b, c])` / `add([a, b, c])`: the list is the whole operation.
                 if was_list && rest.is_empty() && kw.is_empty() && matches!(name, "add" | "union") {
@@ -4284,6 +4343,10 @@ impl<'a> Parser<'a> {
             check_allowed_kwargs(&kw, allowed, &ctx)?;
         }
         check_positional_count(pos.len(), max_pipe_positional(op_name), allowed_pipe_kwargs(op_name), &ctx)?;
+        let (blend, voxel) = blend_params(&kw, &ctx)?;
+        if blend == 0.0 && kw.contains_key("voxel") {
+            self.warn_voxel_without_blend(&ctx);
+        }
         let op_id = self.scene.next_op();
         let kind = match op_name {
             "add" | "union" => BoolOp::Union,
@@ -4339,6 +4402,13 @@ impl<'a> Parser<'a> {
                 others.len(),
                 placements.len()
             ));
+        }
+        // `blend=r`: every placed tool folds onto the part in one smooth boolean (one grid); a list
+        // operand of intersect was united exactly above, so it stays "inside any of them".
+        if blend > 0.0 {
+            let tools = placed_copies(&others, &placements);
+            let out = self.smooth_boolean_op(&mesh, &tools, kind, (blend, voxel), op_id, &ctx)?;
+            return Ok((out, (false, false)));
         }
         // Added copies number after the target's own copies so ids never collide; the
         // meshes of a list share one copy and take consecutive id ranges within it.
@@ -4452,6 +4522,30 @@ impl<'a> Parser<'a> {
             }
         }
         res
+    }
+
+    /// `blend=r` boolean: `base` with every tool folded on with radius `blend` in one core call;
+    /// the core's warnings (coarsened voxel, radius under 2 voxels, ...) become WARN lines.
+    fn smooth_boolean_op(
+        &mut self,
+        base: &PolyMesh,
+        tools: &[PolyMesh],
+        kind: BoolOp,
+        (blend, voxel): (f64, f64),
+        op_id: u32,
+        ctx: &str,
+    ) -> Result<PolyMesh, String> {
+        let operands: Vec<sculta_core::blend::BlendOperand<'_>> = tools.iter().map(|t| (kind, t, blend)).collect();
+        let (out, report) =
+            sculta_core::blend::smooth_boolean(base, &operands, voxel, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+        for w in report.warnings {
+            self.scene.push_warning(format!("{ctx}: {w}"));
+        }
+        Ok(out)
+    }
+
+    fn warn_voxel_without_blend(&mut self, ctx: &str) {
+        self.scene.push_warning(format!("{ctx}: voxel= has no effect without blend > 0 (sharp exact boolean)"));
     }
 
     fn apply_pipe_op_inner(
@@ -5109,5 +5203,39 @@ mod tangent_hint_tests {
         // one bulged operand only, or no generic hint: left as it is
         assert!(tangent_pair_hint(r, &reads[..1]).is_none());
         assert!(tangent_pair_hint("non-manifold result; at (0, 0, 0)", &reads).is_none());
+    }
+}
+
+#[cfg(test)]
+mod blend_tests {
+    use super::{blend_params, placed_copies, Val};
+    use sculta_core::math::Vec3;
+    use std::collections::HashMap;
+
+    #[test]
+    fn every_tool_is_copied_to_every_placement_in_at_order() {
+        let a = sculta_core::primitives::make_box(1.0, 1.0, 1.0, 1);
+        let b = sculta_core::primitives::make_box(0.5, 0.5, 0.5, 1);
+        let pts = [Vec3::new(2.0, 0.0, 0.0), Vec3::new(-3.0, 0.0, 1.0)];
+        let out = placed_copies(&[a, b], &pts);
+        assert_eq!(out.len(), 4);
+        let cx: Vec<f64> = out.iter().map(|m| (m.aabb().min.x + m.aabb().max.x) / 2.0).collect();
+        assert_eq!(cx, vec![2.0, 2.0, -3.0, -3.0]);
+        assert!((out[1].aabb().size().x - 0.5).abs() < 1e-12, "list order kept within a placement");
+        assert!((out[3].aabb().min.z - 0.75).abs() < 1e-12);
+        // no at=: one copy of each tool, unmoved
+        let one = placed_copies(&out[..1], &[Vec3::ZERO]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].aabb().min.x, out[0].aabb().min.x);
+    }
+
+    #[test]
+    fn blend_params_default_to_the_exact_boolean_and_reject_negatives() {
+        let kw = |pairs: &[(&str, f64)]| pairs.iter().map(|(k, v)| (k.to_string(), Val::Num(*v))).collect::<HashMap<_, _>>();
+        assert_eq!(blend_params(&kw(&[]), "c").unwrap(), (0.0, 0.0));
+        assert_eq!(blend_params(&kw(&[("blend", 0.1), ("voxel", 0.02)]), "c").unwrap(), (0.1, 0.02));
+        assert!(blend_params(&kw(&[("blend", -0.1)]), "c").unwrap_err().contains("blend must be a radius >= 0"));
+        assert!(blend_params(&kw(&[("blend", f64::NAN)]), "c").is_err());
+        assert!(blend_params(&kw(&[("blend", 0.1), ("voxel", -1.0)]), "c").unwrap_err().contains("voxel must be >= 0"));
     }
 }
