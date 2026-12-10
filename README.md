@@ -6,7 +6,7 @@
   <a href="https://github.com/wrong-nebula/sculta/pull/335"><img src="https://img.shields.io/badge/upstream-PR%20%23335-8250df?style=flat-square" alt="Upstream PR #335"></a>
   <a href="https://github.com/wrong-nebula/sculta/issues/334"><img src="https://img.shields.io/badge/design-issue%20%23334-555?style=flat-square" alt="Design issue #334"></a>
   <img src="https://img.shields.io/badge/Rust-CPU%20only-b7410e?style=flat-square" alt="Rust, CPU only">
-  <img src="https://img.shields.io/badge/output-glTF%202.0%20PBR-2f6f4f?style=flat-square" alt="glTF 2.0 PBR">
+  <img src="https://img.shields.io/badge/compiles%20to-glTF%20%C2%B7%20MaterialX%20%C2%B7%20OpenUSD-2f6f4f?style=flat-square" alt="Compiles to glTF, MaterialX, OpenUSD">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="GPL-3.0"></a>
 </p>
 
@@ -18,10 +18,11 @@
   <a href="#from-realistic-to-low-poly">Low poly</a> ·
   <a href="#fur">Fur</a> ·
   <a href="#writing-materials-with-an-llm">LLM loop</a> ·
+  <a href="#interop-materialx--openpbr--usd">Interop</a> ·
   <a href="#limits">Limits</a>
 </p>
 
-This fork of [Sculta](https://github.com/wrong-nebula/sculta) adds **`.ftex`**, a small language for procedural PBR textures. A model writes a material as a few lines of maths. Sculta bakes it straight into the `.glb`, next to the geometry: base colour, roughness, metalness and a normal map, seamless, with UVs laid out on every part.
+This fork of [Sculta](https://github.com/wrong-nebula/sculta) adds **`.ftex`**, a small language for procedural PBR textures. A model writes a material as a few lines of maths. Sculta bakes it straight into the `.glb`, next to the geometry: base colour, roughness, metalness and a normal map, seamless, with UVs laid out on every part. The same `.ftex` also **compiles to standards**: MaterialX (OpenPBR, with a procedural nodegraph where one exists) and OpenUSD, so the material leaves Sculta in formats other tools already read.
 
 <p align="center">
   <img src="docs/showcase/turntable.gif" alt="Oak, Carrara marble, rusted steel and brick spheres turning under studio light" width="100%">
@@ -462,32 +463,68 @@ The loop that produced the palette:
 
 ## Interop: MaterialX / OpenPBR / USD
 
-`.ftex` is the short form an agent writes; what leaves Sculta is standard.
+`.ftex` is the short form an agent writes. It compiles to standard formats:
 
 ```
-sculta tex wood.ftex --mtlx --usd --out wood/
+                 ┌─> baked glTF 2.0 (.glb, in the model)
+                 ├─> material.mtlx             MaterialX 1.39: open_pbr_surface + standard_surface fallback
+  wood.ftex ─────┼─> material_procedural.mtlx  MaterialX nodegraph (noise3d, fractal3d, worleynoise2d…)
+                 └─> material.usda             OpenUSD: UsdPreviewSurface
 ```
 
-Next to the baked maps, each seed folder gets:
+```
+sculta tex felt.ftex --mtlx --usd --out felt/
+```
 
-- **Maps** named like hypbr's `materialx` and `usd` targets: `albedo_delit.png`, `normal.png` (OpenGL +Y), `roughness.png`, `metallic.png`, `ao.png`, `height16.png` (16-bit), plus `emission.png` / `opacity.png` when used.
-- **`material.mtlx`**: MaterialX 1.39 with an `open_pbr_surface` material and a `standard_surface` fallback, displacement from the height map.
-- **`material.usda`**: a `UsdPreviewSurface` material.
-- **`material_procedural.mtlx`**: a real nodegraph for the outputs whose whole expression has a standard node (arithmetic, `mix`, `smoothstep`, `ramp`, params; `noise` → `noise3d`, `fbm` → `fractal3d`, `voronoi` → `worleynoise2d`). Outputs that use anything else (bricks, text, strata, creases…) keep their baked image, and one warning names the functions.
+The maps follow the names and layout of hypbr's `materialx` and `usd` targets (`albedo_delit.png`, `normal.png` OpenGL +Y, `roughness.png`, `metallic.png`, `ao.png`, `height16.png`), so a material from either tool goes through the same pipeline.
 
-Checked on the 71 materials of the repository, the city kit and the spec recipes:
+The felt material, 88 tokens with its comment line:
 
-- every `.mtlx` passes MaterialX 1.39.4 `validate()` and GLSL generation;
-- every `.usda` passes `usdchecker`;
-- every material imports into Blender 5.3 with all its maps.
+```
+size 1024 tile
+scale 4
+m = fbm(pos*3, oct=4)
+n = noise(pos*200)
+base = #0d6a32*(0.86 + 0.28*m)*(0.94 + 0.12*n)
+rough = 0.95
+height = 0.5 + 0.1*n
+```
 
-Procedural coverage: 24 full graphs, 4 partial, 43 baked only. Size in o200k tokens, against 13,516 for the `.ftex`: 3.9× for the baked `.mtlx`, 4.7× for the `.usda`, 15× for the procedural graphs (57,501 against 3,812). That gap is why agents write `.ftex` and the standard files are generated.
+become a MaterialX nodegraph of 145 lines (2,204 tokens), for example:
+
+```xml
+<fractal3d name="m_fractal3d" type="float">
+  <input name="amplitude" type="float" value="0.26666668" />
+  <input name="octaves" type="integer" value="4" />
+  <input name="lacunarity" type="float" value="2" />
+  <input name="diminish" type="float" value="0.5" />
+  <input name="position" type="vector3" nodename="m_add" />
+</fractal3d>
+```
+
+Outputs whose expression uses a function with no standard node (bricks, text, strata, creases…) keep their baked image, and one warning names the functions.
+
+<p align="center">
+  <img src="docs/showcase/interop.jpg" alt="Leather, brass, felt and brick: the glTF in Jolteon, the OpenUSD import in Blender 5.3, and the MaterialX graph baked by MaterialX's own GLSL baker (or the baked map)" width="80%">
+</p>
+
+**Checked on all 71 materials** of the repository, the city kit and the spec recipes:
+
+| Check | Result |
+|---|---|
+| MaterialX 1.39.4 `validate()` (99 `.mtlx`) | 71 / 71 |
+| GLSL generation | 71 / 71 |
+| `usdchecker` | 71 / 71 |
+| USD import into Blender 5.3, all maps | 71 / 71 |
+| glTF render | 71 / 71 |
+
+Procedural coverage: 24 full graphs, 4 partial, 43 baked only. Size in o200k tokens against 13,516 for the `.ftex`: 3.9× for the baked `.mtlx`, 4.7× for the `.usda`, 15× for the procedural graphs (57,501 against 3,812). That gap is why agents write `.ftex` and the standard files are generated.
 
 Limits:
 
-- **Look, not pixels.** A procedural graph has the same structure as the `.ftex`, but MaterialX noise is a different function, so the result is close, not identical.
-- **Mesh inputs.** A texture that reads the mesh (`edge`, `wpos`, `fid`, `n`, `curv`…) is exported on a flat square and warns: its true look is the bake inside the model's GLB.
-- **Scale.** The GLB repeats a texture per metre; the exported material holds one tile per UV square.
+- **Look, not pixels.** A procedural graph has the same structure as its `.ftex`, but MaterialX noise is a different function: the result is close, never identical to the pixel. Calibrating the noise statistics is in progress.
+- **Mesh inputs.** A texture that reads the mesh (`edge`, `wpos`, `fid`, `n`, `curv`…) is exported on a flat square and warns: its true look is the bake inside the model's GLB. A whole-scene USD export over the GLB's own baked images is in progress.
+- **Scale.** The GLB repeats a texture per metre; the exported material holds one tile per UV square for now. An explicit scale (`place2d`, `UsdTransform2d`) is in progress.
 - **Not exported yet.** Sheen, coat, fur shells and unlit looks; AO is white.
 
 ## Benchmark: .ftex vs Blender nodes
