@@ -318,3 +318,20 @@ fn translation_folds_constants_and_inlines_defs() {
     assert_eq!(k("d"), [3.0]);
     assert!(t.g.nodes.is_empty());
 }
+
+#[test]
+fn fur_shell_alpha_is_not_opacity() {
+    let (dir, _) = export(
+        "size 16 tile\nshells 8 0.02 0.4\nbase = rgb(fbm(pos*2))\nalpha = fbm(pos*4)\n",
+        "furry",
+    );
+    assert!(!dir.join("opacity.png").exists());
+    for f in ["material.mtlx", "material_procedural.mtlx"] {
+        let x = std::fs::read_to_string(dir.join(f)).unwrap();
+        check_mtlx(&x);
+        assert!(!x.contains("opacity"), "{f}: {x}");
+    }
+    assert!(!std::fs::read_to_string(dir.join("material.usda"))
+        .unwrap()
+        .contains("opacity"));
+}

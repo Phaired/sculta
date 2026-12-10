@@ -1001,7 +1001,7 @@ impl<'a> Tr<'a> {
 
     /// Node of the final value of an output, named `hint`, converted to `w_out` components:
     /// `srgb` colours go through `srgb_texture_to_lin_rec709` (the `.ftex` computes on sRGB
-    /// values), `unit` floats are clamped to 0..1 like the baked maps, `offset` is added.
+    /// values), `unit` values are clamped to 0..1 like the baked maps, `offset` is added.
     pub fn finish(
         &mut self,
         v: Val,
@@ -1017,6 +1017,11 @@ impl<'a> Tr<'a> {
                 return miss(format!("{hint} is a vec2"));
             }
             let v = self.promote(v, 3)?;
+            let v = if unit {
+                self.clamp(v, Val::Lit(vec![0.0]), Val::Lit(vec![1.0]))?
+            } else {
+                v
+            };
             if let Val::Lit(c) = &v {
                 return Ok(Val::Lit(
                     c.iter().map(|&x| srgb_to_linear(x.max(0.0))).collect(),

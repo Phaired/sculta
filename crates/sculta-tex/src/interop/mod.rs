@@ -87,7 +87,7 @@ fn write_maps(img: &Images, c: &Compiled, dir: &Path) -> Result<Info, String> {
         }
         None => None,
     };
-    if let Some(a) = &img.alpha {
+    if let Some(a) = img.alpha.as_ref().filter(|_| c.look.shells.is_none()) {
         png(dir, "opacity.png", res, 1, &grey(a))?;
     }
     let scale = if c.depth > 0.0 {
@@ -98,7 +98,8 @@ fn write_maps(img: &Images, c: &Compiled, dir: &Path) -> Result<Info, String> {
     Ok(Info {
         height: c.height.is_some().then_some(scale),
         emit,
-        opacity: img.alpha.is_some(),
+        // with fur shells, alpha is the hair height of the layers, not a transparency
+        opacity: img.alpha.is_some() && c.look.shells.is_none(),
     })
 }
 
@@ -245,11 +246,15 @@ fn procedural(
             }
         })
     };
-    let base = get(&mut tr, "base", true, false, 0.0);
+    let base = get(&mut tr, "base", true, true, 0.0);
     let rough = get(&mut tr, "rough", false, true, 0.0);
     let metal = get(&mut tr, "metal", false, true, 0.0);
     let height = get(&mut tr, "height", false, true, -0.5);
-    let alpha = get(&mut tr, "alpha", false, true, 0.0);
+    let alpha = if info.opacity {
+        get(&mut tr, "alpha", false, true, 0.0)
+    } else {
+        None
+    };
     let emit = get(&mut tr, "emit", true, false, 0.0);
     let g = &mut tr.g;
     let base = match base.flatten() {
