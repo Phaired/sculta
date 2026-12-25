@@ -104,6 +104,40 @@ fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
+type Mat3 = [[f64; 3]; 3];
+const IDENTITY3: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+fn mat_vec(m: Mat3, v: [f64; 3]) -> [f64; 3] {
+    m.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+}
+
+fn mat_mul(a: Mat3, b: Mat3) -> Mat3 {
+    a.map(|r| [0, 1, 2].map(|j| r[0] * b[0][j] + r[1] * b[1][j] + r[2] * b[2][j]))
+}
+
+fn mat_inverse(m: Mat3) -> Option<Mat3> {
+    let c = |i: usize, j: usize| {
+        let (a, b) = ((i + 1) % 3, (i + 2) % 3);
+        let (d, e) = ((j + 1) % 3, (j + 2) % 3);
+        m[a][d] * m[b][e] - m[a][e] * m[b][d]
+    };
+    let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
+    (det.abs() > 1e-15).then(|| [0, 1, 2].map(|i| [0, 1, 2].map(|j| c(j, i) / det)))
+}
+
+/// Rotation and scale of a glTF node (columns are its local axes).
+fn read_linear(node: &serde_json::Value) -> Mat3 {
+    let f = |key: &str, i: usize, d: f64| node[key][i].as_f64().unwrap_or(d);
+    let [x, y, z, w] = [0, 1, 2, 3].map(|i| f("rotation", i, if i == 3 { 1.0 } else { 0.0 }));
+    let s = [0, 1, 2].map(|i| f("scale", i, 1.0));
+    let r = [
+        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
+        [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
+        [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
+    ];
+    r.map(|row| [row[0] * s[0], row[1] * s[1], row[2] * s[2]])
+}
+
 fn read_translation(node: &serde_json::Value) -> [f64; 3] {
     let t = &node["translation"];
     [0, 1, 2].map(|i| t[i].as_f64().unwrap_or(0.0))
@@ -227,7 +261,7 @@ pub fn apply_rig(
                     group_of.entry(p.clone()).or_insert(i);
                     p
                 } else {
-                    prefix.clone()
+                    prefix
                 };
                 if let Some(ch) = n["children"].as_array() {
                     for c in ch.iter().filter_map(|v| v.as_u64()) {
@@ -282,20 +316,32 @@ pub fn apply_rig(
             }
         }
 
-        // 3. World pivot (glTF space) of every group: its own, else inherited from its parent group.
+        // 3. World frame of every group as exported: `group(..., parts, pivot=)` and imported group
+        // frames already place some nodes.
+        let mut old: BTreeMap<String, ([f64; 3], Mat3)> = BTreeMap::new();
+        for (path, &i) in &group_of {
+            // BTreeMap order visits a parent path before its children ("a" < "a/b").
+            let (pt, pm) = path
+                .rsplit_once('/')
+                .and_then(|(pp, _)| old.get(pp).copied())
+                .unwrap_or(([0.0; 3], IDENTITY3));
+            let node = &root["nodes"][i];
+            let t = mat_vec(pm, read_translation(node));
+            let w = [pt[0] + t[0], pt[1] + t[1], pt[2] + t[2]];
+            old.insert(path.clone(), (w, mat_mul(pm, read_linear(node))));
+        }
+        // World pivot (glTF space): the rig's own, else the exported one, else the parent group's.
         let mut world: BTreeMap<String, [f64; 3]> = BTreeMap::new();
         for path in group_of.keys() {
-            // BTreeMap order visits a parent path before its children ("a" < "a/b").
             let own = rig
                 .groups
                 .get(path)
                 .and_then(|g| g.pivot)
                 .map(|p| to_gltf_point(p, yup, k));
-            let inherited = path
-                .rsplit_once('/')
-                .and_then(|(pp, _)| world.get(pp).copied())
-                .unwrap_or([0.0; 3]);
-            world.insert(path.clone(), own.unwrap_or(inherited));
+            let up = path.rsplit_once('/').map(|(pp, _)| (world[pp], old[pp].0));
+            let (inherited, up_old) = up.unwrap_or(([0.0; 3], [0.0; 3]));
+            let placed = sub3(old[path].0, up_old).iter().any(|c| c.abs() > 1e-9);
+            world.insert(path.clone(), own.unwrap_or(if placed { old[path].0 } else { inherited }));
         }
         let path_of: BTreeMap<usize, String> =
             group_of.iter().map(|(p, &i)| (i, p.clone())).collect();
@@ -303,9 +349,9 @@ pub fn apply_rig(
         // 4. Move each group to its pivot and offset its direct children back (world unchanged).
         let n_nodes = root["nodes"].as_array().map_or(0, Vec::len);
         for i in 0..n_nodes {
+            let own = path_of.get(&i).map(|p| world[p]);
             let Some(&p) = parent.get(&i) else {
-                if let Some(path) = path_of.get(&i) {
-                    let w = world[path];
+                if let Some(w) = own {
                     set_translation(&mut root["nodes"][i], w);
                 }
                 continue;
@@ -313,13 +359,13 @@ pub fn apply_rig(
             let Some(ppath) = path_of.get(&p) else {
                 continue;
             };
-            let wp = world[ppath];
-            if let Some(path) = path_of.get(&i) {
-                set_translation(&mut root["nodes"][i], sub3(world[path], wp));
-            } else {
-                let t = read_translation(&root["nodes"][i]);
-                set_translation(&mut root["nodes"][i], sub3(t, wp));
-            }
+            let (wp, (op, m)) = (world[ppath], old[ppath]);
+            let at = own.unwrap_or_else(|| {
+                let t = mat_vec(m, read_translation(&root["nodes"][i]));
+                [op[0] + t[0], op[1] + t[1], op[2] + t[2]]
+            });
+            let Some(inv) = mat_inverse(m) else { continue };
+            set_translation(&mut root["nodes"][i], mat_vec(inv, sub3(at, wp)));
         }
 
         // 5. Joint hints on group nodes.

@@ -1039,11 +1039,7 @@ fn split_code(raw: &str) -> Vec<String> {
                 prev = ' ';
                 continue;
             }
-            '#' => {
-                if !"=(,+-*/^<>".contains(prev) {
-                    break;
-                }
-            }
+            '#' if !"=(,+-*/^<>".contains(prev) => break,
             _ => {}
         }
         cur.push(ch);

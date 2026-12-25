@@ -18,29 +18,6 @@ pub(crate) trait OccupancyGrid {
     fn set_inside(&mut self, i: usize);
 }
 
-/// Dense byte-per-node occupancy (the remesher's grid).
-pub(crate) struct DenseOcc {
-    pub nx: usize,
-    pub ny: usize,
-    pub nz: usize,
-    pub inside: Vec<bool>,
-}
-
-impl OccupancyGrid for DenseOcc {
-    #[inline]
-    fn dims(&self) -> (usize, usize, usize) {
-        (self.nx, self.ny, self.nz)
-    }
-    #[inline]
-    fn get(&self, i: usize) -> bool {
-        self.inside[i]
-    }
-    #[inline]
-    fn set_inside(&mut self, i: usize) {
-        self.inside[i] = true;
-    }
-}
-
 /// Bit-per-node occupancy (the smooth boolean's grid: memory is 1 bit per dense node).
 pub(crate) struct BitOcc {
     pub nx: usize,
@@ -250,29 +227,6 @@ pub(crate) fn repair_cell<G: OccupancyGrid>(g: &mut G, x: usize, y: usize, z: us
         }
     }
     best_add
-}
-
-/// Dense manifold repair: full `(z, y, x)` sweeps over every cell until a sweep changes nothing.
-/// Monotone interior-only (`false -> true`) repair guarantees termination and keeps the outer
-/// padding layer (`0` and `n-1`) strictly outside.
-pub(crate) fn repair_manifold_dense<G: OccupancyGrid>(g: &mut G) {
-    let (nx, ny, nz) = g.dims();
-    let max_passes = (nx + ny + nz).max(64);
-    for _pass in 0..max_passes {
-        let mut changed = false;
-        for z in 0..(nz - 1) {
-            for y in 0..(ny - 1) {
-                for x in 0..(nx - 1) {
-                    if repair_cell(g, x, y, z) != 0 {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
 }
 
 /// Cell key -> `(x, y, z)`.

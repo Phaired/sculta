@@ -58,6 +58,12 @@ top = box(1.2, 0.6, 0.03) | mat("oak", tex="oak.ftex", tile=0.6, along="long")
 
 The feature is **opt-in** (Cargo feature `tex`). Without it, Sculta builds and behaves exactly as upstream, and `mat(tex=…)` falls back to a flat colour. It adds no external crate: the PNG, JPEG and deflate codecs and the thread pool live in `sculta-tex`, which depends on `sculta-core` and `serde_json` only, like the upstream crates.
 
+### Image textures too
+
+Upstream's image textures (v0.5.1) work next to `.ftex`: `mat("label", texture="label.png", emissive_texture="glow.png")` embeds the PNG or JPEG in the GLB. One scene can mix both; a single material takes either `tex=` or `texture=`, not both.
+
+This fork follows upstream [v0.5.1](https://github.com/wrong-nebula/sculta): the 20-format converter (`sculta convert`), `assert` contracts, 2D sketches, `repair()`, diagnostic render modes and the rest are described in the [CLI reference](docs/reference/cli.md) and the [language reference](docs/reference/language-and-formats.md).
+
 ## The palette
 
 <p align="center">
@@ -571,7 +577,7 @@ One agent per object models it from scratch with the `sculta` CLI, renders it an
 | Muse Ember 1.1 (free) | goal + done criteria + `--verdict` | 10.8 M | 8.0 | 7.3 | $0 |
 
 - **The free model is level with Opus** on this set. Opus is about twice as fast per object.
-- **Give the goal, not the steps.** The same model used 35% fewer tokens with a brief that states the goal and when it is done, plus the one-line `eval --verdict` loop, for the same scores. That brief is the default in [`AGENTS.md`](AGENTS.md#3-agent-brief-and-loop) and [`SKILL.md`](SKILL.md).
+- **Give the goal, not the steps.** The same model used 35% fewer tokens with a brief that states the goal and when it is done, plus the one-line `eval --verdict` loop, for the same scores. That brief is the default in [`AGENTS.md`](AGENTS.md#3-agent-brief-and-loop) and [`SKILL.md`](skills/sculta/SKILL.md).
 - **How far to trust the judge:** re-scoring the same 10 final renders moved its notes by 0.35 (fidelity) and 0.20 (quality) on average, at most 1 point. Adding an automatic close-up of the most detailed area (`juge3`) moved some objects beyond that: the slot machine 6.3 → 9 (its text becomes readable), the teapot's quality 7.8 → 6 (facets visible up close). Means 7.9/7.3 → 8.2/7.3. Later replays use `juge3`.
 - **`bulge` and `+` on lists, replayed with `juge3`** (5 objects, too few to conclude): no agent wrote `bulge(` although it was in the spec and the brief, and the armchair dropped 6.5/5.5 → 5/5 ("a faceted cube instead of a rounded club chair"). The spec line now says what it is for (club chair, cushion, barrel) with a one-line example. The `+` replay cut tokens by 42% on the roulette and slot machine; the roulette rose 7/7 → 8/8 with no failed eval (5 before), the slot machine fell 9/8 → 7.5/4.5: its agent drew a 16 cm "777" in `text3d`, whose 5×7 pixel font showed its steps at that size; glyphs are now smooth outlines of that font.
 - **`bulge` once agents actually see it** (the bench briefs had embedded a stale copy of the spec; it is now the live `sculta spec`): the armchair agent used `bulge` in 10 of its 13 drafts, scored 7.5/8 (6.5/5.5 before; one object, judge ±1) and 1.88M tokens (1.53M). Its last body dropped `bulge` after two engine failures: a union of separately bulged boxes pinched, and `union([...]) | bulge()` folded through 1 cm steps that subdivision had filled densely. The swell is now solved per unit length, not per vertex, and that script runs. The stump agent never used `bulge` (8/6, 8.5/7 before).
@@ -607,7 +613,7 @@ One agent per object models it from scratch with the `sculta` CLI, renders it an
 
 ## About this fork
 
-This branch (`main` of the fork, kept identical to `showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. The work is proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
+This branch (`main` of the fork, kept identical to `showcase`) is a snapshot of [`feat/textures`](https://github.com/Phaired/sculta/tree/feat/textures) plus this page and its images; the PR branch has moved on since. It also contains upstream v0.5.1. The work was proposed upstream in [wrong-nebula/sculta#335](https://github.com/wrong-nebula/sculta/pull/335) (design: [#334](https://github.com/wrong-nebula/sculta/issues/334)). For everything else Sculta does (modelling language, MCP server, CAD export, benchmarks), see the [upstream README](https://github.com/wrong-nebula/sculta#readme) and [`AGENTS.md`](AGENTS.md).
 
 ### Also on this fork
 

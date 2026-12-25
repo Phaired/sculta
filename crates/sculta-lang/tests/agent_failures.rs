@@ -21,7 +21,7 @@ fn a_smooth_tube_that_turns_tighter_than_its_radius_still_builds() {
 #[test]
 fn a_bevel_too_wide_for_its_edges_names_a_width_that_fits() {
     let shell = "def band(rxo,ryo,cy,rxi,ryi)=[(rxo*cos(rad(-40+260*i/32)),cy+ryo*sin(rad(-40+260*i/32))) for i in range(33)]+[(rxi*cos(rad(220-260*i/32)),cy+ryi*sin(rad(220-260*i/32))) for i in range(33)]\n\
-        s=loft([(0.10,band(0.44,0.45,-0.06,0.27,0.29)),(0.35,band(0.45,0.46,-0.055,0.28,0.30)),(0.60,band(0.45,0.46,-0.04,0.28,0.30)),(0.76,band(0.435,0.445,-0.025,0.29,0.305)),(0.805,band(0.405,0.415,-0.015,0.305,0.325))],segs=66) | bulge(0.012) | bevel(top_rim,W,segs=2)";
+        s=loft([(0.10,band(0.44,0.45,-0.06,0.27,0.29)),(0.35,band(0.45,0.46,-0.055,0.28,0.30)),(0.60,band(0.45,0.46,-0.04,0.28,0.30)),(0.76,band(0.435,0.445,-0.025,0.29,0.305)),(0.805,band(0.405,0.415,-0.015,0.305,0.325))],segs=66) | bulge(0.012) | bevel(all,W,segs=2)";
     let err = eval(&shell.replace('W', "0.035")).expect_err("too wide");
     let w = err
         .split("use width=")
@@ -223,7 +223,7 @@ fn a_comprehension_unpacks_without_parentheses() {
     let body = |t: &str| t.lines().skip(1).collect::<Vec<_>>().join("\n");
     assert_eq!(body(&ok.text), body(&same.text));
     let err = eval("f = [a for a, z in [(1, 2, 3)]]").unwrap_err();
-    assert!(err.contains("2-tuple"), "{err}");
+    assert!(err.contains("has 3 values, expected 2"), "{err}");
 }
 
 #[test]

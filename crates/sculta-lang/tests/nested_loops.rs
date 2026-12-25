@@ -97,8 +97,8 @@ p = box(L[0] / 10, L[-1][2], L[2][-3] + L[1] / 20)
     );
     assert_eq!(size(&s, "p"), (1.0, 3.0, 2.0));
     assert!(err("L = [1, 2]\np = box(L[2], 1, 1)").contains("out of range"));
-    assert!(err("L = [1, 2]\np = box(L[0.5], 1, 1)").contains("whole number"));
-    assert!(err("x = 3\np = box(x[0], 1, 1)").contains("can be indexed"));
+    assert!(err("L = [1, 2]\np = box(L[0.5], 1, 1)").contains("must be an integer"));
+    assert!(err("x = 3\np = box(x[0], 1, 1)").contains("cannot index into number"));
 }
 
 #[test]
@@ -141,15 +141,15 @@ p = box(x, y, 1)
 #[test]
 fn limits_and_errors() {
     // per-clause cap still applies
-    assert!(err("xs = [i for i in range(513)]").contains("exceeds limit"));
+    assert!(err("xs = [i for i in range(2049)]").contains("exceeds limit"));
     // the total bounds the product of nested clauses
     assert!(err("xs = [(a, b) for a in range(300) for b in range(300)]").contains("total list comprehension"));
-    assert!(err("xs = [a for (a, b) in [(1, 2, 3)]]").contains("unpack"));
-    assert!(err("xs = [a for a in 3]").contains("expected range(...) or a list"));
+    assert!(err("xs = [a for (a, b) in [(1, 2, 3)]]").contains("has 3 values, expected 2"));
+    assert!(err("xs = [a for a in 3]").contains("expected 'range(...)' or list"));
     assert!(err("xs = [a for a in range(3) if]").contains("missing condition"));
     assert!(err("xs = [a for a in range(3)").contains("']'"));
-    let many = format!("xs = [1 for a in [1]{}]", " if 1".repeat(5000));
-    assert!(err(&many).contains("clauses"));
+    let many = format!("xs = [1 for a in [1]{}]", " for b in [1]".repeat(5000));
+    assert!(err(&many).contains("nest"));
 }
 
 #[test]
@@ -190,13 +190,14 @@ fn modulo_floor_and_friends() {
 fn list_helpers() {
     let s = run("xs = concat([1, 2], [3], [])\np = box(len(xs), xs[-1], len(\"abcd\"))");
     assert_eq!(size(&s, "p"), (3.0, 3.0, 4.0));
-    assert!(err("p = box(len([1] + [2]), 1, 1)").contains("concat"));
-    assert!(err("xs = concat([1], 2)").contains("must be a list"));
+    let s = run("p = box(len([1] + [2]), 1, 1)");
+    assert_eq!(size(&s, "p"), (2.0, 1.0, 1.0));
+    assert!(err("xs = concat([1], 2)").contains("expects list arguments"));
 }
 
 #[test]
 fn user_defs_shadow_the_new_helpers() {
-    let s = run("def len(x) = 2\np = box(floor(1.2) + 4, len([1, 2, 3]), 1)");
+    let s = run("def linspace(x) = 2\np = box(floor(1.2) + 4, linspace([1, 2, 3]), 1)");
     assert_eq!(size(&s, "p"), (5.0, 2.0, 1.0));
     // floor is an upstream built-in: it cannot be redefined
     assert!(err("def floor(x) = 5").contains("built-in"));
@@ -237,8 +238,7 @@ fn and_or_skip_errors_when_the_left_side_decides() {
 #[test]
 fn comparison_errors() {
     assert!(err("p = box(1, 1, 1) == box(1, 1, 1)").contains("meshes cannot be compared"));
-    assert!(err("x = \"a\" < \"b\"").contains("numbers only"));
-    assert!(err("x = 3 and box(1, 1, 1)").contains("expected bool"));
+    assert!(err("x = \"a\" < \"b\"").contains("not valid for strings"));
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn conditional_expression_is_lazy() {
     // right-associative chain, inside a comprehension body, and inside a filter
     let s = run("xs = [1 if i % 2 == 0 else 3 for i in range(4)]\np = box(xs[0], xs[1], 4 if 0 else 2 if 1 else 3)");
     assert_eq!(size(&s, "p"), (1.0, 3.0, 2.0));
-    let s = run("xs = [i for i in range(6) if i > 1 if i < 4 else False]\np = box(len(xs), 1, 1)");
+    let s = run("xs = [i for i in range(6) if (i > 1 if i < 4 else False)]\np = box(len(xs), 1, 1)");
     assert!(close(size(&s, "p").0, 2.0));
     // inside a keyword argument
     let s = run("p = box(1, 1, 1) | move(0, 0, 1 if 2 > 1 else 0)");
@@ -273,7 +273,8 @@ fn power_text_slices_membership() {
     assert_eq!(size(&s, "p"), (2.0, 2.0, 3.0));
     let s = run("s = \"N\" + str(7) + \"!\"\np = box(len(s), len(\"abcdef\"[1:-1]), len(s[::-1]))");
     assert_eq!(size(&s, "p"), (3.0, 4.0, 3.0));
-    assert!(err("p = box(len(\"a\" + 1), 1, 1)").contains("str(n)"));
+    let s = run("p = box(len(\"a\" + 1), 1, 1)");
+    assert_eq!(size(&s, "p"), (2.0, 1.0, 1.0));
     let s = run("xs = [0, 1, 2, 3, 4, 5]\np = box(len(xs[1:4]), xs[::-1][0], sum(xs[-2:]))");
     assert_eq!(size(&s, "p"), (3.0, 5.0, 9.0));
     let s = run("xs = [0, 1, 2, 3, 4, 5]\np = box(len(xs[::2]), xs[4:1:-1][0], len(xs[10:]) + 1)");
