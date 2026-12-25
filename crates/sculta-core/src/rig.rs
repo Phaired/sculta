@@ -227,7 +227,7 @@ pub fn apply_rig(
                     group_of.entry(p.clone()).or_insert(i);
                     p
                 } else {
-                    prefix.clone()
+                    prefix
                 };
                 if let Some(ch) = n["children"].as_array() {
                     for c in ch.iter().filter_map(|v| v.as_u64()) {

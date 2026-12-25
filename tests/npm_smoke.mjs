@@ -155,10 +155,10 @@ section(flange, 0.0)
   const materialSession = engine.createSession();
   try {
     materialSession.eval('a = box(1,1,1) | mat("wood", color=(1,0,0))');
-    const conflict = materialSession.eval('b = box(1,1,1,at=(2,0,0)) | mat("wood")', { strict: true });
-    assert.equal(conflict.warnings.filter(w => w.includes('mat("wood")')).length, 1);
-    const fixed = materialSession.eval('b = b | mat("wood", color=(1,0,0))');
-    assert.ok(!fixed.warnings.some(w => w.includes('mat("wood")')));
+    const reused = materialSession.eval('b = box(1,1,1,at=(2,0,0)) | mat("wood")', { strict: true });
+    assert.ok(!reused.warnings.some(w => w.includes("mat(")));
+    const unknown = materialSession.eval('c = box(1,1,1,at=(4,0,0)) | mat("ghost")', { strict: true });
+    assert.equal(unknown.warnings.filter(w => w.includes("mat 'ghost' has no definition")).length, 1);
   } finally {
     materialSession.free();
   }

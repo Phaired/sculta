@@ -79,10 +79,6 @@ fn neighbourhood(m: &PolyMesh, z: f64) -> Neigh {
     (layer, fixed, around)
 }
 
-#[expect(
-    clippy::needless_range_loop,
-    reason = "the face loops index both the faces and the layer flags computed before the cut"
-)]
 fn insert_one(
     m: &mut PolyMesh,
     a: (f64, f64),
