@@ -1,6 +1,6 @@
 //! Behaviour freeze for `remesh_voxel`: the Surface Nets core it shares with `smooth_boolean`
 //! was extracted into `contour.rs`; the remesh output must stay bit-identical. The hashes below
-//! were recorded on the code before the extraction.
+//! are those of upstream v0.5.1, whose remesh this fork shares unchanged.
 use sculta_core::boolean::{boolean_op, BoolOp};
 use sculta_core::math::Vec3;
 use sculta_core::mesh::PolyMesh;
@@ -94,15 +94,15 @@ fn remesh_voxel_output_is_frozen() {
         println!("(\"{name}\", 0x{h:016x}),");
     }
     let expected: &[(&str, u64)] = &[
-        ("sphere", 0x129c_d82a_53ff_20ed),
-        ("box", 0x0942_e066_b21d_114e),
-        ("torus", 0x6a8d_9868_72ad_997b),
-        ("edge_pair", 0x969a_e3e1_4586_4549),
-        ("cyl_tilted", 0x81cb_28a8_9826_f4bd),
-        ("box_minus_sphere", 0x0f05_9d45_3bee_a0b3),
-        ("sphere_auto", 0xe4a3_3b92_927d_bb60),
-        ("sphere_capped", 0x392c_2e08_428d_4a1e),
-        ("thin_diag", 0xb471_affa_e2fe_cacd),
+        ("sphere", 0x8998e059a16dbf04),
+        ("box", 0x0942e066b21d114e),
+        ("torus", 0xd45cad13fe82f3ac),
+        ("edge_pair", 0x969ae3e145864549),
+        ("cyl_tilted", 0xa73d81dcb50b23d4),
+        ("box_minus_sphere", 0xd23b5e50559a7fe4),
+        ("sphere_auto", 0xb34464e68dd4732f),
+        ("sphere_capped", 0x4169c06adb0b600c),
+        ("thin_diag", 0xb471affae2fecacd),
     ];
     assert_eq!(got.len(), expected.len());
     for ((n, h), (en, eh)) in got.iter().zip(expected) {

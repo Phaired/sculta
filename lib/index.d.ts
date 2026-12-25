@@ -130,6 +130,8 @@ export interface ScultaFeaturesResult {
 
 export interface ScultaObservation {
   ok: boolean;
+  /** A shifted Boolean was accepted in the current scene history. Undo and rollback restore this flag. */
+  boolean_approximate: boolean;
   elapsed_ms: number;
   parts: Record<string, ScultaInvariants>;
   diff: string;
@@ -145,7 +147,7 @@ export interface LoadScultaOptions {
 export interface SessionEvalOptions {
   /** Modeling notation: `"pipe"` (default) or `"compact"`. */
   dialect?: ScultaDialect;
-  /** Roll back automatically if strict manifold/invariant checks fail (default `true`). */
+  /** Roll back on strict manifold/invariant checks or known Boolean perturbation (default `true`). */
   strict?: boolean;
   /** Model unit (`m|cm|mm|um|in|ft`; defaults to current scene unit / `"m"`). */
   unit?: ScultaUnit | string;
@@ -157,14 +159,16 @@ export interface EvalOptions extends SessionEvalOptions {
 }
 
 export interface ExportOptions extends EvalOptions {
-  /** Named part to export (defaults to the last assigned part). */
+  /** Named part to export (defaults to the last assigned part). Cannot be combined with scene: true. */
   part?: string;
-  /** Combine/export all named scene parts instead of only the last part (`.glb`, `.png`, `.svg`). */
+  /** Export all named scene parts. Omit `part` when this is true. */
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
   /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`). */
   view?: ScultaRenderView | string;
+  /** Diagnostic render mode for PNG renders (`shaded|section|wire|scale`, default `"shaded"`). */
+  mode?: "shaded" | "section" | "wire" | "scale" | string;
 }
 
 export interface EngineSpecOptions {
@@ -197,7 +201,7 @@ export class ScultaSession {
   /** Return revision & render/export staleness status. */
   syncStatus(): ScultaSyncStatus;
   /** Run deterministic Layer A geometric craftsmanship lint & assembly contact graph. */
-  lint(opts?: { includeRawBox?: boolean }): ScultaLintReport;
+  lint(opts?: { includeRawBox?: boolean; profile?: "general" | "mechanical" | "print" | "visual" }): ScultaLintReport;
   /** Copy-on-write snapshot control: `checkpoint`, `rollback`, `undo`, or `reset`. */
   tx(action: "checkpoint" | "rollback" | "undo" | "reset", tag?: string): string;
   /** Export a part to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, or `.png` bytes. */
@@ -213,6 +217,12 @@ export class ScultaSession {
     view?: ScultaView | string;
     scene?: boolean;
     markRendered?: boolean;
+    /** Write RGBA pixels on a transparent background. Defaults to false. */
+    transparent?: boolean;
+    /** Draw view names and quad dividers. Defaults to true. */
+    labels?: boolean;
+    /** Diagnostic render mode (`shaded|section|wire|scale`). Defaults to `"shaded"`. */
+    mode?: "shaded" | "section" | "wire" | "scale" | string;
   }): Uint8Array;
   /** Record that the current scene revision has been visually rendered (e.g. after writing a PNG). */
   markRendered(): void;
@@ -231,7 +241,7 @@ export class ScultaEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex|lang`). */
+  /** Return an on-demand domain spec (`patterns|deform|curves|uv|remesh|scene|stdlib|limits|rig|organic|tex|lang`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): ScultaSession;
@@ -241,7 +251,7 @@ export class ScultaEngine {
 export function loadSculta(wasmSource?: WasmSource, opts?: LoadScultaOptions): Promise<ScultaEngine>;
 /** One-shot helper: evaluate a script and return the parsed Observation. */
 export function evalPipe(code: string, opts?: EvalOptions): Promise<ScultaObservation>;
-/** One-shot helper: evaluate a script and export binary bytes. */
+/** Exports bytes only if no known Boolean shift occurred. Use a session to review approximations. */
 export function exportMesh(
   code: string,
   format?: ScultaExportFormat,
@@ -253,5 +263,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`deform|curves|uv|remesh|scene|tex|lang`). */
+/** Return an on-demand domain spec (`patterns|deform|curves|uv|remesh|scene|stdlib|limits|rig|organic|tex|lang`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;

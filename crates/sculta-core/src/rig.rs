@@ -282,6 +282,14 @@ pub fn apply_rig(
             }
         }
 
+        // Where the export already placed each group (`group(..., pivot=)`), summed down the path.
+        let mut placed: BTreeMap<String, [f64; 3]> = BTreeMap::new();
+        for (path, &i) in &group_of {
+            let up = path.rsplit_once('/').and_then(|(pp, _)| placed.get(pp).copied()).unwrap_or([0.0; 3]);
+            let t = read_translation(&root["nodes"][i]);
+            placed.insert(path.clone(), [0, 1, 2].map(|c| up[c] + t[c]));
+        }
+
         // 3. World pivot (glTF space) of every group: its own, else inherited from its parent group.
         let mut world: BTreeMap<String, [f64; 3]> = BTreeMap::new();
         for path in group_of.keys() {
@@ -290,7 +298,11 @@ pub fn apply_rig(
                 .groups
                 .get(path)
                 .and_then(|g| g.pivot)
-                .map(|p| to_gltf_point(p, yup, k));
+                .map(|p| to_gltf_point(p, yup, k))
+                .or_else(|| {
+                    let (i, own) = (group_of[path], placed[path]);
+                    root["nodes"][i].get("translation").map(|_| own)
+                });
             let inherited = path
                 .rsplit_once('/')
                 .and_then(|(pp, _)| world.get(pp).copied())
@@ -317,8 +329,8 @@ pub fn apply_rig(
             if let Some(path) = path_of.get(&i) {
                 set_translation(&mut root["nodes"][i], sub3(world[path], wp));
             } else {
-                let t = read_translation(&root["nodes"][i]);
-                set_translation(&mut root["nodes"][i], sub3(t, wp));
+                let (t, was) = (read_translation(&root["nodes"][i]), placed[ppath]);
+                set_translation(&mut root["nodes"][i], [0, 1, 2].map(|c| t[c] + was[c] - wp[c]));
             }
         }
 
@@ -329,7 +341,12 @@ pub fn apply_rig(
             // Every vector here is in glTF space (Y-up, metres), like the node itself and the
             // joint axis; the `*_script` copies keep the script's own frame (Z-up, script units).
             let r6 = |v: [f64; 3]| v.map(|c| (c * 1e6).round() / 1e6);
-            if let Some(pv) = g.pivot {
+            let pv = g.pivot.or_else(|| {
+                let [x, y, z] = world[path];
+                let p = if yup { Vec3::new(x, -z, y) } else { Vec3::new(x, y, z) };
+                (p.len() > 1e-9).then(|| p * (1.0 / k))
+            });
+            if let Some(pv) = pv {
                 s["pivot"] = serde_json::json!(r6(world[path]));
                 s["pivot_script"] = serde_json::json!([pv.x, pv.y, pv.z]);
             }

@@ -256,7 +256,7 @@ fn tex_topic_is_served_and_listed() {
     assert!(t.len() < 1700, "tex topic must stay compact (~350 o200k tokens), got {} bytes", t.len());
     assert!(sculta_lang::SPEC_PIPE.contains("tex(mat tex=)"), "base spec lists the tex topic");
     let err = spec_topic("nope").unwrap_err();
-    assert!(err.contains("scene, tex"), "{err}");
+    assert!(err.contains(", tex,"), "{err}");
 }
 
 #[path = "../../../grammar/gbnf_check.rs"]

@@ -18,27 +18,178 @@ const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version;
 
+const SPEC_RESOURCE_TOPICS = [
+  ["patterns", "Multi-part hero prop decomposition, contoured profiles, and visual refinement"],
+  ["deform", "Deform, solidify, map_surface, noise displacement, and smooth SDF booleans"],
+  ["curves", "2D sketches, 2D booleans, bezier/NURBS paths, and sweeps"],
+  ["uv", "Smooth normals, MikkTSpace/radial tangents, LSCM UVs, and vcolor"],
+  ["normals", "Smooth normals, tangents, UVs, and vertex color baking"],
+  ["remesh", "Voxel remesh, topology repair, plane bisect, and asset load"],
+  ["scene", "Multi-part hierarchy, assertions, lint intents, and instancing"],
+];
+
+function buildPromptsList() {
+  return [
+    {
+      name: "print-ready-part",
+      description:
+        "Design and verify a watertight 3D-printable part in mm with wall-thickness, lint, and .3mf/.png output.",
+      arguments: [
+        { name: "part", description: "Optional part description or name", required: false },
+      ],
+    },
+    {
+      name: "visual-review",
+      description:
+        "Inspect geometry invariants/features and render multi-angle quad, iso, and cutaway section previews.",
+      arguments: [{ name: "part", description: "Optional target part name", required: false }],
+    },
+    {
+      name: "assembly-check",
+      description:
+        "Verify a multi-part assembly with clearance/grounded/connected assertions, full lint, and scene export.",
+      arguments: [
+        { name: "parts", description: "Optional comma-separated part names", required: false },
+      ],
+    },
+  ];
+}
+
+function getPrompt(name, args) {
+  const target = (key, fallback) => {
+    const v = args && typeof args[key] === "string" ? args[key].trim() : "";
+    return v.length > 0 ? v : fallback;
+  };
+  if (name === "print-ready-part") {
+    const part = target("part", "the target part");
+    return {
+      ok: true,
+      result: {
+        description: "Build and verify a 3D-printable part in millimetres",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Design ${part} in Sculta-Pipe using units("mm"). Enforce strict=true, verify WT=ok NM=0 B=0 and wall thickness via inspect(part=..., lint=true), and export both a studio preview PNG and a .3mf file in one eval(out=[...]) call.`,
+            },
+          },
+        ],
+      },
+    };
+  }
+  if (name === "visual-review") {
+    const part = target("part", "the current scene");
+    return {
+      ok: true,
+      result: {
+        description: "Render diagnostic views and inspect invariants/features",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Inspect ${part} with inspect(lint=true), render a quad shaded preview and a section cutaway (mode="section") via export(paths=[...]), and verify dimensions, features, and visual symmetry before final export.`,
+            },
+          },
+        ],
+      },
+    };
+  }
+  if (name === "assembly-check") {
+    const parts = target("parts", "all named parts");
+    return {
+      ok: true,
+      result: {
+        description: "Audit multi-part assembly contacts, clearances, and scene export",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Verify ${parts} as a multi-part assembly: check grounded(), connected(), and clearance() assertions, run inspect(lint=true) to confirm zero unintended PART_INTERSECTION or GRAZING_GAP findings, and export/render with scene=true.`,
+            },
+          },
+        ],
+      },
+    };
+  }
+  return {
+    ok: false,
+    message: `unknown prompt '${name}' (valid: print-ready-part, visual-review, assembly-check)`,
+  };
+}
+
+function buildResourcesList() {
+  return [
+    {
+      uri: "sculta://spec",
+      name: "Sculta-Pipe compact specification",
+      description: "Compact zero-shot Sculta-Pipe language reference",
+      mimeType: "text/plain",
+    },
+    ...SPEC_RESOURCE_TOPICS.map(([topic, description]) => ({
+      uri: `sculta://spec/${topic}`,
+      name: `Sculta-Pipe topic: ${topic}`,
+      description,
+      mimeType: "text/plain",
+    })),
+  ];
+}
+
+function readResource(uri, specPipe, engine) {
+  if (uri === "sculta://spec") {
+    return {
+      ok: true,
+      result: {
+        contents: [{ uri, mimeType: "text/plain", text: specPipe }],
+      },
+    };
+  }
+  if (typeof uri === "string" && uri.startsWith("sculta://spec/")) {
+    const topic = uri.slice("sculta://spec/".length);
+    if (SPEC_RESOURCE_TOPICS.some(([t]) => t === topic)) {
+      return {
+        ok: true,
+        result: {
+          contents: [{ uri, mimeType: "text/plain", text: engine.specTopic(topic) }],
+        },
+      };
+    }
+  }
+  const valid = ["sculta://spec", ...SPEC_RESOURCE_TOPICS.map(([t]) => `sculta://spec/${t}`)];
+  return {
+    ok: false,
+    message: `unknown resource URI '${uri}' (valid: ${valid.join(", ")})`,
+  };
+}
+
 function buildToolsSchema(specPipe) {
   return [
     {
       name: "eval",
-      description: `Run Sculta-Pipe (strict=true default auto-rolls back; auto-lints; out[] exports + inline PNG).\n${specPipe}`,
+      description: `Run Sculta-Pipe (strict=true auto-rolls back; auto-lints; out[] exports; inline=false skips PNG embed).\n${specPipe}`,
       inputSchema: {
         type: "object",
         properties: {
           code: { type: "string" },
-          strict: { type: "boolean" },
+          inline: { type: "boolean" },
           out: {
             type: "array",
             items: { type: "string" },
-            description: "Export/render paths (.png returns inline).",
+            description: "Export/render paths.",
           },
           part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer" },
+          strict: { type: "boolean" },
           view: {
             type: "string",
             enum: ["quad", "front", "back", "right", "left", "top", "iso"],
+          },
+          mode: {
+            type: "string",
+            enum: ["shaded", "section", "wire", "scale"],
           },
         },
         required: ["code"],
@@ -50,19 +201,19 @@ function buildToolsSchema(specPipe) {
       inputSchema: {
         type: "object",
         properties: {
+          lint: { type: "boolean" },
+          part: { type: "string" },
           topic: {
             type: "string",
-            enum: ["deform", "curves", "uv", "normals", "remesh", "scene", "tex", "lang"],
+            enum: ["patterns", "deform", "curves", "uv", "normals", "remesh", "scene", "stdlib", "limits", "rig", "organic", "tex", "lang"],
             description: "Spec topic.",
           },
-          part: { type: "string" },
-          lint: { type: "boolean" },
         },
       },
     },
     {
       name: "tx",
-      description: "CoW snapshot (eval strict=true already auto-rolls back errors).",
+      description: "CoW snapshot (eval strict=true auto-rolls back errors).",
       inputSchema: {
         type: "object",
         properties: {
@@ -74,16 +225,18 @@ function buildToolsSchema(specPipe) {
     },
     {
       name: "export",
-      description: "Export .glb/.step/.3mf/.stl/.obj/.svg/.blend/.png (PNGs return inline).",
+      description: "Export .glb/.step/.3mf/.stl/.obj/.svg/.blend/.png (inline=false skips PNG embed).",
       inputSchema: {
         type: "object",
         properties: {
+          inline: { type: "boolean" },
+          part: { type: "string" },
           path: { type: "string" },
           paths: { type: "array", items: { type: "string" } },
-          part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer", description: "PNG px." },
           view: { type: "string", description: "quad|front|back|right|left|top|iso" },
+          mode: { type: "string", enum: ["shaded", "section", "wire", "scale"] },
         },
       },
     },
@@ -169,15 +322,16 @@ function realPath(p, hops = 0) {
 // Empty = unrestricted (previous behaviour).
 const ROOTS = parseRoots(process.argv.slice(2), process.env.SCULTA_MCP_ROOT);
 
-function assertInsideRoots(p, what) {
-  if (!ROOTS.limited) return;
-  const real = realPath(p);
-  if (
+function insideRoots(real) {
+  return (
     real !== null &&
     ROOTS.dirs.some((root) => real === root || real.startsWith(root.endsWith(sep) ? root : root + sep))
-  ) {
-    return;
-  }
+  );
+}
+
+function assertInsideRoots(p, what) {
+  if (!ROOTS.limited) return;
+  if (insideRoots(realPath(p))) return;
   if (ROOTS.dirs.length === 0) throw new Error(`${what} '${p}' refused: no --root folder could be resolved`);
   throw new Error(`${what} '${p}' is outside the allowed --root folder(s): ${ROOTS.dirs.join(", ")}`);
 }
@@ -243,6 +397,30 @@ function collectExportPaths(args) {
   return out;
 }
 
+const ARG_KINDS = {
+  boolean: ["a boolean", (v) => typeof v === "boolean"],
+  string: ["a string", (v) => typeof v === "string"],
+  size: ["an integer", Number.isInteger],
+};
+
+/**
+ * An optional argument: absent or null is undefined; any other value must be of `kind`, so
+ * `"scene": "true"` is an error instead of quietly meaning the default (as in the native server).
+ */
+function optArg(args, key, kind) {
+  const v = args?.[key];
+  if (v == null) return undefined;
+  const [what, ok] = ARG_KINDS[kind];
+  if (!ok(v)) throw new Error(`'${key}' must be ${what}, got ${JSON.stringify(v)}`);
+  return v;
+}
+
+/** A non-empty trimmed string, or undefined. */
+function optStr(args, key) {
+  const s = optArg(args, key, "string")?.trim();
+  return s ? s : undefined;
+}
+
 function pngDimensions(bytes, fallback) {
   if (
     bytes instanceof Uint8Array &&
@@ -262,24 +440,25 @@ function pngDimensions(bytes, fallback) {
   return [fallback, fallback];
 }
 
-async function exportSinglePath(session, p, { part, isScene, size, view }) {
+async function exportSinglePath(session, p, { part, isScene, size, view, mode = "shaded" }) {
   const parent = dirname(p);
   if (parent && parent !== ".") {
     await mkdir(parent, { recursive: true });
   }
   const ext = extname(p).replace(/^\./, "").toLowerCase();
+  const modeTag = mode === "shaded" ? "" : ` [${mode}]`;
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
     if (ext === "png") {
       const t0 = performance.now();
       const deferMark = typeof session.canMarkRendered === "function" && session.canMarkRendered();
-      const bytes = session.exportViewPngBytes({ size, view, scene: true, markRendered: !deferMark });
+      const bytes = session.exportViewPngBytes({ size, view, mode, scene: true, markRendered: !deferMark });
       await writeFile(p, bytes);
       if (deferMark) session.markRendered();
       const [w, h] = pngDimensions(bytes, size);
       const ms = performance.now() - t0;
       return [
-        `OK rendered ${w}x${h} scene ${view} preview '${p}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
+        `OK rendered ${w}x${h} scene ${view}${modeTag} preview '${p}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
         bytes,
       ];
     }
@@ -306,12 +485,12 @@ async function exportSinglePath(session, p, { part, isScene, size, view }) {
   const t0 = performance.now();
   if (ext === "png") {
     const deferMark = typeof session.canMarkRendered === "function" && session.canMarkRendered();
-    const bytes = session.exportViewPngBytes({ part, size, view, scene: false, markRendered: !deferMark });
+    const bytes = session.exportViewPngBytes({ part, size, view, mode, scene: false, markRendered: !deferMark });
     await writeFile(p, bytes);
     if (deferMark) session.markRendered();
     const [w, h] = pngDimensions(bytes, size);
     const ms = performance.now() - t0;
-    return [`OK rendered ${w}x${h} ${view} preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
+    return [`OK rendered ${w}x${h} ${view}${modeTag} preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
   }
   if (ext === "blend") {
     await writeBlendFromGlbBytes(session.exportBytes("glb", { part }), p);
@@ -332,13 +511,28 @@ async function exportSinglePath(session, p, { part, isScene, size, view }) {
   ];
 }
 
+function formatOmittedList(omitted, totalOmitted) {
+  if (!Array.isArray(omitted) || omitted.length === 0) return "";
+  if (totalOmitted > omitted.length) {
+    return `${omitted.join(", ")}, ... (+${totalOmitted - omitted.length} more)`;
+  }
+  return omitted.join(", ");
+}
+
 function multiPartSingleExportNote(session, part, isScene) {
   if (isScene || part) return null;
   const sync = session.syncStatus();
   const count = Number(sync.parts ?? 0);
-  if (count <= 1) return null;
-  const last = sync.last_part || "last";
-  return `NOTE: exported last part '${last}' only (parts=${count}); pass scene=true for all parts`;
+  const insts = Number(sync.instances ?? 0);
+  const last = sync.last_part;
+  const totalOmitted = Number(sync.omitted_count ?? (last ? Math.max(0, count - 1) + insts : 0));
+  if (!last || totalOmitted <= 0) return null;
+  const omittedStr = formatOmittedList(sync.omitted_parts, totalOmitted);
+  const suffix = omittedStr ? ` [omitted: ${omittedStr}]` : "";
+  if (insts === 0) {
+    return `NOTE: exported last part '${last}' only (parts=${count}); pass scene=true for all parts${suffix}`;
+  }
+  return `NOTE: exported last part '${last}' only (parts=${count}, instances=${insts}); pass scene=true for all parts${suffix}`;
 }
 
 function consumedHelperExportNote(session, isScene) {
@@ -348,21 +542,101 @@ function consumedHelperExportNote(session, isScene) {
   return `note: scene includes ${helpers.length} consumed helper(s) [${helpers.join(", ")}]; prefix with '_' or del() to omit`;
 }
 
-async function preloadLocalAssets(session, code) {
-  const re = /\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
-  const seen = new Set();
-  for (const m of code.matchAll(re)) {
-    const key = m[1].trim();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    assertInsideRoots(key, "load() path");
-    try {
-      const bytes = await readFile(key);
-      session.insertAsset(key, bytes);
-    } catch {
-      // Let Sculta's own load() report missing/invalid files cleanly
+const MAX_IMPORT_BYTES = 32 * 1024 * 1024;
+
+function stripPipeComments(code) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < code.length) {
+        out += code[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+    } else if (ch === "#") {
+      while (i < code.length && code[i] !== "\n") i++;
+      if (i < code.length) out += "\n";
+    } else {
+      out += ch;
     }
   }
+  return out;
+}
+
+async function preloadLocalAssets(session, code, seen = new Set(), depth = 0) {
+  if (depth > 8) return;
+  const cleaned = stripPipeComments(code);
+  const re = /\b(load|import|load_scene|load_solid|include)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
+  for (const m of cleaned.matchAll(re)) {
+    const fnName = m[1];
+    const key = m[2].trim();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    assertInsideRoots(key, `${fnName}() path`);
+    try {
+      const info = await stat(key);
+      if (!info.isFile() || info.size > MAX_IMPORT_BYTES) continue;
+      const bytes = await readFile(key);
+      session.insertAsset(key, bytes);
+      if (fnName === "include") {
+        await preloadLocalAssets(session, bytes.toString("utf-8"), seen, depth + 1);
+      }
+    } catch {
+      // Let Sculta's own load()/include() report missing/invalid files cleanly
+    }
+  }
+}
+
+const renderViews = new Set(["quad", "all", "front", "f", "back", "b", "right", "r", "left", "l", "top", "t", "iso", "hero"]);
+const renderModes = new Map([
+  ["shaded", "shaded"], ["default", "shaded"], ["studio", "shaded"],
+  ["section", "section"], ["cutaway", "section"], ["cross", "section"],
+  ["wire", "wire"], ["wireframe", "wire"], ["clay", "wire"],
+  ["scale", "scale"], ["ruler", "scale"], ["dim", "scale"], ["dimensioned", "scale"],
+]);
+
+function exportOptions(args, paths) {
+  const part = optStr(args, "part") ?? "";
+  const isScene = optArg(args, "scene", "boolean") ?? false;
+  const inline = optArg(args, "inline", "boolean") ?? true;
+  if (paths.length && part && isScene) throw new Error("Choose 'part' or 'scene=true' for export, not both");
+  const size = optArg(args, "size", "size") ?? 512;
+  const view = optArg(args, "view", "string")?.trim() ?? "quad";
+  const modeRaw = (optArg(args, "mode", "string")?.trim() ?? "shaded").toLowerCase();
+  const mode = renderModes.get(modeRaw);
+  if (!mode) {
+    throw new Error(`unknown render mode '${modeRaw}' (expected shaded|section|wire|scale)`);
+  }
+  if (paths.some((path) => extname(path).toLowerCase() === ".png")) {
+    if (size < 0 || size > 0xffffffff) {
+      throw new Error(`'size' must be a non-negative 32-bit integer, got ${size}`);
+    }
+    if (!renderViews.has(view.toLowerCase())) {
+      throw new Error("'view' must name a preview angle: quad, front, back, right, left, top, or iso");
+    }
+  }
+  return { part, isScene, size, view, mode, inline };
+}
+
+/**
+ * Refuse an argument the tool does not declare, so a typo (`stirct`) or an option the tool
+ * does not have (`camera`) is an error instead of being ignored. Same text as native.
+ */
+function unknownArgumentError(tools, name, args) {
+  const valid = tools.find((t) => t.name === name)?.inputSchema.properties;
+  if (!valid) return null;
+  if (typeof args !== "object" || Array.isArray(args)) return "ERR: tool arguments must be an object";
+  const unknown = Object.keys(args).sort().find((k) => !Object.hasOwn(valid, k));
+  if (unknown === undefined) return null;
+  return `ERR: ${name}: unknown argument '${unknown}' (valid: ${Object.keys(valid).sort().join(", ")})`;
 }
 
 async function handleToolCall(engine, session, name, args) {
@@ -373,7 +647,8 @@ async function handleToolCall(engine, session, name, args) {
       }
       const outPaths = collectEvalOutPaths(args);
       for (const p of outPaths) assertInsideRoots(p, "output path");
-      const strict = args.strict == null ? true : Boolean(args.strict);
+      const { part, isScene, size, view, mode, inline } = exportOptions(args, outPaths);
+      const strict = optArg(args, "strict", "boolean") ?? true;
       await preloadLocalAssets(session, args.code);
       const obs = session.eval(args.code, { strict });
       const lines = [obs.text];
@@ -384,17 +659,12 @@ async function handleToolCall(engine, session, name, args) {
       if (outPaths.length === 0) {
         return [false, lines.join("\n"), []];
       }
-      const part = typeof args.part === "string" ? args.part.trim() : "";
-      const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) && args.size >= 0 ? args.size : 512;
-      const view =
-        typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
       const pngs = [];
       for (const p of outPaths) {
         try {
-          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, mode });
           lines.push(msg);
-          if (pngBytes) pngs.push(pngBytes);
+          if (inline && pngBytes) pngs.push(pngBytes);
         } catch (exportErr) {
           const detail = exportErr instanceof Error ? exportErr.message : String(exportErr);
           const rev = session.syncStatus().rev;
@@ -409,14 +679,16 @@ async function handleToolCall(engine, session, name, args) {
       return [false, lines.join("\n"), pngs];
     }
     if (name === "inspect") {
-      if (typeof args?.topic === "string" && args.topic.trim().length > 0) {
-        return [false, engine.specTopic(args.topic), []];
+      const topic = optStr(args, "topic");
+      const lint = optArg(args, "lint", "boolean") ?? false;
+      const partName = optStr(args, "part");
+      if (topic) {
+        return [false, engine.specTopic(topic), []];
       }
-      if (args?.lint === true) {
+      if (lint) {
         return [false, session.lint().text, []];
       }
-      if (typeof args?.part === "string" && args.part.trim().length > 0) {
-        const partName = args.part.trim();
+      if (partName) {
         const obsText = session.inspectPart(partName);
         const featText = session.features(partName).text;
         return [false, `${obsText}\n${featText}`, []];
@@ -425,25 +697,27 @@ async function handleToolCall(engine, session, name, args) {
       return [false, obs.text, []];
     }
     if (name === "tx") {
-      const action = typeof args?.action === "string" ? args.action : "";
-      const tag = typeof args?.tag === "string" ? args.tag : "";
+      const action = optArg(args, "action", "string") ?? "";
+      const tag = optStr(args, "tag") ?? "";
       const msg = session.tx(action, tag);
       return [false, msg, []];
     }
     if (name === "export") {
       const paths = collectExportPaths(args);
       for (const p of paths) assertInsideRoots(p, "output path");
-      const part = typeof args.part === "string" ? args.part.trim() : "";
-      const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) && args.size >= 0 ? args.size : 512;
-      const view =
-        typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
+      const { part, isScene, size, view, mode, inline } = exportOptions(args, paths);
       const lines = [];
       const pngs = [];
       for (const p of paths) {
-        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
-        lines.push(msg);
-        if (pngBytes) pngs.push(pngBytes);
+        try {
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, mode });
+          lines.push(msg);
+          if (inline && pngBytes) pngs.push(pngBytes);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          lines.push(`ERR: export '${p}' failed: ${detail}`);
+          return [true, lines.join("\n"), []];
+        }
       }
       const note = multiPartSingleExportNote(session, part, isScene);
       if (note) lines.push(note);
@@ -457,7 +731,7 @@ async function handleToolCall(engine, session, name, args) {
   }
 }
 
-async function appendJournal(logPath, recSeq, tool, args, session, isError, text, pngs, ms) {
+async function appendJournal(logPath, recSeq, tool, args, session, isError, text, pngs, ms, isRetry = false) {
   try {
     const parent = dirname(logPath);
     if (parent && parent !== ".") {
@@ -469,6 +743,20 @@ async function appendJournal(logPath, recSeq, tool, args, session, isError, text
     } catch {
       // Ignore if session trapped
     }
+    const argsBytes = Buffer.byteLength(JSON.stringify(args ?? {}), "utf-8");
+    const codeBytes = typeof args?.code === "string" ? Buffer.byteLength(args.code, "utf-8") : 0;
+    const textStr = String(text || "");
+    const respTextBytes = Buffer.byteLength(textStr, "utf-8");
+    let imageBytes = 0;
+    const imageDims = [];
+    if (!isError && Array.isArray(pngs)) {
+      for (const pngBytes of pngs) {
+        if (pngBytes instanceof Uint8Array && pngBytes.length > 0) {
+          imageBytes += pngBytes.length;
+          imageDims.push(pngDimensions(pngBytes, 512));
+        }
+      }
+    }
     const entry = {
       rec: `r${recSeq}`,
       tool,
@@ -479,22 +767,43 @@ async function appendJournal(logPath, recSeq, tool, args, session, isError, text
       stale_export: sync.stale_export,
       images: isError ? 0 : pngs.length,
       args,
-      summary: String(text || "").split("\n")[0] || "",
+      summary: textStr.split("\n")[0] || "",
       text,
+      telemetry: {
+        args_bytes: argsBytes,
+        code_bytes: codeBytes,
+        resp_text_bytes: respTextBytes,
+        image_bytes: imageBytes,
+        image_dims: imageDims,
+        is_retry: Boolean(isRetry),
+      },
     };
     await appendFile(logPath, JSON.stringify(entry) + "\n", "utf-8");
-  } catch {
-    // Non-fatal journal write failure
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
   }
 }
 
 async function runServer() {
-  const logPath = parseLogPath(process.argv.slice(2), process.env.SCULTA_MCP_LOG);
+  let logPath = parseLogPath(process.argv.slice(2), process.env.SCULTA_MCP_LOG);
+  if (ROOTS.dirs.length > 0 && !insideRoots(realPath(process.cwd()))) {
+    // Keep relative logs in the launch folder. Preserve symlinks followed by "..".
+    if (logPath && !isAbsolute(logPath)) logPath = process.cwd() + sep + logPath;
+    try {
+      process.chdir(ROOTS.dirs[0]);
+    } catch (err) {
+      process.stderr.write(`ERR: cannot enter --root '${ROOTS.dirs[0]}': ${err.message}\n`);
+      process.exit(2);
+    }
+  }
   let engine = await loadSculta();
   const specPipe = engine.spec({ dialect: "pipe", gbnf: false });
   const tools = buildToolsSchema(specPipe);
   let session = engine.createSession();
   let recSeq = 0;
+  let journalWarningShown = false;
+  let prevCallFailed = false;
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
@@ -525,7 +834,7 @@ async function runServer() {
         id,
         result: {
           protocolVersion: "2024-11-05",
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, prompts: {}, resources: {} },
           serverInfo: { name: "sculta-mcp", version: VERSION },
         },
       });
@@ -533,18 +842,43 @@ async function runServer() {
       send({ jsonrpc: "2.0", id, result: {} });
     } else if (method === "tools/list") {
       send({ jsonrpc: "2.0", id, result: { tools } });
+    } else if (method === "prompts/list") {
+      send({ jsonrpc: "2.0", id, result: { prompts: buildPromptsList() } });
+    } else if (method === "prompts/get") {
+      const name = typeof req.params?.name === "string" ? req.params.name : "";
+      const got = getPrompt(name, req.params?.arguments ?? {});
+      if (got.ok) {
+        send({ jsonrpc: "2.0", id, result: got.result });
+      } else {
+        send({ jsonrpc: "2.0", id, error: { code: -32602, message: got.message } });
+      }
+    } else if (method === "resources/list") {
+      send({ jsonrpc: "2.0", id, result: { resources: buildResourcesList() } });
+    } else if (method === "resources/read") {
+      const uri = typeof req.params?.uri === "string" ? req.params.uri : "";
+      const read = readResource(uri, specPipe, engine);
+      if (read.ok) {
+        send({ jsonrpc: "2.0", id, result: read.result });
+      } else {
+        send({ jsonrpc: "2.0", id, error: { code: -32602, message: read.message } });
+      }
     } else if (method === "tools/call") {
       const name = req.params?.name ?? "";
       const args = req.params?.arguments ?? {};
       recSeq += 1;
       const t0 = performance.now();
-      const [isError, text, pngs] = await handleToolCall(engine, session, name, args);
+      const argError = unknownArgumentError(tools, name, args);
+      const [isError, text, pngs] = argError
+        ? [true, argError, []]
+        : await handleToolCall(engine, session, name, args);
       if (engine._trapped) {
         engine = await loadSculta(undefined, { fresh: true });
         session = engine.createSession();
       }
+      const isRetry = prevCallFailed && !isError;
+      prevCallFailed = Boolean(isError);
       if (logPath) {
-        await appendJournal(
+        const error = await appendJournal(
           logPath,
           recSeq,
           name,
@@ -553,8 +887,13 @@ async function runServer() {
           isError,
           text,
           pngs,
-          performance.now() - t0
+          performance.now() - t0,
+          isRetry
         );
+        if (error && !journalWarningShown) {
+          journalWarningShown = true;
+          process.stderr.write(`WARN: Sculta could not write the MCP journal '${logPath}': ${error.message}\n`);
+        }
       }
       const content = [{ type: "text", text }];
       if (!isError && Array.isArray(pngs)) {

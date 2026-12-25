@@ -3,11 +3,12 @@
 //! closed 2-manifold with the exact volume, and a certified result must pass the full
 //! self-intersection check from scratch.
 
+use sculta_core::analytic::SurfaceRef;
 use sculta_core::boolean::{boolean_batch, boolean_op, check_self_intersections, BoolOp, OverlapCheck};
 use sculta_core::invariants::MeshInvariants;
 use sculta_core::math::Vec3;
-use sculta_core::mesh::PolyMesh;
-use sculta_core::primitives::{make_box, make_cylinder};
+use sculta_core::mesh::{Material, Pivot, PolyMesh, TangentMode};
+use sculta_core::primitives::{make_box, make_cylinder, make_sphere};
 use std::f64::consts::PI;
 
 /// Deterministic xorshift stream in `[0, 1)`.
@@ -57,6 +58,102 @@ fn assert_closed(m: &PolyMesh, what: &str) -> MeshInvariants {
 
 fn assert_no_self_intersections(m: &PolyMesh, what: &str) {
     assert_eq!(check_self_intersections(&uncertified(m), u64::MAX), OverlapCheck::Clear, "{what}: self-intersects");
+}
+
+fn disjoint_tool_inside_bounds() -> (PolyMesh, PolyMesh) {
+    let mut a = make_sphere(1.0, 16, 8, 0);
+    a.materials.push(Material::default());
+    let accent = a.add_material(Material { name: "accent".into(), color: [0.9, 0.2, 0.1, 1.0], ..Material::default() });
+    for f in a.faces.iter_mut().step_by(2) {
+        f.mat_id = accent;
+    }
+    a.smooth_angle_deg = Some(35.0);
+    a.weighted_normals = true;
+    a.pivot = Some(Pivot::Center);
+    a.set_tangent_mode(Some(TangentMode::Mikk));
+
+    // The box sits in the positive corner of the sphere's AABB, clear of the sphere and with
+    // every positive parity ray pointing away from it. Both patch and classify are empty.
+    let mut b = make_box(0.125, 0.125, 0.125, 0);
+    b.translate(Vec3::splat(0.875));
+    b.materials.push(Material { name: "tool".into(), color: [0.2, 0.3, 0.8, 1.0], ..Material::default() });
+    for f in &mut b.faces {
+        f.colors = vec![[0.4, 0.2, 0.7, 1.0]; f.verts.len()];
+    }
+    (a, b)
+}
+
+#[test]
+fn localized_disjoint_union_preserves_and_remaps_metadata() {
+    let (a, b) = disjoint_tool_inside_bounds();
+    let out = boolean_op(&a, &b, BoolOp::Union, Some("tool"), 7).expect("disjoint union");
+    assert_eq!(assert_closed(&out, "disjoint union").components, 2);
+    assert_eq!(out.materials, [a.materials.as_slice(), b.materials.as_slice()].concat());
+    assert_eq!(out.surfaces, [a.surfaces.as_slice(), b.surfaces.as_slice()].concat());
+    assert_eq!(out.smooth_angle_deg, a.smooth_angle_deg);
+    assert_eq!(out.weighted_normals, a.weighted_normals);
+    assert_eq!(out.pivot, a.pivot);
+    assert_eq!(out.tangent_mode(), a.tangent_mode());
+    assert_eq!(out.faces.len(), a.faces.len() + b.faces.len());
+    let (kept, added) = out.faces.split_at(a.faces.len());
+    for (face, original) in kept.iter().zip(&a.faces) {
+        assert_eq!(face.mat_id, original.mat_id);
+        assert_eq!(face.surface, original.surface);
+    }
+    for (face, tool) in added.iter().zip(&b.faces) {
+        assert_eq!(face.mat_id, a.materials.len() as u16);
+        assert_eq!(face.surface, tool.surface.map(|sr| SurfaceRef::new(a.surfaces.len() as u32 + sr.id, sr.same_sense)));
+        assert_eq!(face.op_id, 7);
+        assert_eq!(face.colors, tool.colors);
+        assert!(face.has_tag("bool:tool"));
+    }
+}
+
+#[test]
+fn localized_disjoint_union_uses_default_slot_for_unmaterialed_tool() {
+    let (a, mut b) = disjoint_tool_inside_bounds();
+    b.materials.clear();
+    for f in &mut b.faces {
+        f.mat_id = 1;
+    }
+    let out = boolean_op(&a, &b, BoolOp::Union, None, 7).expect("disjoint union");
+    assert_eq!(out.materials, a.materials);
+    assert_eq!(out.faces.len(), a.faces.len() + b.faces.len());
+    assert!(out.faces[a.faces.len()..].iter().all(|f| f.mat_id == 0));
+}
+
+#[test]
+fn localized_disjoint_union_prepends_default_slot_for_unmaterialed_base() {
+    let (mut a, b) = disjoint_tool_inside_bounds();
+    a.materials.clear();
+    for f in &mut a.faces {
+        f.mat_id = 0;
+    }
+    let out = boolean_op(&a, &b, BoolOp::Union, None, 7).expect("disjoint union");
+    assert_eq!(out.materials, vec![Material::default(), b.materials[0].clone()]);
+    assert_eq!(out.faces.len(), a.faces.len() + b.faces.len());
+    assert!(out.faces[..a.faces.len()].iter().all(|f| f.mat_id == 0));
+    assert!(out.faces[a.faces.len()..].iter().all(|f| f.mat_id == 1));
+}
+
+#[test]
+fn localized_disjoint_difference_preserves_base_metadata() {
+    let (a, b) = disjoint_tool_inside_bounds();
+    let out = boolean_op(&a, &b, BoolOp::Difference, Some("tool"), 7).expect("disjoint difference");
+    assert_eq!(assert_closed(&out, "disjoint difference").components, 1);
+    assert_eq!(out.materials, a.materials);
+    assert_eq!(out.surfaces, a.surfaces);
+    assert_eq!(out.smooth_angle_deg, a.smooth_angle_deg);
+    assert_eq!(out.weighted_normals, a.weighted_normals);
+    assert_eq!(out.pivot, a.pivot);
+    assert_eq!(out.tangent_mode(), a.tangent_mode());
+    assert_eq!(out.verts, a.verts);
+    assert_eq!(out.faces.len(), a.faces.len());
+    for (face, original) in out.faces.iter().zip(&a.faces) {
+        assert_eq!(face.verts, original.verts);
+        assert_eq!(face.mat_id, original.mat_id);
+        assert_eq!(face.surface, original.surface);
+    }
 }
 
 #[test]

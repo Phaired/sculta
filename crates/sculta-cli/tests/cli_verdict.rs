@@ -34,12 +34,12 @@ fn verdict_ok_names_floating_parts() {
 
 #[test]
 fn verdict_error_carries_line_and_fix() {
-    let (code, out) = run(&["eval", "--verdict", "-"], "a = box(1,1,1)\nxs = [1] + [2]\n");
+    let (code, out) = run(&["eval", "--verdict", "-"], "a = box(1,1,1)\nb = a | bevell(all, 0.1)\n");
     assert_eq!(code, 1);
     let v = json(&out);
     assert_eq!(v["ok"], false);
     assert_eq!(v["line"], 2);
-    assert_eq!(v["fix"], "use concat(a, b)");
+    assert_eq!(v["fix"], "b = a | bevel(all, 0.1)");
 }
 
 #[test]

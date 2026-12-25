@@ -462,12 +462,15 @@ fn row3() -> PolyMesh {
 #[test]
 fn mixed_instance_ids_stay_with_their_copy() {
     let row = row3();
+    // Coplanar tops of copies only inset apart when a texture can tell the copies from each other.
+    let mut textured = row.clone();
+    textured.assign_material(tex_material(), None);
     let top = FaceSelector::parse_simple("top").unwrap();
     let cases: Vec<(&str, PolyMesh)> = vec![
         ("bisect", sculta_core::remesh::bisect_mesh(&row, Vec3::Y, 0.1, true, 3).unwrap()),
         ("extrude", ops::extrude_faces(&row, &top, 0.3, None, 3).unwrap()),
         ("pocket", ops::extrude_faces(&row, &top, -0.1, None, 3).unwrap()),
-        ("inset", ops::inset_faces(&row, &top, 0.1, -0.05, 3).unwrap()),
+        ("inset", ops::inset_faces(&textured, &top, 0.1, -0.05, 3).unwrap()),
         ("bevel_top", ops::bevel_edges(&row, &EdgeSelector::parse_simple("top").unwrap(), 0.05, 2, 3).unwrap()),
         ("shell", ops::shell_solid(&row, 0.05, true, 3).unwrap()),
         ("subsurf", ops::subsurf_catmull_clark(&row.triangulated(), 1, 3)),

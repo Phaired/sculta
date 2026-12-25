@@ -50,6 +50,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cc"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53b4e5299ae8fd0d9e848f3efafd5b4feed729b8c731df9d62375cb1efdc3f4e"
+dependencies = [
+ "find-msvc-tools",
+ "shlex",
+]
+
+[[package]]
 name = "fancy-regex"
 version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -59,6 +69,12 @@ dependencies = [
  "regex-automata",
  "regex-syntax",
 ]
+
+[[package]]
+name = "find-msvc-tools"
+version = "0.1.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "itoa"
@@ -145,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "sculta-cli"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "sculta-lang",
@@ -155,8 +171,9 @@ dependencies = [
 
 [[package]]
 name = "sculta-core"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
+ "cc",
  "serde",
  "serde_json",
  "smallvec",
@@ -164,8 +181,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sculta-fem"
+version = "0.1.0"
+dependencies = [
+ "sculta-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "sculta-lang"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "serde_json",
@@ -173,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "sculta-mcp"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "sculta-lang",
@@ -194,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "sculta-server"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "sculta-lang",
@@ -202,8 +229,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sculta-sheet"
+version = "0.1.0"
+dependencies = [
+ "sculta-core",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "sculta-tex"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "serde_json",
@@ -212,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "sculta-wasm"
-version = "0.4.6"
+version = "0.5.1"
 dependencies = [
  "sculta-core",
  "sculta-lang",
@@ -251,9 +289,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
@@ -261,6 +299,12 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "shlex"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "smallvec"

@@ -1,13 +1,9 @@
-//! Shared Surface Nets core used by `remesh_voxel` and `smooth_boolean`: the exact X/Y/Z scanline
-//! triangle rasterizer of the parity voxelizer, the per-cell manifold repair of the occupancy grid
-//! (every cell's inside and outside corners 6-connected; driven by a dense sweep for remesh and a
-//! sparse worklist for the blend), the cell corner mask and the quad emission. Vertex placement
-//! stays with each caller (scanline snap for remesh, field crossings + Newton for the blend).
+//! Surface Nets core of the smooth booleans: the exact X/Y/Z scanline triangle rasterizer, the
+//! per-cell manifold repair of the occupancy grid (every cell's inside and outside corners
+//! 6-connected, driven by a sparse worklist), the cell corner mask and the quad emission.
 //!
-//! The occupancy lives behind [`OccupancyGrid`] so the remesher keeps its dense `Vec<bool>` while
-//! the smooth boolean uses a bitset over a much larger sparse grid. Node `(x, y, z)` has the
-//! linear index `(z * ny + y) * nx + x`; cell `(x, y, z)` is the cube whose lowest corner is that
-//! node, and is keyed by the same index.
+//! Node `(x, y, z)` has the linear index `(z * ny + y) * nx + x`; cell `(x, y, z)` is the cube
+//! whose lowest corner is that node, and is keyed by the same index.
 
 use smallvec::{smallvec, SmallVec};
 
@@ -16,29 +12,6 @@ pub(crate) trait OccupancyGrid {
     fn dims(&self) -> (usize, usize, usize);
     fn get(&self, i: usize) -> bool;
     fn set_inside(&mut self, i: usize);
-}
-
-/// Dense byte-per-node occupancy (the remesher's grid).
-pub(crate) struct DenseOcc {
-    pub nx: usize,
-    pub ny: usize,
-    pub nz: usize,
-    pub inside: Vec<bool>,
-}
-
-impl OccupancyGrid for DenseOcc {
-    #[inline]
-    fn dims(&self) -> (usize, usize, usize) {
-        (self.nx, self.ny, self.nz)
-    }
-    #[inline]
-    fn get(&self, i: usize) -> bool {
-        self.inside[i]
-    }
-    #[inline]
-    fn set_inside(&mut self, i: usize) {
-        self.inside[i] = true;
-    }
 }
 
 /// Bit-per-node occupancy (the smooth boolean's grid: memory is 1 bit per dense node).
@@ -250,29 +223,6 @@ pub(crate) fn repair_cell<G: OccupancyGrid>(g: &mut G, x: usize, y: usize, z: us
         }
     }
     best_add
-}
-
-/// Dense manifold repair: full `(z, y, x)` sweeps over every cell until a sweep changes nothing.
-/// Monotone interior-only (`false -> true`) repair guarantees termination and keeps the outer
-/// padding layer (`0` and `n-1`) strictly outside.
-pub(crate) fn repair_manifold_dense<G: OccupancyGrid>(g: &mut G) {
-    let (nx, ny, nz) = g.dims();
-    let max_passes = (nx + ny + nz).max(64);
-    for _pass in 0..max_passes {
-        let mut changed = false;
-        for z in 0..(nz - 1) {
-            for y in 0..(ny - 1) {
-                for x in 0..(nx - 1) {
-                    if repair_cell(g, x, y, z) != 0 {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
 }
 
 /// Cell key -> `(x, y, z)`.

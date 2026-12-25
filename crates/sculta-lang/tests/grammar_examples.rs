@@ -53,5 +53,6 @@ fn gbnf_derives_every_sculta_script_of_the_repo() {
 fn gbnf_takes_slash_comment_lines() {
     let g = Gbnf::parse(SPEC_PIPE_GBNF);
     assert!(g.accepts("// a chair\na = box(1, 1, 1)\n  // seat\nb = cyl(1, 2)\n"));
-    assert!(!g.accepts("a = box(1, 1, 1) // c\n"));
+    assert!(g.accepts("a = 7 // 2\n"));
+    assert!(!g.accepts("a = 7 // a note\n"));
 }

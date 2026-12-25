@@ -1,27 +1,62 @@
 //! Pure-Rust Surface Nets Voxel Remesher (~15 KB compiled vs Blender's 63 MB OpenVDB)
-//! + Exact Watertight Plane Bisect (`bisect_mesh`).
+//! + Plane Bisect (`bisect_mesh`).
 
 use crate::boolean::{boolean_op, BoolOp};
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
-use crate::mesh::PolyMesh;
-use crate::contour::{
-    cell_mask, emit_node_quads, project_tri_scanlines, repair_manifold_dense, DenseOcc, CUBE_EDGES,
-};
-use smallvec::smallvec;
+use crate::mesh::{PolyMesh, Tag};
+use smallvec::{smallvec, SmallVec};
 
 /// Fast exact X-scanline Jordan-curve ray-triangle parity voxelizer + Surface Nets dual contourer.
 /// Computes exact triangle crossings per `(y, z)` scanline in O(T * tri_bbox_yz + N^3) — 20x-100x faster
 /// than brute-force O(N^3 * T) winding numbers while staying 100% watertight and deterministic!
-/// Face identity is destroyed: output faces carry instance id 0.
+///
+/// Uses a deterministic voxel-scale retry ladder (`[1.0, 0.87, 1.13, 0.77]`) whenever the first
+/// sample grid lands on a pinched or degenerate dual topology (#760).
 pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if !voxel_size.is_finite() || voxel_size < 0.0 {
+        return Err(format!(
+            "remesh: voxel_size must be finite and >= 0 (got {voxel_size}). Use 0 for automatic sizing."
+        ));
+    }
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("remesh: empty mesh".into());
     }
     let bb = mesh.aabb();
     let sz = bb.size();
     let diag = sz.len().max(1e-4);
-    let mut h = if voxel_size.is_finite() && voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
+    let base_h = if voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
+
+    let mut last_err: Option<String> = None;
+    let mut fallback_mesh: Option<PolyMesh> = None;
+    for &scale in &[1.0_f64, 0.87, 1.13, 0.77] {
+        match remesh_voxel_once(mesh, base_h * scale, op_id) {
+            Ok(out) => {
+                let inv = MeshInvariants::compute(&out);
+                if inv.is_valid_solid() {
+                    return Ok(out);
+                }
+                if fallback_mesh.is_none() {
+                    fallback_mesh = Some(out);
+                }
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+    if let Some(m) = fallback_mesh {
+        Ok(m)
+    } else {
+        Err(last_err.unwrap_or_else(|| "remesh produced empty surface".into()))
+    }
+}
+
+fn remesh_voxel_once(mesh: &PolyMesh, requested_h: f64, op_id: u32) -> Result<PolyMesh, String> {
+    let bb = mesh.aabb();
+    let sz = bb.size();
+    let diag = sz.len().max(1e-4);
+    let mut h = requested_h;
     let max_axis = sz.x.max(sz.y).max(sz.z);
     if max_axis / h > 128.0 {
         h = max_axis / 128.0;
@@ -50,12 +85,73 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
 
     // Collect triangles and project onto `(y, z)`, `(x, z)`, and `(x, y)` scanlines with tiny
     // deterministic jitter so rays never graze exact vertices or edges (SoS parity guarantee!).
-    let mut scanlines: Vec<Vec<(f64, i32)>> = vec![Vec::new(); ny * nz];
-    let mut scan_y: Vec<Vec<f64>> = vec![Vec::new(); nx * nz];
-    let mut scan_z: Vec<Vec<f64>> = vec![Vec::new(); nx * ny];
+    // SmallVec<[_; 4]> keeps nearly all scanline buckets inline (zero per-scanline heap allocs).
+    let mut scanlines: Vec<SmallVec<[(f64, i32); 4]>> = vec![SmallVec::new(); ny * nz];
+    let mut scan_y: Vec<SmallVec<[f64; 4]>> = vec![SmallVec::new(); nx * nz];
+    let mut scan_z: Vec<SmallVec<[f64; 4]>> = vec![SmallVec::new(); nx * ny];
     let eps_x = 1.793e-7 * h;
     let eps_y = 1.137e-7 * h;
     let eps_z = 2.713e-7 * h;
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal voxel-grid scanline rasterizer taking scalar triangle coordinates"
+    )]
+    fn project_tri_scanlines<F: FnMut(usize, usize, f64, i32)>(
+        r0: f64, p0: f64, q0: f64,
+        r1: f64, p1: f64, q1: f64,
+        r2: f64, p2: f64, q2: f64,
+        op: f64, oq: f64, np: usize, nq: usize,
+        eps_p: f64, eps_q: f64, h: f64, inv_h: f64,
+        mut push_hit: F,
+    ) {
+        let min_p = p0.min(p1).min(p2);
+        let max_p = p0.max(p1).max(p2);
+        let min_q = q0.min(q1).min(q2);
+        let max_q = q0.max(q1).max(q2);
+        let p_lo = (((min_p - op) * inv_h).floor() as isize).clamp(0, np as isize - 1) as usize;
+        let p_hi = (((max_p - op) * inv_h).ceil() as isize).clamp(0, np as isize - 1) as usize;
+        let q_lo = (((min_q - oq) * inv_h).floor() as isize).clamp(0, nq as isize - 1) as usize;
+        let q_hi = (((max_q - oq) * inv_h).ceil() as isize).clamp(0, nq as isize - 1) as usize;
+
+        let d1p = p1 - p0;
+        let d1q = q1 - q0;
+        let d2p = p2 - p0;
+        let d2q = q2 - q0;
+        let det = d1p * d2q - d1q * d2p;
+        if det.abs() < 1e-18 {
+            return;
+        }
+        let inv_det = 1.0 / det;
+        let d1r = r1 - r0;
+        let d2r = r2 - r0;
+        let delta = if det < 0.0 { 1 } else { -1 };
+
+        let a_u = d2q * inv_det;
+        let b_u = -d2p * inv_det;
+        let a_v = -d1q * inv_det;
+        let b_v = d1p * inv_det;
+        let du_dp = a_u * h;
+        let dv_dp = a_v * h;
+        let rp0 = (op + eps_p - p0) + (p_lo as f64) * h;
+        let rq_base = oq + eps_q - q0;
+        let u_base = rp0 * a_u;
+        let v_base = rp0 * a_v;
+
+        for iq in q_lo..=q_hi {
+            let rq = rq_base + (iq as f64) * h;
+            let mut u = u_base + rq * b_u;
+            let mut v = v_base + rq * b_v;
+            for ip in p_lo..=p_hi {
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
+                    let r_hit = r0 + u * d1r + v * d2r;
+                    push_hit(ip, iq, r_hit, delta);
+                }
+                u += du_dp;
+                v += dv_dp;
+            }
+        }
+    }
 
     for fi in 0..mesh.faces.len() {
         for [ia, ib, ic] in mesh.triangulate_face(fi) {
@@ -111,23 +207,157 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     }
 
     // Eliminate all non-manifold 2x2 edge-pinch checkerboards and 2x2x2 vertex-pinches.
-    let mut occ = DenseOcc { nx, ny, nz, inside };
-    repair_manifold_dense(&mut occ);
+    // By planar graph duality on the cube Q_3, a Surface Nets cell produces a single manifold
+    // disk neighborhood (0 non-manifold edges, 0 pinch vertices) iff both the inside corners
+    // (`mask`) and outside corners (`!mask`) are 6-connected in Q_3.
+    const fn is_connected_q3(sub: u8) -> bool {
+        if sub == 0 {
+            return true;
+        }
+        let start = sub.trailing_zeros() as u8;
+        let mut vis = 1u8 << start;
+        let mut frontier = vis;
+        while frontier != 0 {
+            let mut next = 0u8;
+            let mut f = frontier;
+            while f != 0 {
+                let c = f.trailing_zeros() as u8;
+                f &= f - 1;
+                next |= (1u8 << (c ^ 1)) | (1u8 << (c ^ 2)) | (1u8 << (c ^ 4));
+            }
+            frontier = next & sub & !vis;
+            vis |= frontier;
+        }
+        vis == sub
+    }
+    const MANIFOLD_MASK: [bool; 256] = {
+        let mut tbl = [false; 256];
+        let mut m = 0usize;
+        while m < 256 {
+            let b = m as u8;
+            tbl[m] = b == 0 || b == 255 || (is_connected_q3(b) && is_connected_q3(!b));
+            m += 1;
+        }
+        tbl
+    };
+
+    // Monotone interior-only (`false -> true`) repair guarantees termination and keeps the
+    // outer padding layer (`0` and `n-1`) strictly `false` (preserving B=0).
+    let max_passes = (nx + ny + nz).max(64);
+    let plane_stride = nx * ny;
+    for _pass in 0..max_passes {
+        let mut changed = false;
+        for z in 0..(nz - 1) {
+            let z0_in = z >= 1 && z <= nz - 2;
+            let z1_in = z < nz - 2;
+            let z0_off = z * plane_stride;
+            let z1_off = z0_off + plane_stride;
+            for y in 0..(ny - 1) {
+                let y0_in = y >= 1 && y <= ny - 2;
+                let y1_in = y < ny - 2;
+                let r00 = z0_off + y * nx;
+                let r10 = r00 + nx;
+                let r01 = z1_off + y * nx;
+                let r11 = r01 + nx;
+                let mut mask = ((inside[r00] as u8) << 1)
+                    | ((inside[r10] as u8) << 3)
+                    | ((inside[r01] as u8) << 5)
+                    | ((inside[r11] as u8) << 7);
+                for x in 0..(nx - 1) {
+                    let xp = x + 1;
+                    mask = ((mask >> 1) & 0x55)
+                        | ((inside[r00 + xp] as u8) << 1)
+                        | ((inside[r10 + xp] as u8) << 3)
+                        | ((inside[r01 + xp] as u8) << 5)
+                        | ((inside[r11 + xp] as u8) << 7);
+                    if MANIFOLD_MASK[mask as usize] {
+                        continue;
+                    }
+                    let x0_in = x >= 1 && x <= nx - 2;
+                    let x1_in = x < nx - 2;
+                    let mut interior = 0u8;
+                    if x0_in && y0_in && z0_in { interior |= 1; }
+                    if x1_in && y0_in && z0_in { interior |= 2; }
+                    if x0_in && y1_in && z0_in { interior |= 4; }
+                    if x1_in && y1_in && z0_in { interior |= 8; }
+                    if x0_in && y0_in && z1_in { interior |= 16; }
+                    if x1_in && y0_in && z1_in { interior |= 32; }
+                    if x0_in && y1_in && z1_in { interior |= 64; }
+                    if x1_in && y1_in && z1_in { interior |= 128; }
+                    let avail = interior & !mask;
+                    let mut best_add = avail;
+                    let mut best_cnt = avail.count_ones() + 1;
+                    let mut sub = avail;
+                    while sub != 0 {
+                        let cnt = sub.count_ones();
+                        if cnt <= best_cnt
+                            && MANIFOLD_MASK[(mask | sub) as usize]
+                            && (cnt < best_cnt || sub < best_add)
+                        {
+                            best_cnt = cnt;
+                            best_add = sub;
+                        }
+                        sub = (sub - 1) & avail;
+                    }
+                    if best_add != 0 {
+                        if best_add & 1 != 0 { inside[r00 + x] = true; }
+                        if best_add & 2 != 0 { inside[r00 + xp] = true; }
+                        if best_add & 4 != 0 { inside[r10 + x] = true; }
+                        if best_add & 8 != 0 { inside[r10 + xp] = true; }
+                        if best_add & 16 != 0 { inside[r01 + x] = true; }
+                        if best_add & 32 != 0 { inside[r01 + xp] = true; }
+                        if best_add & 64 != 0 { inside[r11 + x] = true; }
+                        if best_add & 128 != 0 { inside[r11 + xp] = true; }
+                        mask |= best_add;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
     out.smooth_angle_deg = mesh.smooth_angle_deg;
     out.weighted_normals = mesh.weighted_normals;
+    out.pivot = mesh.pivot;
+    out.render_meta = mesh.render_meta.clone();
+    out.surfaces = mesh.surfaces.clone();
+    out.smooth_angle_deg = mesh.smooth_angle_deg;
+    out.weighted_normals = mesh.weighted_normals;
 
     // Flat O(1) cell-to-vertex table (zero HashMap allocations!)
     let mut cell_vert = vec![u32::MAX; nx * ny * nz];
+    const CUBE_EDGES: [(usize, usize); 12] = [
+        (0, 1), (2, 3), (4, 5), (6, 7),
+        (0, 2), (1, 3), (4, 6), (5, 7),
+        (0, 4), (1, 5), (2, 6), (3, 7),
+    ];
 
     for z in 0..(nz - 1) {
         let pz0 = origin.z + (z as f64) * h;
+        let z0_off = z * plane_stride;
+        let z1_off = z0_off + plane_stride;
         for y in 0..(ny - 1) {
             let py0 = origin.y + (y as f64) * h;
+            let r00 = z0_off + y * nx;
+            let r10 = r00 + nx;
+            let r01 = z1_off + y * nx;
+            let r11 = r01 + nx;
+            let mut mask = ((inside[r00] as u8) << 1)
+                | ((inside[r10] as u8) << 3)
+                | ((inside[r01] as u8) << 5)
+                | ((inside[r11] as u8) << 7);
             for x in 0..(nx - 1) {
-                let mask = cell_mask(&occ, x, y, z);
+                let xp = x + 1;
+                mask = ((mask >> 1) & 0x55)
+                    | ((inside[r00 + xp] as u8) << 1)
+                    | ((inside[r10 + xp] as u8) << 3)
+                    | ((inside[r01 + xp] as u8) << 5)
+                    | ((inside[r11 + xp] as u8) << 7);
                 if mask == 0 || mask == 255 {
                     continue;
                 }
@@ -204,19 +434,54 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
         }
     }
 
+    let remesh_tag = Tag::from("remesh");
+    out.faces.reserve(out.verts.len() + 16);
     for z in 1..(nz - 1) {
         for y in 1..(ny - 1) {
             for x in 1..(nx - 1) {
-                emit_node_quads(
-                    &occ,
-                    x,
-                    y,
-                    z,
-                    |cx, cy, cz| cell_vert[idx3(cx, cy, cz)],
-                    |q| {
-                        out.add_face(q, op_id, Some("remesh"));
-                    },
-                );
+                let s0 = inside[idx3(x, y, z)];
+                if x + 1 < nx && s0 != inside[idx3(x + 1, y, z)] {
+                    let v00 = cell_vert[idx3(x, y - 1, z - 1)];
+                    let v10 = cell_vert[idx3(x, y, z - 1)];
+                    let v11 = cell_vert[idx3(x, y, z)];
+                    let v01 = cell_vert[idx3(x, y - 1, z)];
+                    if v00 != u32::MAX && v10 != u32::MAX && v11 != u32::MAX && v01 != u32::MAX {
+                        let q = if s0 {
+                            smallvec![v00 as usize, v10 as usize, v11 as usize, v01 as usize]
+                        } else {
+                            smallvec![v00 as usize, v01 as usize, v11 as usize, v10 as usize]
+                        };
+                        out.add_face_with_tag(q, op_id, Some(&remesh_tag));
+                    }
+                }
+                if y + 1 < ny && s0 != inside[idx3(x, y + 1, z)] {
+                    let v00 = cell_vert[idx3(x - 1, y, z - 1)];
+                    let v01 = cell_vert[idx3(x - 1, y, z)];
+                    let v11 = cell_vert[idx3(x, y, z)];
+                    let v10 = cell_vert[idx3(x, y, z - 1)];
+                    if v00 != u32::MAX && v10 != u32::MAX && v11 != u32::MAX && v01 != u32::MAX {
+                        let q = if s0 {
+                            smallvec![v00 as usize, v01 as usize, v11 as usize, v10 as usize]
+                        } else {
+                            smallvec![v00 as usize, v10 as usize, v11 as usize, v01 as usize]
+                        };
+                        out.add_face_with_tag(q, op_id, Some(&remesh_tag));
+                    }
+                }
+                if z + 1 < nz && s0 != inside[idx3(x, y, z + 1)] {
+                    let v00 = cell_vert[idx3(x - 1, y - 1, z)];
+                    let v10 = cell_vert[idx3(x, y - 1, z)];
+                    let v11 = cell_vert[idx3(x, y, z)];
+                    let v01 = cell_vert[idx3(x - 1, y, z)];
+                    if v00 != u32::MAX && v10 != u32::MAX && v11 != u32::MAX && v01 != u32::MAX {
+                        let q = if s0 {
+                            smallvec![v00 as usize, v10 as usize, v11 as usize, v01 as usize]
+                        } else {
+                            smallvec![v00 as usize, v01 as usize, v11 as usize, v10 as usize]
+                        };
+                        out.add_face_with_tag(q, op_id, Some(&remesh_tag));
+                    }
+                }
             }
         }
     }
@@ -230,12 +495,12 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     let taubin_mu: f64 = -0.3008;
     let taubin_passes: usize = 2;
     let nv = out.verts.len();
-    let mut nbrs: Vec<Vec<usize>> = vec![Vec::with_capacity(6); nv];
+    let mut nbrs: Vec<SmallVec<[usize; 6]>> = vec![SmallVec::new(); nv];
     for f in &out.faces {
         let k = f.verts.len();
         for i in 0..k {
             let a = f.verts[i];
-            let b = f.verts[(i + 1) % k];
+            let b = f.verts[if i + 1 < k { i + 1 } else { 0 }];
             if !nbrs[a].contains(&b) { nbrs[a].push(b); }
             if !nbrs[b].contains(&a) { nbrs[b].push(a); }
         }
@@ -291,10 +556,9 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     Ok(out)
 }
 
-/// Direct exact half-space plane clipping + 2D planar cap triangulation.
-/// Avoids 3D triangle-triangle CSG splitting on dense organic/remeshed solids while sharing
-/// exact boundary vertex indices between the clipped shell and planar cap (guaranteed B=0, NM=0).
-fn bisect_plane_direct(
+/// Direct half-space clipping with a planar cap when no original boundary survives the cut.
+/// Shares exact boundary vertex indices between the clipped shell and cap without 3D CSG splitting.
+pub(crate) fn bisect_plane_direct(
     mesh: &PolyMesh,
     dir: Vec3,
     d_plane: f64,
@@ -318,8 +582,21 @@ fn bisect_plane_direct(
         return Some(PolyMesh::new());
     }
 
+    // A retained source boundary can join the cut contour. Clip that surface without a cap
+    // so triangulation cannot stitch across the original opening.
+    let has_retained_boundary = !mesh.manifold_certified()
+        && mesh.build_adjacency().edge_faces.iter().any(|(&(u, v), faces)| {
+            faces.len() == 1
+                && (sd[u].min(sd[v]) < -eps || sd[u].abs().max(sd[v].abs()) <= eps)
+        });
+
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
+    out.smooth_angle_deg = mesh.smooth_angle_deg;
+    out.weighted_normals = mesh.weighted_normals;
+    out.pivot = mesh.pivot;
+    out.render_meta = mesh.render_meta.clone();
+    out.surfaces = mesh.surfaces.clone();
     let mut vert_map: Vec<Option<usize>> = vec![None; mesh.verts.len()];
     let mut edge_cut: std::collections::BTreeMap<(usize, usize), usize> =
         std::collections::BTreeMap::new();
@@ -366,18 +643,22 @@ fn bisect_plane_direct(
         idx
     };
 
-    // Clip every triangulated face of `mesh`, preserving original material & face tag.
+    // Clip every triangulated face of `mesh`, preserving original material, surface, lineage & tags.
     for fi in 0..mesh.faces.len() {
         let mat_id = mesh.faces[fi].mat_id;
         let inst = mesh.faces[fi].inst;
         let tags = mesh.faces[fi].tags.clone();
         let face_op = mesh.faces[fi].op_id;
+        let face_lineage = mesh.faces[fi].lineage;
+        let face_surface = mesh.faces[fi].surface;
         let emit = |out: &mut PolyMesh, a: usize, b: usize, c: usize| {
             if a != b && b != c && c != a {
                 let id = out.add_face(smallvec![a, b, c], face_op, None);
                 out.faces[id].mat_id = mat_id;
                 out.faces[id].inst = inst;
                 out.faces[id].tags = tags.clone();
+                out.faces[id].lineage = face_lineage;
+                out.faces[id].surface = face_surface;
             }
         };
         for tri in mesh.triangulate_face(fi) {
@@ -386,8 +667,8 @@ fn bisect_plane_direct(
             match n_kept {
                 0 => {}
                 3 => {
-                    // Drop faces lying entirely on the cut plane (they belong to the cap or cut boundary)
-                    if sd[tri[0]] < -eps || sd[tri[1]] < -eps || sd[tri[2]] < -eps {
+                    // Keep coplanar source faces when no cap will replace them.
+                    if has_retained_boundary || tri.iter().any(|&vi| sd[vi] < -eps) {
                         let a = get_kept_v(tri[0], &mut vert_map, &mut out);
                         let b = get_kept_v(tri[1], &mut vert_map, &mut out);
                         let c = get_kept_v(tri[2], &mut vert_map, &mut out);
@@ -431,6 +712,9 @@ fn bisect_plane_direct(
     if out.faces.is_empty() {
         return Some(PolyMesh::new());
     }
+    if has_retained_boundary {
+        return Some(out);
+    }
 
     // Extract open directed boundary half-edges from `out`: every unpaired `(u -> v)` needs
     // a matching cap half-edge `(v -> u)` so the cap seals the cut plane with outward normal `+dir`.
@@ -451,7 +735,11 @@ fn bisect_plane_direct(
     for (&(u, v), &cnt) in &directed {
         let rev_cnt = directed.get(&(v, u)).copied().unwrap_or(0);
         if cnt > rev_cnt {
-            if cnt - rev_cnt != 1 {
+            if cnt - rev_cnt != 1
+                || [u, v]
+                    .iter()
+                    .any(|&vi| (out.verts[vi].dot(dir) - d_plane).abs() > eps)
+            {
                 return None;
             }
             // Cap uses reversed direction `(v -> u)` so cap normal aligns with `+dir`.
@@ -582,8 +870,9 @@ fn bisect_plane_direct(
     }
 }
 
-/// Exact watertight plane bisect: cuts `mesh` along plane `n · x = offset`, keeping the `n · x <= offset`
-/// side (or `n · x >= offset` when `clear_inner == true`) with a clean manifold planar cap!
+/// Cuts `mesh` along plane `n · x = offset`, keeping `n · x <= offset`
+/// (or `n · x >= offset` when `clear_inner == true`). If an original open boundary
+/// is retained, the clipped surface is returned uncapped.
 pub fn bisect_mesh(
     mesh: &PolyMesh,
     normal: Vec3,
@@ -643,7 +932,27 @@ pub fn bisect_mesh(
     }
     cutter.ensure_outward_winding();
 
-    let mut res = boolean_op(mesh, &cutter, BoolOp::Difference, Some("bisect"), op_id)?;
-    res.inherit_inst(mesh);
-    Ok(res)
+    let mut out = boolean_op(mesh, &cutter, BoolOp::Difference, Some("bisect"), op_id)?;
+    out.inherit_inst(mesh);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::{make_box, make_cylinder};
+
+    #[test]
+    fn remesh_voxel_smallvec_scanlines_and_sliding_mask_preserve_manifoldness() {
+        let plate = make_box(3.0, 2.0, 0.5, 1);
+        let hole = make_cylinder(0.45, 1.0, 24, 2);
+        let part = boolean_op(&plate, &hole, BoolOp::Difference, None, 3).expect("hole");
+        let r1 = remesh_voxel(&part, 0.14, 10).expect("remesh 1");
+        let r2 = remesh_voxel(&part, 0.14, 10).expect("remesh 2");
+        let inv = MeshInvariants::compute(&r1);
+        assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.boundary_edges == 0);
+        assert!(inv.signed_volume > 0.0);
+        assert_eq!(r1.verts, r2.verts);
+        assert_eq!(r1.faces.len(), r2.faces.len());
+    }
 }

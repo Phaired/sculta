@@ -29,17 +29,18 @@ fn slash_comment_lines_are_comments() {
 
 #[test]
 fn slash_slash_mid_line_names_both_readings() {
-    for src in ["a = box(1, 1, 1) // note", "n = 7 // 2"] {
-        let e = err(src);
-        assert!(e.contains("line 1") && e.contains("use # for a comment") && e.contains("floor(a / b)"), "{e}");
-    }
+    let e = err("a = box(1, 1, 1) // note");
+    assert!(e.contains("line 1") && e.contains("fix: a = box(1, 1, 1) # note"), "{e}");
+    let mut sc = Scene::new();
+    eval_script(&mut sc, Dialect::Pipe, "n = 7 // 2").expect("floor division");
+    assert_eq!(sc.get_scalar("n"), Some(3.0));
 }
 
 #[test]
-fn plus_on_lists_names_concat() {
-    assert!(err("xs = [1, 2] + [3]").contains("use concat(a, b)"));
-    // Lists of points or parts are unambiguous: `+` joins them.
+fn plus_on_lists_joins_them() {
     let mut sc = Scene::new();
+    eval_script(&mut sc, Dialect::Pipe, "xs = [1, 2] + [3]\nn = len(xs)").expect("+ joins lists");
+    assert_eq!(sc.get_scalar("n"), Some(3.0));
     eval_script(&mut sc, Dialect::Pipe, "pts = [(0, 0, 0)] + [(1, 0, 0), (1, 1, 0)]\nt = tube(pts, r=0.05)\nb = union([box(1, 1, 1)] + [sphere(0.6, at=(1, 0, 0))])").expect("+ joins lists of points and parts");
     assert!(sc.get_part("t").is_ok() && sc.get_part("b").is_ok());
 }
